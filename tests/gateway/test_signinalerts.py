@@ -122,7 +122,7 @@ def test_a_restart_resends_nothing(rig: Rig) -> None:
     assert asyncio.run(rig.alerts().check_once()) == []  # a new instance: a restarted desk
     assert len(rig.pushed) == 1
     saved = json.loads((rig.data_dir / signinalerts.STATE_NAME).read_text())
-    assert saved["signins"]["claude"] == {"end": NOW + 3 * DAY, "sent": ["7d"]}
+    assert saved["signins"]["claude"] == {"end": NOW + 3 * DAY, "sent": ["7d"], "down": []}
     assert (rig.data_dir / signinalerts.STATE_NAME).stat().st_mode & 0o777 == 0o600
 
 
@@ -268,6 +268,51 @@ def test_tailscale_key_thresholds_and_sign_out(rig: Rig) -> None:
     assert rig.run() == []
     rig.tailscale = ts(None, BackendState="Stopped")  # not a sign-in state
     assert rig.run() == []
+
+
+def test_a_sign_out_keeps_the_thresholds_sent_for_the_same_end_date(rig: Rig) -> None:
+    soon = "2026-11-16T05:00:00Z"  # 5 days from NOW
+    rig.claude = NOW + 400 * DAY
+    rig.tailscale = ts(soon)
+    assert titles(rig.run()) == ["Tailscale (this PC) sign-in runs out in under 7 days"]
+    rig.tailscale = ts(soon, BackendState="NeedsLogin")
+    assert titles(rig.run()) == ["Tailscale (this PC) sign-in is signed out"]
+    assert rig.run() == []
+    rig.tailscale = ts(soon)  # back, with the same end date
+    assert rig.run() == []
+    rig.tailscale = ts(soon, BackendState="NeedsLogin")  # a new episode
+    assert titles(rig.run()) == ["Tailscale (this PC) sign-in is signed out"]
+    rig.tailscale = ts("2027-04-20T11:58:33Z")  # renewed: a new end date re-arms
+    assert rig.run() == []
+    rig.now = TS_FAR.key_expiry - 6 * DAY
+    assert titles(rig.run()) == ["Tailscale (this PC) sign-in runs out in under 7 days"]
+    saved = json.loads((rig.data_dir / signinalerts.STATE_NAME).read_text())
+    assert saved["signins"]["tailscale"] == {"end": TS_FAR.key_expiry, "sent": ["7d"], "down": []}
+
+
+def test_a_missing_claude_file_keeps_the_thresholds_sent_for_the_same_end_date(
+    rig: Rig,
+    fakes: Fakes,  # noqa: F811
+    home: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    creds, alerts = _claude_alerts(rig, fakes, home, tmp_path)
+
+    def claude() -> list[str]:
+        sent = asyncio.run(alerts.check_once())
+        return [a.title for a in sent if a.key.startswith("signin-claude")]
+
+    end_ms = int((NOW + 3 * DAY) * 1000)
+    creds.write_text(credentials(end_ms))
+    assert claude() == ["Claude sign-in runs out in under 7 days"]
+    creds.unlink()
+    assert claude() == ["Claude sign-in is signed out"]
+    creds.write_text(credentials(end_ms))  # back, with the same end date
+    assert claude() == []
+    creds.write_text("{ not json")  # an unreadable round forgets nothing either
+    assert claude() == []
+    creds.write_text(credentials(end_ms))
+    assert claude() == []
 
 
 def test_no_device_means_nothing_read_nothing_recorded(rig: Rig) -> None:

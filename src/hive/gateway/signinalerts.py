@@ -15,8 +15,10 @@ Web Push to every device that turned Alerts on:
 What was sent is kept in ``signin-alerts.json`` under the desk's data directory, keyed by
 the sign-in **and its end date**: a renewal gives a new end date and so re-arms every
 threshold, and a desk restart resends nothing. Each alert has its own notification key, so
-a later one notifies on its own instead of replacing an earlier one still shown. The file
-holds only sign-in names, end dates and threshold words. Each alert is recorded before it
+a later one notifies on its own instead of replacing an earlier one still shown. A
+signed-out episode is recorded beside the end date, not in place of it: a sign-in that
+comes back with the same end date is sent no threshold a second time. The file holds only
+sign-in names, end dates and threshold and state words. Each alert is recorded before it
 is sent and the record is dropped again only if no device took it, so a restart mid-send
 can skip an alert, never double it.
 
@@ -190,9 +192,11 @@ class SignInAlerts:
             if key in NAMES and isinstance(entry, dict):
                 end = entry.get("end")
                 sent = entry.get("sent")
+                down = entry.get("down")
                 out[key] = {
                     "end": float(end) if isinstance(end, int | float) else None,
                     "sent": [str(w) for w in sent] if isinstance(sent, list) else [],
+                    "down": [str(w) for w in down] if isinstance(down, list) else [],
                 }
         return out
 
@@ -212,19 +216,19 @@ class SignInAlerts:
         for key, seen in observe(states).items():
             if seen is None:
                 continue  # a reading failure never alerts and never re-arms
-            entry = record.get(key)
-            valid_undated = seen.end is None and not seen.down
-            if entry is None or entry["end"] != seen.end or valid_undated:
-                entry = {"end": seen.end, "sent": []}  # new, renewed or back to valid: re-arm
+            entry = record.setdefault(key, {"end": None, "sent": [], "down": []})
+            if seen.down:
+                field = "down"  # the end date and its thresholds stay as they were
+            else:
+                field = "sent"
+                entry["down"] = []  # reads valid: the next sign-out is a new episode
+                if entry["end"] != seen.end:
+                    entry["end"], entry["sent"] = seen.end, []  # a new end date: re-arm
             word, covers = due(seen, now)
-            if not word:
-                record[key] = entry
+            if not word or word in entry[field]:
                 continue
-            if word in entry["sent"]:
-                continue
-            before = list(entry["sent"])
-            entry["sent"] = sorted(set(before) | set(covers))
-            record[key] = entry
+            before = list(entry[field])
+            entry[field] = sorted(set(before) | set(covers))
             await asyncio.to_thread(self._save, record)  # recorded first: never sent twice
             alert = message(key, word, seen, self._tz, self._origin)
             try:
@@ -235,7 +239,7 @@ class SignInAlerts:
             if took:
                 sent.append(alert)
             else:
-                entry["sent"] = before  # no device took it: try again next round
+                entry[field] = before  # no device took it: try again next round
                 await asyncio.to_thread(self._save, record)
         await asyncio.to_thread(self._save, record)
         return sent

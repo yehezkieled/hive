@@ -51,7 +51,9 @@ dates and which alerts were sent, nothing else) before it is sent, so a desk res
 never sends it again. If the desk was down past both thresholds, only the 1-day alert
 is sent. A renewal gives a new end date, which starts the thresholds again. A
 signed-out or expired alert is sent once, and again only after the sign-in has read as
-valid in between. If no device takes an alert, it is tried again at the next check.
+valid in between. Being signed out does not start the thresholds again: a sign-in
+that comes back with the same end date gets no threshold alert a second time, only a
+new end date does that. If no device takes an alert, it is tried again at the next check.
 Each alert is its own notification: the 1-day or "has run out" alert arrives beside
 the 7-day one instead of silently replacing it.
 
