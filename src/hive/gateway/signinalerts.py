@@ -8,22 +8,27 @@ Web Push to every device that turned Alerts on:
 - about 7 days, and about 1 day, before a dated sign-in (Claude, this PC's Tailscale key)
   runs out: once, when the time left first drops under the threshold. A desk that was down
   past both sends only the more urgent one and counts the other as covered;
-- once when a sign-in is found expired or signed out (GitHub "Not signed in" or "Not
-  working", Tailscale's key expired or the PC signed out), until it reads valid again.
+- once when a sign-in is found expired or signed out (Claude's credentials file gone,
+  GitHub "Not signed in" or "Not working", Tailscale's key expired or the PC signed out),
+  until it reads valid again.
 
 What was sent is kept in ``signin-alerts.json`` under the desk's data directory, keyed by
 the sign-in **and its end date**: a renewal gives a new end date and so re-arms every
-threshold, and a desk restart resends nothing. The file holds only sign-in names, end dates
-and threshold words. Each alert is recorded before it is sent and the record is dropped
-again only if no device took it, so a restart mid-send can skip an alert, never double it.
+threshold, and a desk restart resends nothing. Each alert has its own notification key, so
+a later one notifies on its own instead of replacing an earlier one still shown. The file
+holds only sign-in names, end dates and threshold words. Each alert is recorded before it
+is sent and the record is dropped again only if no device took it, so a restart mid-send
+can skip an alert, never double it.
 
-A reading that fails (no answer, not understood, a missing file) sends nothing and changes
-nothing. With no device subscribed nothing is read or recorded, so the first device to turn
-Alerts on hears about a threshold already crossed.
+A reading that fails (no answer, not understood, a credentials file that is there but
+cannot be read or holds no end date) sends nothing and changes nothing. Only a credentials
+file that does not exist counts as Claude signed out. With no device subscribed nothing is
+read or recorded, so the first device to turn Alerts on hears about a threshold already
+crossed.
 
 An alert carries the sign-in's name, its end date in the desk's time zone, and the Sign-ins
 page's address. Nothing else from a reading, and nothing from a credential file but the end
-date the page already shows, is ever put in one.
+date the page already shows (or that the file is gone), is ever put in one.
 """
 
 from __future__ import annotations
@@ -80,7 +85,12 @@ def observe(states: States) -> dict[str, Seen | None]:
     """What each sign-in's reading means for alerts. ``None``: nothing to act on."""
     out: dict[str, Seen | None] = {}
     claude = states.claude.value
-    out["claude"] = None if isinstance(claude, machine.Unknown) else Seen(end=claude)
+    if not isinstance(claude, machine.Unknown):
+        out["claude"] = Seen(end=claude)
+    elif claude.why == machine.NOT_FOUND:
+        out["claude"] = Seen(down="signed-out")  # no credentials file: signed out
+    else:
+        out["claude"] = None  # there but unreadable or undated: a reading failure
     gh = states.github.value
     if isinstance(gh, GitHub) and gh.state in ("none", "error"):
         out["github"] = Seen(down=gh.state)
@@ -138,7 +148,9 @@ def message(key: str, word: str, seen: Seen, tz: str, origin: str) -> Alert:
             span = "7 days" if word == WEEK else "1 day"
             title = f"{name} sign-in runs out in under {span}"
             body = f"The {name} sign-in runs out on {end}."
-    return Alert(f"signin-{key}", title, f"{body} Sign-ins: {link}", SIGNINS_PATH)
+    return Alert(
+        f"signin-{key}-{word.replace(':', '-')}", title, f"{body} Sign-ins: {link}", SIGNINS_PATH
+    )
 
 
 class SignInAlerts:

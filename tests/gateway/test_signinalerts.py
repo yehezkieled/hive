@@ -147,6 +147,88 @@ def test_a_reading_failure_sends_nothing_and_forgets_nothing(rig: Rig) -> None:
     assert rig.run() == []
 
 
+def test_each_threshold_has_its_own_notification_key(rig: Rig) -> None:
+    """A shared key would make the later alert replace the earlier one without notifying."""
+    end = NOW + 6 * DAY
+    rig.claude = end
+    rig.run()
+    rig.now = end - 3600
+    rig.run()
+    rig.now = end + 60
+    rig.run()
+    assert titles(rig.pushed) == [
+        "Claude sign-in runs out in under 7 days",
+        "Claude sign-in runs out in under 1 day",
+        "Claude sign-in has run out",
+    ]
+    assert len({a.key for a in rig.pushed}) == 3
+    rig.tailscale = ts("2026-11-16T05:00:00Z")
+    rig.run()
+    rig.tailscale = ts(None, BackendState="NeedsLogin")
+    rig.run()
+    rig.github = signins.GitHub("none", False)
+    rig.run()
+    assert len(rig.pushed) == 6 and len({a.key for a in rig.pushed}) == 6
+
+
+def _claude_alerts(rig: Rig, fakes: Fakes, home: Path, tmp_path: Path) -> tuple[Path, SignInAlerts]:  # noqa: F811
+    """The alerts over the real Sign-ins readings and a real credentials file."""
+    settings = fakes.settings(tmp_path, home)
+    assert settings.claude_credentials is not None
+    service = signins.SignInService(settings)
+    return settings.claude_credentials, SignInAlerts(
+        service.read, rig._notify, lambda: 1, rig.data_dir, TZ, ORIGIN, rig.clock
+    )
+
+
+def test_a_missing_claude_credentials_file_alerts_once_and_re_arms(
+    rig: Rig,
+    fakes: Fakes,  # noqa: F811
+    home: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    creds, alerts = _claude_alerts(rig, fakes, home, tmp_path)
+
+    def claude() -> list[str]:
+        sent = asyncio.run(alerts.check_once())
+        return [a.title for a in sent if a.key.startswith("signin-claude")]
+
+    creds.write_text(credentials(int(FAR * 1000)))
+    assert claude() == []
+    creds.unlink()
+    assert claude() == ["Claude sign-in is signed out"]
+    assert claude() == []  # once per episode
+    creds.write_text(credentials(int(FAR * 1000)))  # signed in again
+    assert claude() == []
+    creds.unlink()  # a new episode
+    assert claude() == ["Claude sign-in is signed out"]
+    assert (
+        rig.pushed[-1].body
+        == f"The Claude sign-in on the PC is signed out. Sign-ins: {ORIGIN}/signins"
+    )
+
+
+def test_a_claude_credentials_file_that_cannot_be_read_sends_nothing(
+    rig: Rig,
+    fakes: Fakes,  # noqa: F811
+    home: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    creds, alerts = _claude_alerts(rig, fakes, home, tmp_path)
+
+    def claude() -> list[Alert]:
+        return [a for a in asyncio.run(alerts.check_once()) if a.key.startswith("signin-claude")]
+
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": SECRET}}))  # no end date
+    assert claude() == []
+    creds.write_text("{ not json")
+    assert claude() == []
+    creds.unlink()
+    creds.mkdir()  # there, but not a file that can be read
+    assert claude() == []
+    assert [a for a in rig.pushed if a.key.startswith("signin-claude")] == []
+
+
 def test_a_reading_that_raises_never_stops_the_loop(rig: Rig) -> None:
     calls = []
 
@@ -220,7 +302,7 @@ def test_the_alert_holds_the_name_end_date_and_link_and_nothing_else(
     service = signins.SignInService(settings)
     alerts = SignInAlerts(service.read, rig._notify, lambda: 1, rig.data_dir, TZ, ORIGIN, rig.clock)
     sent = asyncio.run(alerts.check_once())
-    claude = [a for a in sent if a.key == "signin-claude"]
+    claude = [a for a in sent if a.key == "signin-claude-7d"]
     assert len(claude) == 1
     a = claude[0]
     assert a.title == "Claude sign-in runs out in under 7 days"
@@ -254,6 +336,13 @@ def test_the_page_says_plainly_when_no_channel_is_set_up(tmp_path: Path) -> None
     assert "Alerts armed" not in page
 
 
+def test_the_page_says_when_alerts_do_not_run_on_this_desk(tmp_path: Path) -> None:
+    page = pages.render_signins(_panel(tmp_path), pages.Ctx("t"), devices=2, live=False)
+    assert "Alerts are not running on this desk because live updates are off" in page
+    assert "Tapping Alerts will not arm anything" in page
+    assert "No alert channel is set up" not in page and "Alerts armed" not in page
+
+
 def test_the_page_names_the_channel_when_armed(tmp_path: Path) -> None:
     page = pages.render_signins(_panel(tmp_path), pages.Ctx("t"), devices=2)
     assert "Alerts armed through Web Push on 2 devices" in page
@@ -274,3 +363,8 @@ def test_the_desk_page_reads_the_subscriptions(
     (settings.data_dir / "subscriptions.json").write_text(json.dumps([sub]))
     with _client(create_app(settings, tokens=CSRF)) as c:
         assert "Alerts armed through Web Push on 1 device:" in c.get("/signins", headers=GOOD).text
+    off = fakes.settings(tmp_path, home, live=False)  # the same subscribed device, no alert loop
+    with _client(create_app(off, tokens=CSRF)) as c:
+        page = c.get("/signins", headers=GOOD).text
+    assert "Alerts are not running on this desk because live updates are off" in page
+    assert "Alerts armed" not in page and "No alert channel is set up" not in page

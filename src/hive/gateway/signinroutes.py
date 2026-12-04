@@ -31,9 +31,10 @@ def add_signin_routes(app: FastAPI, s: Services, signin: signins.SignInService) 
         snap = await s.provider.get()
         panel = await signin.panel()
         # The advance alerts run only in a live desk, and reach only subscribed devices.
-        devices = len(await asyncio.to_thread(s.push.subscriptions)) if s.settings.live else 0
+        live = s.settings.live
+        devices = len(await asyncio.to_thread(s.push.subscriptions)) if live else 0
         ctx = await s.ctx_for(snap, "/signins")
-        return HTMLResponse(pages.render_signins(panel, ctx, devices))
+        return HTMLResponse(pages.render_signins(panel, ctx, devices, live))
 
 
 async def _signin(

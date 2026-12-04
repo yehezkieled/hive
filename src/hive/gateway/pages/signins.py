@@ -172,8 +172,14 @@ def _signin_box(view: signins.FlowView, ctx: Ctx) -> str:
     return f"<section id=signin-flow class=sgflow{active}>{signin_flow(view, ctx)}</section>"
 
 
-def _sgalerts(devices: int) -> str:
+def _sgalerts(devices: int, live: bool) -> str:
     """One plain line: whether anything will warn the owner before a sign-in runs out."""
+    if not live:
+        return (
+            "<p class='sgalert sgalert--off' role=status>"
+            "Alerts are not running on this desk because live updates are off, so nothing "
+            "will warn you before a sign-in runs out. Tapping Alerts will not arm anything.</p>"
+        )
     if devices <= 0:
         return (
             "<p class='sgalert sgalert--off' role=status>"
@@ -188,7 +194,7 @@ def _sgalerts(devices: int) -> str:
     )
 
 
-def render_signins(panel: signins.Panel, ctx: Ctx, devices: int = 0) -> str:
+def render_signins(panel: signins.Panel, ctx: Ctx, devices: int = 0, live: bool = True) -> str:
     """Each sign-in's state and expiry, and Renew where the desk can do it.
 
     This page is what any owner page gets, so it never holds a sign-in link or code: those
@@ -213,7 +219,7 @@ def render_signins(panel: signins.Panel, ctx: Ctx, devices: int = 0) -> str:
         + _signin_box(panel.flow, ctx)
         + _signin_poll(ctx, "", visible=False)
         + f"<ul class=sg>{rows}</ul>"
-        + _sgalerts(devices)
+        + _sgalerts(devices, live)
         + "</div>",
         "signins",
         f" data-refresh={SIGNINS_REFRESH_MS} data-signins",
