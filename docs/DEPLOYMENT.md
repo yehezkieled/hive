@@ -1269,7 +1269,10 @@ cut the link the desk is reached over, so its card points at Tailscale's admin p
 Each start, result and refusal is one line in `signin-audit.log` and one
 `gateway-audit action=signin` line; starts are limited to 5 in 15 minutes. What
 each sign-in shows, what Renew does and what to do when it fails:
-[signins.md](signins.md). The Claude card also has a live "can Claude answer right now?"
+[signins.md](signins.md). With no page open, a task in the desk (`gateway/signinalerts.py`)
+pushes an alert before a sign-in runs out or when one is found signed out; when, how
+often and what it carries: [signins.md](signins.md#alerts-before-a-sign-in-runs-out).
+The Claude card also has a live "can Claude answer right now?"
 light: one unsigned `GET` of `HIVE_GATEWAY_CLAUDE_REACH` (status code and Cloudflare marker
 only, no credential), at most once a minute and only while a Sign-ins page asks, cached
 and off the request path (`gateway/reach.py`).
@@ -1515,7 +1518,10 @@ no cross-site `Sec-Fetch-Site`.
   the page's CSRF token; the same owner, Host and Origin checks apply). Pushes go
   only for: a decision or hold waiting, a PR ready for review (merge approval), work
   whose latest status is `blocked` or `failed`, and a first-mate chat reply. Each is
-  pushed once; the first look after a restart is a silent baseline. Subscriptions the
+  pushed once; the first look after a restart is a silent baseline. Two more senders
+  keep their own rules: a sign-in about to run out or found signed out
+  ([signins.md](signins.md#alerts-before-a-sign-in-runs-out)), and an automatic-recovery
+  warning (`docs/fleet-up.md` "Automatic recovery"). Subscriptions the
   push service reports gone (404/410) are pruned.
   **iPhone and iPad:** push only works for the desk added to the Home Screen
   (Safari Share, Add to Home Screen, iOS/iPadOS 16.4 or later), opened from that icon.
