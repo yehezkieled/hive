@@ -393,7 +393,7 @@ def test_tailscale_is_never_renewed_from_the_desk() -> None:
         (NOW + 60 * DAY, "ok", "Valid, 60 days left", False),
         (NOW + 2 * DAY, "warn", "Valid, 2 days left", True),
         (NOW - DAY, "down", "Expired", True),
-        (Unknown("its record was not found"), "unknown", "Unknown", False),
+        (Unknown(machine.NOT_FOUND), "unknown", "Unknown", False),
     ],
 )
 def test_the_claude_row(

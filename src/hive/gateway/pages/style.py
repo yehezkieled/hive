@@ -581,6 +581,8 @@ font:13px/1.5 var(--fm);white-space:pre-wrap;overflow-wrap:anywhere}
 .sgreach>summary::-webkit-details-marker{display:none}
 .sgreach__w{flex:1 1 13em;min-width:0;overflow-wrap:anywhere;text-decoration:underline dotted var(--line2);text-underline-offset:4px}
 .sgreach__why{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.sgalert{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.sgalert--off{color:var(--ink);padding:10px 14px;border:1px solid var(--warn);border-radius:var(--r2);background:var(--card)}
 .sgflow{flex:none}
 .sgflow:empty{display:none}
 .sgf{padding:18px 22px;border:2px solid var(--honey);border-radius:var(--r3);background:var(--card)}

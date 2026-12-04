@@ -626,6 +626,10 @@ class SignInService:
         self._states = States(claude, github, tailscale, time.time())
         return self._states
 
+    async def read(self) -> States:
+        """Every state read again now, for the advance alerts (``signinalerts.py``)."""
+        return await self._read_all()
+
     def peek(self) -> States | None:
         """The last readings; a missing or old set starts one read behind the answer."""
         last = self._states

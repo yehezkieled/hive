@@ -7,7 +7,7 @@ from html import escape as esc
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from hive.gateway import signins
+from hive.gateway import signinalerts, signins
 from hive.gateway.pages.machine import _MSTATE, _mchip, _moment, _mstate
 from hive.gateway.pages.shell import Ctx, _iso, _page, _sc
 
@@ -172,7 +172,29 @@ def _signin_box(view: signins.FlowView, ctx: Ctx) -> str:
     return f"<section id=signin-flow class=sgflow{active}>{signin_flow(view, ctx)}</section>"
 
 
-def render_signins(panel: signins.Panel, ctx: Ctx) -> str:
+def _sgalerts(devices: int, live: bool) -> str:
+    """One plain line: whether anything will warn the owner before a sign-in runs out."""
+    if not live:
+        return (
+            "<p class='sgalert sgalert--off' role=status>"
+            "Alerts are not running on this desk because live updates are off, so nothing "
+            "will warn you before a sign-in runs out. Tapping Alerts will not arm anything.</p>"
+        )
+    if devices <= 0:
+        return (
+            "<p class='sgalert sgalert--off' role=status>"
+            "No alert channel is set up, so nothing will warn you before a sign-in runs out. "
+            "To set one up, open the desk from its Home Screen icon and tap Alerts.</p>"
+        )
+    where = "1 device" if devices == 1 else f"{devices} devices"
+    return (
+        "<p class=sgalert role=status>"
+        f"Alerts armed through {signinalerts.CHANNEL} on {where}: about 7 days and 1 day "
+        "before a sign-in runs out, and when one is found expired or signed out.</p>"
+    )
+
+
+def render_signins(panel: signins.Panel, ctx: Ctx, devices: int = 0, live: bool = True) -> str:
     """Each sign-in's state and expiry, and Renew where the desk can do it.
 
     This page is what any owner page gets, so it never holds a sign-in link or code: those
@@ -196,7 +218,9 @@ def render_signins(panel: signins.Panel, ctx: Ctx) -> str:
         "<div class='pgb sgb'>"
         + _signin_box(panel.flow, ctx)
         + _signin_poll(ctx, "", visible=False)
-        + f"<ul class=sg>{rows}</ul></div>",
+        + f"<ul class=sg>{rows}</ul>"
+        + _sgalerts(devices, live)
+        + "</div>",
         "signins",
         f" data-refresh={SIGNINS_REFRESH_MS} data-signins",
         ctx,

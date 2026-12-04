@@ -82,6 +82,7 @@ FAILED = "the check answered with an error"
 NOT_STARTED = "the check could not be started"
 NOT_UNDERSTOOD = "the answer was not understood"
 SWITCHED_OFF = "this check is switched off"
+NOT_FOUND = "its record was not found"
 # What to do about a sign-in that is running out: both are done from the Sign-ins page.
 RENEW_CLAUDE = "Renew it on the Sign-ins page"
 EXTEND_TAILSCALE = "Extend it: see the Sign-ins page"
@@ -447,7 +448,7 @@ def _read_small(path: Path, limit: int = MAX_CREDENTIALS_BYTES) -> str | Unknown
             return Unknown(NOT_UNDERSTOOD)
         return path.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
-        return Unknown("its record was not found")
+        return Unknown(NOT_FOUND)
     except OSError:
         return Unknown("its record could not be read")
 

@@ -17,6 +17,56 @@ It is for the owner only, on the tailnet only, like every desk page.
 
 The Codex (OpenAI) sign-in is not on the page.
 
+## Alerts before a sign-in runs out
+
+The desk warns your phone before a sign-in runs out, with no page open. It uses the
+desk's one alert channel, Web Push: every device where **Alerts** is on (Plan quota
+chip, **Get alerts**) gets them. No other channel is used; Telegram does not carry them.
+
+| When | The alert says |
+|---|---|
+| Under 7 days left on Claude or on this PC's Tailscale key | "Claude sign-in runs out in under 7 days", with the end date |
+| Under 1 day left | "… runs out in under 1 day", with the end date |
+| Found already run out | "… has run out", with the date it ended |
+| Claude's credentials file gone, GitHub not signed in or not working, Tailscale signed out or its key expired with no date | "Claude sign-in is signed out", "GitHub sign-in is not signed in" (or "is not working"), "Tailscale (this PC) sign-in is signed out" (or "has run out") |
+
+Each alert also carries the Sign-ins page's address, and tapping it opens the page.
+It never carries anything else: no code, no token, nothing from a credential file but
+the end date the page already shows. The date is in the desk's time zone
+(`HIVE_GATEWAY_TZ`).
+
+**How it runs.** A task inside the desk reads the three sign-ins every 15 minutes
+(the first time a minute after the desk starts), the same readings the page makes. A
+reading that fails sends nothing. With no device subscribed it reads nothing.
+
+**Claude signed out.** Only a Claude credentials file that does not exist counts as
+signed out, and sends one alert. A file that is there but cannot be read, is not
+understood or holds no end date is a failed reading: it sends nothing, so a Claude
+sign-in cleared inside a file that still exists is not alerted. Nothing is read from
+the file but whether it exists and its end date.
+
+**Once each.** Each threshold is sent once per sign-in and end date, and recorded in
+`signin-alerts.json` under `HIVE_GATEWAY_DATA_DIR` (mode 0600; sign-in names, end
+dates and which alerts were sent, nothing else) before it is sent, so a desk restart
+never sends it again. If the desk was down past both thresholds, only the 1-day alert
+is sent. A renewal gives a new end date, which starts the thresholds again. A
+signed-out or expired alert is sent once, and again only after the sign-in has read as
+valid in between. Being signed out does not start the thresholds again: a sign-in
+that comes back with the same end date gets no threshold alert a second time, only a
+new end date does that. If no device takes an alert, it is tried again at the next check.
+Each alert is its own notification: the 1-day or "has run out" alert arrives beside
+the 7-day one instead of silently replacing it.
+
+**On the page.** A line under the cards says "Alerts armed through Web Push on N
+devices", or "No alert channel is set up, so nothing will warn you before a sign-in
+runs out" when no device has Alerts on. On a desk run with live updates off the
+alerts do not run at all, and the line says so instead: "Alerts are not running on
+this desk because live updates are off, so nothing will warn you before a sign-in
+runs out. Tapping Alerts will not arm anything."
+
+Not covered: the Codex sign-in, other devices' Tailscale keys, and renewing anything
+by itself.
+
 ## Can Claude answer right now?
 
 A valid sign-in does not mean Claude's service is answering. Claude can turn every
