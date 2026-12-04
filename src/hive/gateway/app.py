@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import Response
 
-from hive.gateway import actions, machine, pages, signins, terminal
+from hive.gateway import actions, machine, pages, signinalerts, signins, terminal
 from hive.gateway.actions import ActionError, Outcome, RunOnce, Tokens
 from hive.gateway.assets import add_asset_routes
 from hive.gateway.auth import (
@@ -141,6 +141,15 @@ def create_app(
     runq = runq or RunQueue(settings, on_change=lambda: hub.publish("run"))
     # The Sign-ins page. Nothing about a flow is ever published to the event stream.
     signin = signin or signins.SignInService(settings)
+    # Advance alerts before a sign-in runs out, through the same Web Push as every desk alert.
+    expiry = signinalerts.SignInAlerts(
+        signin.read,
+        push.notify,
+        lambda: len(push.subscriptions()),
+        settings.data_dir,
+        settings.default_tz,
+        settings.origin,
+    )
     # The Terminal page's bridge to firstmate's own herdr pane; None when it is switched off.
     term = (term or terminal.TerminalService(settings)) if settings.terminal else None
     term_csp = terminal_csp(settings.origin)
@@ -151,9 +160,11 @@ def create_app(
             hub.start()
             watchdog.start()
             monitor.peek()  # first readings land before the first Machine page view
+            expiry.start()
         try:
             yield
         finally:
+            await expiry.stop()
             await signin.stop()  # a login command must not outlive the desk
             if term is not None:
                 await term.stop()
