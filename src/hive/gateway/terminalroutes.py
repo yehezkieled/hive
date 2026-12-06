@@ -15,7 +15,13 @@ import re
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from hive.gateway import actions, pages, terminal
@@ -27,6 +33,8 @@ from hive.gateway.routes import Services
 # The vendored terminal emulator, served from the desk itself (never a CDN), pinned by name.
 VENDOR_DIR = pages.VENDOR_DIR
 VENDOR_FILES = {pages.XTERM_JS: "text/javascript"}
+# The page is a tab of Machine; the websocket stays at ``/terminal/ws`` and ``/terminal`` redirects.
+TERMINAL_PATH = "/machine/terminal"
 
 
 def terminal_csp(origin: str) -> str:
@@ -44,12 +52,17 @@ def terminal_csp(origin: str) -> str:
 
 
 def add_terminal_routes(app: FastAPI, s: Services, term: terminal.TerminalService | None) -> None:
-    @app.get("/terminal", response_class=HTMLResponse)
+    @app.get("/terminal")
+    async def terminal_moved() -> RedirectResponse:
+        """Terminal is a tab of Machine now; old bookmarks and links land on it."""
+        return RedirectResponse(TERMINAL_PATH, status_code=308)
+
+    @app.get(TERMINAL_PATH, response_class=HTMLResponse)
     async def terminal_page() -> HTMLResponse:
         """The "confirm it is you" screen. It holds no terminal data: that only ever arrives
         over the websocket, after a finished step-up."""
         snap = await s.provider.get()
-        ctx = await s.ctx_for(snap, "/terminal")
+        ctx = await s.ctx_for(snap, TERMINAL_PATH)
         return HTMLResponse(pages.render_terminal(ctx, term is not None))
 
     @app.websocket("/terminal/ws")
@@ -89,7 +102,7 @@ async def _terminal_open(
 
     def refuse(message: str, status: int) -> Response:
         actions.audit("terminal", "-", "refused", status=status)
-        return refused("Terminal", message, "/terminal", status, wants_json)
+        return refused("Terminal", message, TERMINAL_PATH, status, wants_json)
 
     if term is None:
         return refuse("The Terminal page is switched off on this desk.", 404)

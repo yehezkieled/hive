@@ -7,7 +7,7 @@ from __future__ import annotations
 from html import escape as esc
 
 from hive.gateway import machine
-from hive.gateway.pages.shell import Ctx, _iso, _page, _sc, _tabs
+from hive.gateway.pages.shell import Ctx, _iso, _machine_tabs, _page, _sc, _tabs
 
 MACHINE_REFRESH_MS = 30000  # an open Machine page re-reads this often; each read may start a round
 
@@ -145,11 +145,12 @@ def render_machine(view: machine.MachineView, ctx: Ctx) -> str:
     )
     return _page(
         "Machine · Hive desk",
+        f"{_machine_tabs('health', ctx.terminal)}"
         f"<div class=ph><h1>Machine</h1><ul class=mach__sum aria-label='Chain summary'>{summary}</ul>"
         "<span class=sub>Every link has to hold to reach firstmate. Renew a sign-in on the "
         f"<a href='/signins'>Sign-ins page</a>.</span>{stamp}"
         + (
-            "<a class='lnk mach__term' href='/terminal'>Open firstmate’s terminal</a>"
+            "<a class='lnk mach__term' href='/machine/terminal'>Open firstmate’s terminal</a>"
             if ctx.terminal
             else ""
         )

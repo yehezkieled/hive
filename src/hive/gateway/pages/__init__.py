@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from hive.gateway.pages.chat import render_chat
 from hive.gateway.pages.config import render_config
+from hive.gateway.pages.desktop import render_desktop
 from hive.gateway.pages.home import render_home
 from hive.gateway.pages.links import render_links
 from hive.gateway.pages.machine import MACHINE_REFRESH_MS, render_machine
@@ -60,6 +61,7 @@ __all__ = [
     "_chip",
     "render_chat",
     "render_config",
+    "render_desktop",
     "render_confirm",
     "render_home",
     "render_links",

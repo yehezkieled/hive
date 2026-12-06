@@ -24,7 +24,7 @@ OWNER = "owner@example.test"
 HOST = "desk.example.ts.net"
 GOOD = {"tailscale-user-login": OWNER, "host": HOST}
 
-MENU = ["Desk", "Chat", "Config", "Machine", "Run", "Terminal", "Sign-ins", "Links"]
+MENU = ["Desk", "Chat", "Config", "Machine", "Run", "Sign-ins", "Links"]
 # Every page in the menu, with the link it marks as current.
 MENU_PAGES = {
     "/": "/",
@@ -32,7 +32,8 @@ MENU_PAGES = {
     "/config": "/config",
     "/machine": "/machine",
     "/run": "/run",
-    "/terminal": "/terminal",
+    "/machine/terminal": "/machine",  # Terminal and Desktop are tabs of Machine
+    "/machine/desktop": "/machine",
     "/signins": "/signins",
     "/links": "/links",
 }
@@ -79,7 +80,8 @@ def test_every_page_has_the_same_menu(rendered: dict[str, str]) -> None:
     bars = {page: _bar(html).replace(" aria-current=page", "") for page, html in rendered.items()}
     assert len(set(bars.values())) == 1, bars
     menu = next(iter(bars.values()))
-    assert "<a href='/terminal'>Terminal</a>" in menu
+    assert "<a href='/machine'>Machine</a>" in menu
+    assert "/terminal" not in menu  # Terminal is a Machine tab, not a menu link
     assert "<a href='/signins'>Sign-ins</a>" in menu
     assert "<a href='/links'>Links</a>" in menu
 
@@ -219,7 +221,8 @@ ONE_SCREEN = (
     "/run",
     "/signins",
     "/links",
-    "/terminal",
+    "/machine/terminal",
+    "/machine/desktop",
     "/p/alpha",
 )
 

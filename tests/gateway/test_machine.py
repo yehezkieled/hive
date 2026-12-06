@@ -1029,7 +1029,12 @@ def test_the_page_renders_with_every_probe_unknown(home: Path, tmp_path: Path) -
 def test_the_page_is_read_only_owner_only_and_live(home: Path, tmp_path: Path) -> None:
     app = create_app(_settings(home, tmp_path), tokens=CSRF)
     routes = [r for r in app.routes if "machine" in getattr(r, "path", "")]
-    assert [(r.path, r.methods) for r in routes] == [("/machine", {"GET"})]  # nothing writes
+    # nothing writes: Machine and its Terminal and Desktop tabs are all GET-only pages
+    assert sorted((r.path, tuple(r.methods)) for r in routes) == [
+        ("/machine", ("GET",)),
+        ("/machine/desktop", ("GET",)),
+        ("/machine/terminal", ("GET",)),
+    ]
     with _client(app) as c:
         assert c.get("/machine", headers={"host": HOST}).status_code == 403
         assert c.get("/machine", headers={**GOOD, "host": "evil.example"}).status_code == 403

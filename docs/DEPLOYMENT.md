@@ -1207,7 +1207,7 @@ become no-ops — Hive still boots.
 
 ## Gateway (desk, ADR 0030)
 
-`python -m hive.gateway` serves the desk (Home, Project, Chat, Config, Machine, Sign-ins, Links, Run and Terminal pages,
+`python -m hive.gateway` serves the desk (Home, Project, Chat, Config, Machine (with Terminal and Desktop tabs), Sign-ins, Links and Run pages,
 every one under the same top bar, whose menu links each of them except Project and never moves between pages)
 on `127.0.0.1:8480` only; the bind is not configurable. It needs no database
 and no running Hive process; the one piece of Hive code it uses is the headless
@@ -1241,7 +1241,7 @@ posture (`unknown (...)` when unreadable) and never claims a self-merge, and
 `delegate` / ticket create are refused with "ask the captain" when the worker
 settings are unusable. See `docs/gateway-requests.md`.
 
-**Machine (`/machine`).** A read-only page of the chain that has to hold to reach
+**Machine (`/machine`).** Three tabs, each its own page so each keeps its own browser rules: Health (below), Terminal (`/machine/terminal`) and Desktop (`/machine/desktop`, a placeholder with six disabled launch tiles until the remote desktop is built; it reaches nothing). Health is a read-only page of the chain that has to hold to reach
 firstmate (PC power, Windows session, Tailscale, WSL, the desk, the fleet-up timer,
 firstmate, the Claude sign-in, internet) and the dated risks coming up. It has no
 write action. `gateway/machine.py` reads each link with an unelevated, read-only
@@ -1300,7 +1300,7 @@ offers no Windows button. The PC restarts only now: there is no restart at a set
 cancel button until the helper has a cancel verb. The buttons, their time-outs and what to
 do when one fails: [run-queue.md](run-queue.md).
 
-**Terminal (`/terminal`).** Firstmate's own herdr pane, live, read-only by default
+**Terminal (`/machine/terminal`, a Machine tab).** Firstmate's own herdr pane, live, read-only by default
 (`gateway/terminal.py`). Opening needs the two-tap step-up and gives the page a pass
 for one websocket (`/terminal/ws`, same port, same owner/Host checks plus a required
 allowed `Origin`) that ends after 30 minutes; typing needs a second two-tap **Take
