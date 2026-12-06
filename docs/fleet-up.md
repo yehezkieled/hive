@@ -42,8 +42,12 @@ Each service step probes its port and only starts what is closed. The
 firstmate step exits without doing anything when either a herdr pane in
 `FM_DIR` runs the `claude` agent (a crew pane opened there but running in its
 worktree does not count) or a `claude` process has `FM_DIR` as its
-working directory, so it never starts a second firstmate. Otherwise it makes
-sure the herdr server is up and runs `claude` in an idle shell pane (no agent,
+working directory. All `fleet-up` firstmate steps serialize their checks and
+launch through a lock in `LOG_DIR` (or `~/.local/state/hive-fleet-up` when that
+setting is absent); a concurrent caller that cannot acquire it
+logs and exits successfully without launching. A lock left by a crashed owner is
+reclaimed on the next run. Otherwise the step makes sure the herdr server is up
+and runs `claude` in an idle shell pane (no agent,
 cwd `FM_DIR`) of an earlier `firstmate` workspace, left when `claude` exited
 (for example no network at boot), so each rerun retries in place. Crew panes
 (any agent, or another cwd) are never reused; with no idle pane it creates a
@@ -61,8 +65,10 @@ a `claude` process in `FM_DIR`). When one appears it keeps it and starts nothing
 (`fleet-up: firstmate: herdr restored the firstmate session in ...; kept the restored
 session, not starting another`); only when none appears in the window does it start
 one (`nothing restored a firstmate within 15s; starting one`). It checks once more
-right before running `claude`, whether it started the server or not, so it never
-starts a second. When the server was already up there is no wait. The wait fits the
+right before running `claude`, whether it started the server or not. This catches a
+restore that lands while the step selects a pane, but herdr can still restore after
+that final check; preventing that race requires herdr to coordinate with this
+launch. When the server was already up there is no wait. The wait fits the
 desk's Wake (which gives the step 90 s: at most 20 s for the server and 15 s for the
 restore) and the 5-minute timer.
 

@@ -291,7 +291,7 @@ herdr_server_up() {
   "$HERDR_BIN" status --json 2>/dev/null | jq -e '.server.running == true' >/dev/null 2>&1
 }
 
-step_firstmate() {
+step_firstmate_locked() {
   if fm_pane_running; then
     log "firstmate: already running in a herdr pane at $FM_DIR; nothing to do"
     return 0
@@ -354,6 +354,41 @@ step_firstmate() {
   "$HERDR_BIN" pane run "$pane" "$FM_LAUNCH_CMD" \
     || { log "firstmate: could not run '$FM_LAUNCH_CMD' in pane $pane"; return 1; }
   log "firstmate: started in pane $pane"
+}
+
+step_firstmate() {
+  if [ "$DRY_RUN" = 1 ]; then
+    step_firstmate_locked
+    return
+  fi
+  local lock_dir="${LOG_DIR:-$HOME/.local/state/hive-fleet-up}"
+  mkdir -p "$lock_dir"
+  local lock="$lock_dir/firstmate.lock" owner stale="$lock_dir/firstmate.lock.stale.$$"
+  if ! mkdir "$lock" 2>/dev/null; then
+    owner="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+      log "firstmate: another fleet-up run holds the lock; skipping"
+      return 0
+    fi
+    if [ -n "$owner" ]; then
+      mv "$lock" "$stale" 2>/dev/null || {
+        log "firstmate: another fleet-up run holds the lock; skipping"
+        return 0
+      }
+      rm -rf "$stale"
+      mkdir "$lock" 2>/dev/null || {
+        log "firstmate: another fleet-up run holds the lock; skipping"
+        return 0
+      }
+    else
+      log "firstmate: another fleet-up run holds the lock; skipping"
+      return 0
+    fi
+  fi
+  printf '%s\n' "$$" >"$lock/pid"
+  FM_LOCK_PATH="$lock"
+  trap 'rm -rf "$FM_LOCK_PATH"' EXIT HUP INT TERM
+  step_firstmate_locked
 }
 
 # step_settings <step>: the settings an optional step cannot run without. The gateway and

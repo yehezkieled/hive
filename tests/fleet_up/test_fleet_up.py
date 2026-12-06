@@ -78,6 +78,7 @@ case "$1 $2" in
       printf '{"result":{"workspaces":[]}}'
     fi ;;
   "workspace create")
+    [ -z "${STUB_CREATE_DELAY:-}" ] || sleep "$STUB_CREATE_DELAY"
     touch "$STUB_DIR/created"
     [ -z "${STUB_RESTORE_ON_CREATE:-}" ] || restore
     printf '{"result":{"workspace":{"pane_id":"w1:p1"}}}' ;;
@@ -365,6 +366,25 @@ def test_nothing_restored_starts_exactly_one_firstmate_after_the_window(restorin
     assert sessions(stub) == ["claude "]
 
 
+def test_concurrent_firstmate_runs_start_exactly_one(env):
+    e, stub = env
+    e["STUB_CREATE_DELAY"] = "1"
+    first = subprocess.Popen(
+        ["bash", str(SCRIPT), "--only", "firstmate"],
+        env=e,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    time.sleep(0.1)
+    second = run(e, "--only", "firstmate")
+    first_out, first_err = first.communicate(timeout=10)
+    assert first.returncode == 0, first_out + first_err
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "another fleet-up run holds the lock" in second.stdout
+    assert sum(c.startswith("pane run") for c in calls(stub)) == 1
+
+
 def test_a_firstmate_already_running_starts_nothing(restoring):
     e, stub = restoring  # herdr is down too: the running session is found first
     subprocess.run(
@@ -390,7 +410,7 @@ def _bin(tmp_path, *tools):
 
 
 # What the firstmate step and the herdr stub need; no herdr, as on a service manager's PATH.
-SERVICE_TOOLS = ("bash", "cat", "dirname", "jq", "touch")
+SERVICE_TOOLS = ("bash", "cat", "dirname", "jq", "mkdir", "mv", "rm", "touch")
 
 
 def _bin_without_setsid(tmp_path):
