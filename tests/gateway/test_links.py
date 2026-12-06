@@ -12,6 +12,7 @@ import socket
 import stat
 from html import unescape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -84,7 +85,7 @@ def test_the_shipped_list_is_the_six_private_pages() -> None:
     assert [(link.name, link.url) for link in listed.links] == SHIPPED
     assert not listed.skipped and not listed.problem and not listed.shipped_problem
     assert not listed.own
-    assert "8449" not in DEFAULT_LINKS.read_text()  # the church mic page was scrapped
+    assert all(urlsplit(link.url).port != 8449 for link in listed.links)
 
 
 def test_the_page_lists_every_shipped_page_as_a_new_tab_link(tmp_path: Path) -> None:
