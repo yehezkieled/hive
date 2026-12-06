@@ -16,19 +16,10 @@ One small file holds the whole page, one private page a line:
 Name | address | optional note
 ```
 
-The shipped list is [`deploy/links/links.conf`](../deploy/links/links.conf):
-
-| Name | Address |
-|---|---|
-| Hive desk | `https://desktop-lfme032.tailfb3900.ts.net/` (no port; `:8446` still works) |
-| Broke No More | `https://desktop-lfme032.tailfb3900.ts.net:8444/` |
-| Review boards | `https://desktop-lfme032.tailfb3900.ts.net:8445/` |
-| Rumble Arena play copy | `https://desktop-lfme032.tailfb3900.ts.net:8447/` |
-| Clip desk | `https://desktop-lfme032.tailfb3900.ts.net:8448/` |
-| Previews | `https://desktop-lfme032.tailfb3900.ts.net:8443/` |
-
-These are the addresses `tailscale serve status` shows on the PC (tailnet only). The
-list does not change what is served; it only names it.
+The shipped list is [`deploy/links/links.conf`](../deploy/links/links.conf), which is
+the authoritative list of names and addresses. These are the addresses `tailscale serve
+status` shows on the PC (tailnet only). The list does not change what is served; it only
+names it.
 
 ## Change an address (a one-line edit)
 
