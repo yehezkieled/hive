@@ -449,7 +449,7 @@ def client_data_ok(client_data_json: bytes, kind: str, challenge: bytes, origin:
     return client_data_json[len(expected)] in (0x7D, 0x2C)  # "}" or ","
 
 
-@dataclass(frozen=True)
+@dataclass
 class Credential:
     credential_id: bytes
     public_point: bytes
@@ -482,6 +482,7 @@ def check_assertion(
     count = int.from_bytes(data[33:37], "big")
     if (count or credential.sign_count) and count <= credential.sign_count:
         return "counter"
+    credential.sign_count = count
     return "ok"
 
 

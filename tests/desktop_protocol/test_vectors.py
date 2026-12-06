@@ -120,6 +120,51 @@ def test_passkey_assertion_is_accepted(vectors: dict) -> None:
     assert verdict == "ok"
 
 
+def test_passkey_counter_is_stored_and_zero_counter_remains_accepted(vectors: dict) -> None:
+    signoff, cfg = vectors["signoff"], vectors["config"]
+    challenge = bytes.fromhex(signoff["th"])
+    credential = _credential(vectors)
+    client_data = ref.make_client_data("webauthn.get", challenge, cfg["origin"])
+    private = ref.ec.derive_private_key(
+        int(vectors["keys"]["passkey"]["private"], 16), ref.CURVE
+    )
+
+    def assertion(sign_count: int) -> ref.Assertion:
+        authenticator_data = ref.make_authenticator_data(
+            cfg["rp_id"], ref.FLAG_UP | ref.FLAG_UV | ref.FLAG_BE | ref.FLAG_BS, sign_count
+        )
+        signature = ref.sign_der(private, authenticator_data + ref.sha256(client_data))
+        return ref.Assertion(
+            credential.credential_id, authenticator_data, client_data, signature
+        )
+
+    incremented = assertion(1)
+    assert (
+        ref.check_assertion(incremented, challenge, cfg["origin"], cfg["rp_id"], credential)
+        == "ok"
+    )
+    assert credential.sign_count == 1
+    assert (
+        ref.check_assertion(incremented, challenge, cfg["origin"], cfg["rp_id"], credential)
+        == "counter"
+    )
+
+    zero_counter_credential = _credential(vectors)
+    zero_counter = assertion(0)
+    for _ in range(2):
+        assert (
+            ref.check_assertion(
+                zero_counter,
+                challenge,
+                cfg["origin"],
+                cfg["rp_id"],
+                zero_counter_credential,
+            )
+            == "ok"
+        )
+        assert zero_counter_credential.sign_count == 0
+
+
 def test_every_refused_assertion_is_refused_for_its_reason(vectors: dict) -> None:
     th, cfg = bytes.fromhex(vectors["signoff"]["th"]), vectors["config"]
     seen = set()
