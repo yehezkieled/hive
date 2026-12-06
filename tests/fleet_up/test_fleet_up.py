@@ -661,9 +661,13 @@ def test_a_launch_command_that_resumes_itself_runs_as_set(restoring):
     r = run(e, "--only", "firstmate")
     assert r.returncode == 0, r.stdout + r.stderr
     assert sessions(stub) == ["claude --continue"]
-    assert r.stdout.count(
-        "firstmate: started via the configured launch command, which owns resume-or-blank (resume vs blank not observed by fleet-up)"
-    ) == 1
+    assert (
+        r.stdout.count(
+            "firstmate: started via the configured launch command, which owns resume-or-blank "
+            "(resume vs blank not observed by fleet-up)"
+        )
+        == 1
+    )
     assert SESSION_ID not in _all_logs(e, r)
 
 
