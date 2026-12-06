@@ -83,7 +83,11 @@ ceiling = 1                           the best rung allowed
 every tick:
 
   DOWN, at once when the link cannot carry the rung:
-    if A < lo(rung) for 2 ticks in a row, or more than 250 ms of picture is waiting:
+    if more than 250 ms of picture is waiting:
+        rung = min(5, rung + 1)
+        if this is within 10 s of the last step up:  hold = min(2 * hold, 160 s)
+        last_down = now
+    else if A < lo(rung) for 2 ticks in a row:
         rung = the best rung r, from the ceiling down, with lo(r) <= A; rung 5 if none
         if this is within 10 s of the last step up:  hold = min(2 * hold, 160 s)
         last_down = now

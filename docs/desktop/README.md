@@ -52,11 +52,11 @@ Given with his go-ahead on the build plan, 7 Dec 2026.
 | D2 | Armed on demand, with a passkey-guarded hard-off | protocol.md 4.1, 4.2, 6.4 |
 | D3 | Enrolled device plus passkey, checked on Windows; the PC locks at the end | protocol.md 6, 4.4 |
 | D4 | No emergency door | Nothing in the protocol serves a page or a login from the agent |
-| D5 | The Windows program is built on this host with `cargo-xwin`; a Windows runner in CI only tests | checkpoints.md 0.3 |
+| D5 | The Windows program is built on this host with `cargo-xwin`; a Windows runner in CI only tests | checkpoints.md 0.4 |
 | D6 | Sessions of 60 minutes, extended by one touch; 15 minutes idle ends | protocol.md 4.3, 6.7 |
 | D7 | Separate confirms for Terminal and Desktop | protocol.md 5.1 |
 | - | A standing go for unraised prototype runs in his session | protocol.md 13; checkpoints.md, rule 1 |
-| - | Probes C1 and C2 approved | checkpoints.md 0.1, 0.2 |
+| - | Probes C1 and C2 approved | checkpoints.md 0.2, 0.3 |
 | - | "It must be able to make changes on the desktop": full control, not view only | protocol.md 8.3, 8.4, 10.6 |
 
 ## Where this differs from the build plan

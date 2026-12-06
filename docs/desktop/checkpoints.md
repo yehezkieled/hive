@@ -40,10 +40,23 @@ in WSL), or both. "Proves" points at requirements in
 
 ## Checkpoint 0: decided and probed
 
-Done when the spec and mockups are approved, the probes have answers, and a Windows
-program exists. No Windows change.
+Done when the spec and mockups are approved, the probes have answers, and the version-only
+Windows program exists. The program is built only after spec approval; no product code
+precedes that approval. No Windows change.
 
-### 0.1 The tailnet, read-only (C1)
+### 0.1 The spec is approved
+
+1. This directory is merged.
+2. The security lane has reviewed [protocol.md](protocol.md) against
+   [threat-model.md](threat-model.md), starting from
+   [its list](threat-model.md#8-what-the-first-review-should-attack), and its findings
+   are closed or accepted in writing.
+3. The mockups of the three Machine tabs are approved copies in `docs/design/`.
+
+No Windows program is built before this approval. The program in 0.4 is plan stage 0:
+it has no product logic and prints its version only.
+
+### 0.2 The tailnet, read-only (C1)
 
 Worker, with the captain's go for C1. Runs Tailscale's own read-only commands on the
 Windows side, the same kind of probe the Machine page already runs.
@@ -60,7 +73,7 @@ Windows side, the same kind of probe the Machine page already runs.
 median ping, and the JSON field names. **Decides** whether C9 (router port) is needed.
 **Proves** open point 6.
 
-### 0.2 Three iPad probes (C2)
+### 0.3 Three iPad probes (C2)
 
 Captain, two minutes each, on the iPad he will carry. Each probe is a small page on a
 throwaway desk; it shows its result as plain text he can read out or screenshot.
@@ -75,7 +88,7 @@ throwaway desk; it shows its result as plain text he can read out or screenshot.
 and iPadOS version. **Proves** open points 2, 3 and 10. A "no" changes the plan as that
 table says; it does not fail the checkpoint.
 
-### 0.3 A Windows program exists
+### 0.4 A Windows program exists
 
 Worker builds on this host with `cargo-xwin`; Captain or Worker runs it unraised.
 
@@ -85,15 +98,6 @@ Worker builds on this host with `cargo-xwin`; Captain or Worker runs it unraised
 
 **Pass when** it prints its version and exits 0. **Record** the build command, the
 toolchain versions and the file's SHA-256.
-
-### 0.4 The spec is approved
-
-1. This directory is merged.
-2. The security lane has reviewed [protocol.md](protocol.md) against
-   [threat-model.md](threat-model.md), starting from
-   [its list](threat-model.md#8-what-the-first-review-should-attack), and its findings
-   are closed or accepted in writing.
-3. The mockups of the three Machine tabs are approved copies in `docs/design/`.
 
 ---
 
