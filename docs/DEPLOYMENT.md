@@ -1207,7 +1207,7 @@ become no-ops — Hive still boots.
 
 ## Gateway (desk, ADR 0030)
 
-`python -m hive.gateway` serves the desk (Home, Project, Chat, Config, Machine, Sign-ins, Run and Terminal pages,
+`python -m hive.gateway` serves the desk (Home, Project, Chat, Config, Machine, Sign-ins, Links, Run and Terminal pages,
 every one under the same top bar, whose menu links each of them except Project and never moves between pages)
 on `127.0.0.1:8480` only; the bind is not configurable. It needs no database
 and no running Hive process; the one piece of Hive code it uses is the headless
@@ -1276,6 +1276,15 @@ The Claude card also has a live "can Claude answer right now?"
 light: one unsigned `GET` of `HIVE_GATEWAY_CLAUDE_REACH` (status code and Cloudflare marker
 only, no credential), at most once a minute and only while a Sign-ins page asks, cached
 and off the request path (`gateway/reach.py`).
+
+**Links (`/links`).** In the menu. The owner's private pages on the PC, each a plain name
+over its address, as links that open in a new tab (`gateway/links.py`). Read-only: no
+form, no action, and the desk never opens, resolves or checks a listed address. The list is
+one file, one `Name | address | note` line a page: the shipped
+`deploy/links/links.conf`, or the owner's own `HIVE_GATEWAY_LINKS` copy, which replaces it
+whole and is read on every page view, so changing an address is a one-line edit with no
+restart. A bad line is skipped and an unusable copy falls back to the shipped list; the
+page says which. The format and the one-line edit: [links.md](links.md).
 
 **Run (`/run`).** A short, fixed list of fix buttons (`gateway/runqueue.py`), each one exact
 named action with no free text. The Linux buttons run, as the desk's own user and with an
@@ -1494,6 +1503,7 @@ no cross-site `Sec-Fetch-Site`.
 | `HIVE_GATEWAY_CLAUDE` | `claude` on `PATH`, else `~/.local/bin/claude` (the Sign-ins page's Claude Renew runs its `auth login`; `off`, or a host without it, offers no Renew) |
 | `HIVE_GATEWAY_GH` | `gh` on `PATH` (the Sign-ins page's GitHub row, `auth status`, and its Renew, `auth login --web`; `off`, or a host without it, leaves the row `unknown` with no Renew) |
 | `HIVE_GATEWAY_CLAUDE_REACH` | `https://api.anthropic.com/v1/models` (the Sign-ins page's live Claude light: one unsigned HTTPS `GET`, at most once a minute while the page is open, reading the status code and Cloudflare's block marker only; `off`, or anything but a plain `https://` address, turns it off) |
+| `HIVE_GATEWAY_LINKS` | `~/.config/hive/links.conf` (the owner's own list for the Links page, replacing the shipped `deploy/links/links.conf` whole; read on each page view; a missing or unusable file leaves the shipped list; `off` never reads it; [links.md](links.md)) |
 
 ### Live updates, alerts and live tail
 
@@ -1543,6 +1553,11 @@ The desk binds `127.0.0.1:8480` and is published to the tailnet only:
 tailscale serve --bg --https=8446 http://127.0.0.1:8480
 tailscale serve status        # every line must say "(tailnet only)"; never use funnel
 ```
+
+This PC also publishes the desk on the default HTTPS port with
+`tailscale serve --bg --https=443 http://127.0.0.1:8480`, so
+`https://desktop-lfme032.tailfb3900.ts.net/` reaches the same desk and is the address
+listed on the Links page; `:8446` keeps working too.
 
 Install and run it as a user service (`deploy/systemd/hive-gateway.service`; edit
 `WorkingDirectory` if the checkout is elsewhere):

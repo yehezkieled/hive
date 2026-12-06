@@ -85,7 +85,7 @@ ACT_NAMES = (
 )
 PUSH_POSTS = ("/push/subscribe", "/push/unsubscribe")
 NEXT_RE = re.compile(
-    r"^/(chat|config|machine|run|signins|terminal|p/[A-Za-z0-9%._~-]{1,200}|\?focus=[A-Za-z0-9%._~-]{1,200})?$"
+    r"^/(chat|config|links|machine|run|signins|terminal|p/[A-Za-z0-9%._~-]{1,200}|\?focus=[A-Za-z0-9%._~-]{1,200})?$"
 )
 
 

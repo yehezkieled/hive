@@ -3,7 +3,7 @@ pinned by hash in the CSP) for local times and self-refresh. Forms post to /act/
 
 One module per page over a shared shell: style and script hold the inlined CSS and JS,
 shell the per-render context, the top bar and the page frame, needs the decision cards;
-then home, project, chat, config, machine, run, signins, terminal
+then home, project, chat, config, machine, run, signins, links, terminal
 and results. Callers use this package's names (pages.render_home, pages.Ctx), which
 are re-exported here.
 """
@@ -13,6 +13,7 @@ from __future__ import annotations
 from hive.gateway.pages.chat import render_chat
 from hive.gateway.pages.config import render_config
 from hive.gateway.pages.home import render_home
+from hive.gateway.pages.links import render_links
 from hive.gateway.pages.machine import MACHINE_REFRESH_MS, render_machine
 from hive.gateway.pages.project import render_project, render_watch
 from hive.gateway.pages.results import render_confirm, render_outcome, render_result
@@ -61,6 +62,7 @@ __all__ = [
     "render_config",
     "render_confirm",
     "render_home",
+    "render_links",
     "render_machine",
     "render_outcome",
     "render_project",

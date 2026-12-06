@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hive.gateway import fmconfig, pages, runqueue
+from hive.gateway import fmconfig, links, pages, runqueue
 from hive.gateway.chat import ChatView, Receipt
 from tests.gateway.test_stack_home import _busy_desk, _in_chrome, needs_chrome
 
@@ -97,6 +97,20 @@ def _signins(tmp_path: Path) -> str:
     return pages.render_signins(ts._panel(flow, tmp_path), pages.Ctx("t"))
 
 
+def _links() -> str:
+    found = tuple(
+        links.Link(
+            f"Private page number {i} with a long plain name",
+            f"https://desktop-lfme032.tailfb3900.ts.net:{8440 + i}/some/longer/path?view={i}",
+            "A note that runs to the end of the line it is given on a phone." if i % 2 else "",
+        )
+        for i in range(links.MAX_LINKS)
+    )
+    skipped = tuple(links.Skipped(n, "it has no address after the name") for n in (4, 9))
+    listed = links.LinkList(found, True, "~/.config/hive/links.conf", skipped=skipped)
+    return pages.render_links(listed, pages.Ctx("t"))
+
+
 def _project() -> str:
     from hive.gateway.desk import Crew, NeedsYou, Project, Row
     from hive.gateway.snapshot import Snapshot
@@ -126,6 +140,7 @@ PAGES: dict[str, Callable[[Path], str]] = {
     "machine": lambda _: _machine(),
     "run": lambda _: _run(),
     "signins": _signins,  # mid-flow: the sign-in steps above the three cards
+    "links": lambda _: _links(),  # a full list under a skipped-lines notice
     "terminal": lambda _: pages.render_terminal(pages.Ctx("t"), True),  # the gate: no list
     "project": lambda _: _project(),
     "watch": lambda _: _watch(),  # its output scrolls in its panel; empty here
@@ -133,7 +148,7 @@ PAGES: dict[str, Callable[[Path], str]] = {
 
 DRIVER = """
 function st(){var m=q('main'),de=document.documentElement;
-var bodies=[].filter.call(document.querySelectorAll('.pn__b,.sgb'),
+var bodies=[].filter.call(document.querySelectorAll('.pn__b,.sgb,.lkb'),
 function(b){return b.getClientRects().length;});
 return {page:de.scrollHeight>innerHeight+1,side:de.scrollWidth>innerWidth+1,
 main:m.scrollHeight>m.clientHeight+1,

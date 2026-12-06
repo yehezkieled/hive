@@ -19,6 +19,9 @@ DEFAULT_ORIGIN = "https://desktop-lfme032.tailfb3900.ts.net:8446"
 DEFAULT_BOARD_URL = "https://desktop-lfme032.tailfb3900.ts.net:8445"
 DEFAULT_TZ = "Australia/Sydney"
 DEFAULT_FLEET_UP = Path(__file__).resolve().parents[3] / "scripts" / "fleet-up.sh"
+# The Links page's shipped list, and where a PC keeps its own (docs/links.md).
+DEFAULT_LINKS = Path(__file__).resolve().parents[3] / "deploy" / "links" / "links.conf"
+DEFAULT_LINKS_OWN = "~/.config/hive/links.conf"
 LOOPBACK_PEERS = frozenset({"127.0.0.1", "::1"})
 # Under WSL the PC's own tools are Windows programs; a service's PATH does not list them.
 WINDOWS_TAILSCALE = Path("/mnt/c/Program Files/Tailscale/tailscale.exe")
@@ -121,6 +124,10 @@ class GatewaySettings:
     # The Sign-ins page's live "can Claude answer?" light: the one address it asks, unsigned.
     # None: the light reads "not checked".
     claude_reach: str | None = None
+    # The Links page's list: the shipped file, and the owner's own, which replaces it whole.
+    # None: the shipped list only.
+    links_shipped: Path = DEFAULT_LINKS
+    links_own: Path | None = None
 
     @property
     def state_dir(self) -> Path:
@@ -177,6 +184,7 @@ class GatewaySettings:
             gh=_binary(env.get("HIVE_GATEWAY_GH", "").strip(), "gh"),
             claude_reach=_claude_reach(env.get("HIVE_GATEWAY_CLAUDE_REACH", "").strip()),
             terminal=env.get("HIVE_GATEWAY_TERMINAL", "").strip().lower() != "off",
+            links_own=_links_own(env.get("HIVE_GATEWAY_LINKS", "").strip()),
         )
 
 
@@ -227,6 +235,13 @@ def _claude_reach(value: str) -> str | None:
         return None
     url = value or DEFAULT_CLAUDE_REACH
     return url if _CLAUDE_REACH_RE.fullmatch(url) else None
+
+
+def _links_own(value: str) -> Path | None:
+    """The owner's own Links list; ``off`` leaves the page on the shipped one."""
+    if value == "off":
+        return None
+    return Path(value or DEFAULT_LINKS_OWN).expanduser()
 
 
 def _admin_helper(value: str) -> Path | None:

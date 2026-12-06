@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from hive.gateway import actions, fmconfig, machine, pages
+from hive.gateway import actions, fmconfig, links, machine, pages
 from hive.gateway.actions import ActionError, Tokens
 from hive.gateway.auth import forbidden
 from hive.gateway.chat import load_chat
@@ -92,7 +92,7 @@ class Services:
 
 
 def add_page_routes(app: FastAPI, s: Services) -> None:
-    """The Desk, a project, Config, Machine, Chat and a crew's live output."""
+    """The Desk, a project, Config, Machine, Chat, Links and a crew's live output."""
 
     @app.get("/", response_class=HTMLResponse)
     async def home(focus: str = "") -> HTMLResponse:
@@ -148,6 +148,14 @@ def add_page_routes(app: FastAPI, s: Services) -> None:
         snap = await s.provider.get()
         view = await load_chat(s.settings)
         return HTMLResponse(pages.render_chat(view, await s.ctx_for(snap, "/chat")))
+
+    @app.get("/links", response_class=HTMLResponse)
+    async def links_page() -> HTMLResponse:
+        """The owner's private pages, by name. The list is read from its file on each view;
+        no address in it is opened, resolved or checked."""
+        snap = await s.provider.get()
+        listed = await asyncio.to_thread(links.load, s.settings.links_shipped, s.settings.links_own)
+        return HTMLResponse(pages.render_links(listed, await s.ctx_for(snap, "/links")))
 
     @app.get("/w/{task}", response_class=HTMLResponse)
     async def watch(task: str) -> HTMLResponse:

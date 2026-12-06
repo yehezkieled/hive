@@ -363,6 +363,7 @@ NAV = (
     ("run", "/run", "Run"),
     ("terminal", "/terminal", "Terminal"),
     ("signins", "/signins", "Sign-ins"),
+    ("links", "/links", "Links"),
 )
 
 
