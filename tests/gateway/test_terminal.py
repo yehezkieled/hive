@@ -207,7 +207,7 @@ def client(make: Callable[..., object]) -> Iterator[TestClient]:
 
 
 def act(c: TestClient, headers: dict[str, str] = POST, **fields: str):
-    data = {"csrf": CSRF.csrf(), "next": "/terminal", **fields}
+    data = {"csrf": CSRF.csrf(), "next": "/machine/terminal", **fields}
     return c.post("/act/terminal", content=urlencode(data), headers=headers)
 
 
@@ -269,12 +269,15 @@ def sync(ws) -> None:
 
 
 def test_the_page_is_owner_only_and_carries_no_terminal_data(client: TestClient) -> None:
-    assert client.get("/terminal").status_code == 403
+    assert client.get("/machine/terminal").status_code == 403
     assert (
-        client.get("/terminal", headers={**GOOD, "tailscale-user-login": "x@y"}).status_code == 403
+        client.get("/machine/terminal", headers={**GOOD, "tailscale-user-login": "x@y"}).status_code
+        == 403
     )
-    assert client.get("/terminal", headers={**GOOD, "host": "evil.example"}).status_code == 403
-    page = client.get("/terminal", headers=GOOD)
+    assert (
+        client.get("/machine/terminal", headers={**GOOD, "host": "evil.example"}).status_code == 403
+    )
+    page = client.get("/machine/terminal", headers=GOOD)
     assert page.status_code == 200
     assert "Confirm it is you" in page.text and "Open terminal" in page.text
     assert CANARY not in page.text and "\x1b" not in page.text
@@ -304,14 +307,14 @@ def test_a_peer_that_is_not_loopback_is_refused(world: World) -> None:
     s = world.settings()
     app = create_app(s, tokens=CSRF, term=terminal.TerminalService(s))
     with TestClient(app, client=("100.64.0.9", 5000)) as c:
-        assert c.get("/terminal", headers=GOOD).status_code == 403
+        assert c.get("/machine/terminal", headers=GOOD).status_code == 403
         with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("/terminal/ws", headers=WS):
                 pass
 
 
 def test_the_page_has_its_own_policy_and_the_others_keep_theirs(client: TestClient) -> None:
-    csp = client.get("/terminal", headers=GOOD).headers["content-security-policy"]
+    csp = client.get("/machine/terminal", headers=GOOD).headers["content-security-policy"]
     assert pages.TERMINAL_SCRIPT_CSP_HASH in csp and pages.SCRIPT_CSP_HASH in csp
     assert f"wss://{HOST}" in csp and "default-src 'none'" in csp
     assert csp == terminal_csp(ORIGIN)
@@ -726,12 +729,66 @@ def test_the_number_of_tabs_is_capped(client: TestClient) -> None:
             s.__exit__(None, None, None)
 
 
+# ---- Terminal and Desktop are tabs of Machine ---------------------------------------------
+
+
+def test_the_old_terminal_address_redirects_to_the_machine_tab(client: TestClient) -> None:
+    assert client.get("/terminal", follow_redirects=False).status_code == 403  # owner only first
+    res = client.get("/terminal", headers=GOOD, follow_redirects=False)
+    assert res.status_code == 308 and res.headers["location"] == "/machine/terminal"
+    followed = client.get("/terminal", headers=GOOD)
+    assert followed.status_code == 200 and "Open terminal" in followed.text
+
+
+def test_the_terminal_policy_follows_the_page_not_the_old_address(client: TestClient) -> None:
+    old = client.get("/terminal", headers=GOOD, follow_redirects=False)
+    assert "wss://" not in old.headers["content-security-policy"]
+    new = client.get("/machine/terminal", headers=GOOD)
+    assert "wss://" in new.headers["content-security-policy"]
+    assert pages.TERMINAL_SCRIPT_CSP_HASH in new.headers["content-security-policy"]
+
+
+def test_machine_pages_share_one_tab_strip(client: TestClient) -> None:
+    strips = {}
+    for path, tab in (
+        ("/machine", "health"),
+        ("/machine/terminal", "terminal"),
+        ("/machine/desktop", "desktop"),
+    ):
+        res = client.get(path, headers=GOOD)
+        assert res.status_code == 200, path
+        html = res.text
+        strip = html.split("class=mtabs", 1)[1].split("</div>", 1)[0]
+        labels = ["Health", "Terminal", "Desktop"]
+        assert [x for x in labels if f">{x}</a>" in strip] == labels
+        current = [x for x in labels if f"aria-current=page>{x}</a>" in strip]
+        assert current == [tab.capitalize()], path
+        # the top bar marks Machine, and only Machine, whichever tab is open
+        bar = html.split("</nav>", 1)[0]
+        assert bar.count("aria-current=page") == 1 and "aria-current=page>Machine<" in bar
+        strips[path] = strip.replace(" aria-current=page", "")
+    assert len(set(strips.values())) == 1
+
+
+def test_the_desktop_tab_is_a_held_place_that_reaches_nothing(
+    client: TestClient, world: World
+) -> None:
+    assert client.get("/machine/desktop").status_code == 403
+    page = client.get("/machine/desktop", headers=GOOD)
+    assert page.status_code == 200 and "Not available yet" in page.text
+    assert page.text.count("<button class=tile") == 6
+    assert page.text.count(" disabled aria-disabled=true") == 6
+    main = page.text.split("<main>", 1)[1].split("</main>", 1)[0]  # the shared script is outside
+    assert "<form" not in main and "<script" not in main and "/act/" not in main
+    assert world.calls() == []
+
+
 # ---- switched off, vendored files ----------------------------------------------------------
 
 
 def test_switched_off_offers_nothing(make: Callable[..., object], world: World) -> None:
     with make(world.settings(terminal=False)) as c:  # type: ignore[attr-defined]
-        page = c.get("/terminal", headers=GOOD)
+        page = c.get("/machine/terminal", headers=GOOD)
         assert page.status_code == 200 and "switched off" in page.text
         assert "term-open" not in page.text and pages.XTERM_JS not in page.text
         assert act(c).status_code == 404
@@ -739,8 +796,8 @@ def test_switched_off_offers_nothing(make: Callable[..., object], world: World) 
         with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("/terminal/ws", headers=WS):
                 pass
-        # the menu is the same on every page and its Terminal link lands on the notice above;
-        # nothing else (the firstmate chip, the Machine page) offers a way in
+        # Terminal is a tab of Machine: while it is off the tab is left out, and nothing else
+        # (the firstmate chip, the Machine page) offers a way in
         after_menu = c.get("/machine", headers=GOOD).text.split("</nav>", 1)[1]
         assert "/terminal" not in after_menu
     assert world.calls() == []
@@ -756,7 +813,7 @@ def test_the_emulator_is_the_pinned_local_file(client: TestClient) -> None:
     assert "immutable" in res.headers["cache-control"]
     assert client.get(f"/vendor/{pages.XTERM_JS}").status_code == 403
     assert client.get("/vendor/xterm.js.map", headers=GOOD).status_code == 404
-    page = client.get("/terminal", headers=GOOD).text
+    page = client.get("/machine/terminal", headers=GOOD).text
     assert f"src='/vendor/{pages.XTERM_JS}' integrity='{pages.XTERM_SRI}'" in page
     assert "cdn" not in page.lower() and "https://" not in page.split("<script src=")[1][:80]
 

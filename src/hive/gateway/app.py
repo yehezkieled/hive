@@ -53,7 +53,12 @@ from hive.gateway.runroutes import _run, add_run_routes
 from hive.gateway.settings import GatewaySettings
 from hive.gateway.signinroutes import SIGNIN_ACTIONS, _signin, add_signin_routes
 from hive.gateway.snapshot import SnapshotProvider
-from hive.gateway.terminalroutes import _terminal_open, add_terminal_routes, terminal_csp
+from hive.gateway.terminalroutes import (
+    TERMINAL_PATH,
+    _terminal_open,
+    add_terminal_routes,
+    terminal_csp,
+)
 from hive.gateway.wake import WakeService
 from hive.gateway.watchdog import Watchdog, WatchdogStore
 
@@ -85,7 +90,7 @@ ACT_NAMES = (
 )
 PUSH_POSTS = ("/push/subscribe", "/push/unsubscribe")
 NEXT_RE = re.compile(
-    r"^/(chat|config|links|machine|run|signins|terminal|p/[A-Za-z0-9%._~-]{1,200}|\?focus=[A-Za-z0-9%._~-]{1,200})?$"
+    r"^/(chat|config|links|machine|machine/terminal|machine/desktop|run|signins|terminal|p/[A-Za-z0-9%._~-]{1,200}|\?focus=[A-Za-z0-9%._~-]{1,200})?$"
 )
 
 
@@ -189,7 +194,7 @@ def create_app(
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         path = request.url.path
-        if path == "/terminal":
+        if path == TERMINAL_PATH:
             response.headers["Content-Security-Policy"] = term_csp
         if path.startswith("/fonts/") and response.status_code == 200:
             response.headers["Cache-Control"] = "private, max-age=604800"

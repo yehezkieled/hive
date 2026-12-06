@@ -455,6 +455,12 @@ form.is-sent button{opacity:.75}
 .mach{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
 @media (min-width:641px) and (max-width:1023px){.mach{grid-template-columns:minmax(0,1fr);grid-template-rows:fit-content(60%) minmax(0,1fr)}}
 .mach__sum{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.mtabs{flex:none;display:flex;gap:4px;padding:12px 0 0;border-bottom:1px solid var(--line)}
+.mtabs a{position:relative;display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font:500 15px var(--ft);
+color:var(--muted);text-decoration:none}
+.mtabs a:hover,.mtabs a[aria-current]{color:var(--ink)}
+.mtabs a[aria-current]::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:3px;
+border-radius:2px 2px 0 0;background:var(--mark)}
 .mach__term{font-size:15px}
 @media (max-width:640px){.mach__term{display:none}}
 .chain{position:relative;list-style:none;margin:0;padding:0}

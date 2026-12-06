@@ -7,7 +7,7 @@ import base64
 import hashlib
 from pathlib import Path
 
-from hive.gateway.pages.shell import Ctx, _page
+from hive.gateway.pages.shell import Ctx, _machine_tabs, _page
 
 # ---- Terminal page ---------------------------------------------------------------------------
 # Firstmate's own herdr pane, behind the step-up (see ``terminal.py``). The page carries no
@@ -99,7 +99,7 @@ font:16px/1.35 var(--fm)}
 @media (prefers-color-scheme:dark){.tframe,.tframe__msg{background:#0f0d09}}
 /* A phone keeps every row it can for the screen: the live terminal drops the page title (the
 menu marks the page) and the paste box keeps one row, so 30 rows fit at the smallest font. */
-@media (max-width:640px){.termpage .ph .sub{display:none}.termpage:has(.tlive:not([hidden])) .ph{display:none}
+@media (max-width:640px){.termpage .ph .sub{display:none}.termpage:has(.tlive:not([hidden])) :is(.ph,.mtabs){display:none}
 .termpage:has(.tlive:not([hidden])) .term{padding-top:12px}.tbar{padding:8px}.tbar__who{flex-basis:100%;order:3}
 .facts{grid-template-columns:minmax(0,1fr)}.facts li{min-height:48px}.gate{padding:18px}.gate h2{font-size:22px}
 .tpaste .btn{padding:0 12px}}
@@ -331,6 +331,7 @@ def render_terminal(ctx: Ctx, enabled: bool) -> str:
     websocket, after a finished step-up.
     """
     head = (
+        f"{_machine_tabs('terminal', enabled)}"
         "<div class=ph><h1>Terminal</h1>"
         "<span class=sub>Firstmate’s own session, live, as it shows on the PC.</span></div>"
     )

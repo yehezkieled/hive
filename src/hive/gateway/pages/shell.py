@@ -322,9 +322,7 @@ def _fm_chip(ctx: Ctx) -> str:
             always=True,
         )
     if ctx.terminal:
-        wake += (
-            "<p class=fmpop__term><a class=lnk href='/terminal'>Open firstmate’s terminal</a></p>"
-        )
+        wake += "<p class=fmpop__term><a class=lnk href='/machine/terminal'>Open firstmate’s terminal</a></p>"
     wake += _watchdog_panel(ctx)
     return (
         f"<details class=qwrap id=fmchip{' data-trying' if trying else ''}>"
@@ -361,13 +359,17 @@ NAV = (
     ("config", "/config", "Config"),
     ("machine", "/machine", "Machine"),
     ("run", "/run", "Run"),
-    ("terminal", "/terminal", "Terminal"),
     ("signins", "/signins", "Sign-ins"),
     ("links", "/links", "Links"),
 )
 
 
+# The Machine link covers three pages: its tabs (see ``_machine_tabs``) keep one link current.
+_NAV_GROUP = {"terminal": "machine", "desktop": "machine"}
+
+
 def _nav(active: str) -> str:
+    active = _NAV_GROUP.get(active, active)
     links = "".join(
         f"<a href='{href}'{' aria-current=page' if name == active else ''}>{label}</a>"
         for name, href, label in NAV
@@ -436,3 +438,24 @@ def _tabs(kind: str, items: list[tuple[str, str, int | str | None]], current: st
         for key, label, n in items
     )
     return f"<div class='tabs tabs--{kind}' role=tablist data-tabset={kind}>{buttons}</div>"
+
+
+# The Machine link's three tabs, each its own page (so each keeps its own browser rules, off
+# switch and log): (``current`` name, href, label).
+MACHINE_TABS = (
+    ("health", "/machine", "Health"),
+    ("terminal", "/machine/terminal", "Terminal"),
+    ("desktop", "/machine/desktop", "Desktop"),
+)
+
+
+def _machine_tabs(current: str, terminal: bool = True) -> str:
+    """The tab strip at the top of every Machine page. Plain links: changing tab loads the
+    page. Terminal's tab is left out while that page is switched off, unless it is the
+    page being shown."""
+    links = "".join(
+        f"<a href='{href}'{' aria-current=page' if name == current else ''}>{label}</a>"
+        for name, href, label in MACHINE_TABS
+        if name != "terminal" or terminal or current == "terminal"
+    )
+    return f"<div class=mtabs role=navigation aria-label='Machine sections'>{links}</div>"
