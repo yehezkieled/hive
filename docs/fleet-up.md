@@ -42,13 +42,38 @@ Each service step probes its port and only starts what is closed. The
 firstmate step exits without doing anything when either a herdr pane in
 `FM_DIR` runs the `claude` agent (a crew pane opened there but running in its
 worktree does not count) or a `claude` process has `FM_DIR` as its
-working directory, so it never starts a second firstmate. Otherwise it makes
-sure the herdr server is up and runs `claude` in an idle shell pane (no agent,
+working directory. All `fleet-up` firstmate steps serialize their checks and
+launch through a lock in `LOG_DIR` (or `~/.local/state/hive-fleet-up` when that
+setting is absent); a concurrent caller that cannot acquire it
+logs and exits successfully without launching. A stale lock is reclaimed after a
+three-second creation grace period, and a recorded PID counts as an owner only
+while it still identifies a `fleet-up.sh` process. Otherwise the step makes sure
+the herdr server is up and runs `claude` in an idle shell pane (no agent,
 cwd `FM_DIR`) of an earlier `firstmate` workspace, left when `claude` exited
 (for example no network at boot), so each rerun retries in place. Crew panes
 (any agent, or another cwd) are never reused; with no idle pane it creates a
 new workspace at `FM_DIR`. It runs `claude` (the launch command in firstmate's
-README, "Install and launch"). [UNSURE] Starting the herdr server with `herdr server` when it is
+README, "Install and launch").
+
+**herdr's session restore wins.** When the step has to start the herdr server
+(after a boot), herdr restores its last session a few seconds later, firstmate's
+`claude --resume` with it. A fresh `claude` started in that gap makes two firstmate
+sessions in `FM_DIR`: the fresh, empty one takes the session lock and the restored
+one, which holds the history, runs read-only. So after starting the server the step
+waits up to `FM_RESTORE_WAIT` seconds (default 15; set it in the config), checking
+every second for a firstmate (the same two checks as above: a `claude` agent pane or
+a `claude` process in `FM_DIR`). When one appears it keeps it and starts nothing
+(`fleet-up: firstmate: herdr restored the firstmate session in ...; kept the restored
+session, not starting another`); only when none appears in the window does it start
+one (`nothing restored a firstmate within 15s; starting one`). It checks once more
+right before running `claude`, whether it started the server or not. This catches a
+restore that lands while the step selects a pane, but herdr can still restore after
+that final check; preventing that race requires herdr to coordinate with this
+launch. When the server was already up there is no wait. The wait fits the
+desk's Wake (which gives the step 90 s: at most 20 s for the server and 15 s for the
+restore) and the 5-minute timer.
+
+[UNSURE] Starting the herdr server with `herdr server` when it is
 down was not exercised here; if it needs a different command, set it by
 bringing herdr up first and the step skips the start.
 
