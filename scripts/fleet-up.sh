@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
 done
 
 # Environment wins over the config file: remember what was set, source, restore.
-VARS="GATEWAY_PORT GATEWAY_START_CMD CLIP_DESK_PORT CLIP_DESK_START_CMD BNM_PORT BNM_DIR BNM_START_CMD LAVISH_PORT LAVISH_DIR LAVISH_START_CMD PREVIEW_PORT PREVIEW_DIR PREVIEW_START_CMD RUNTIME_START_CMD RUNTIME_STATUS_CMD GONEDARK_START_CMD GONEDARK_STATUS_CMD TAILSCALE_BIN SERVE_MAP FM_DIR FM_LAUNCH_CMD FM_WORKSPACE_LABEL HERDR_BIN HERDR_SERVER_WAIT LOG_DIR PORT_WAIT"
+VARS="GATEWAY_PORT GATEWAY_START_CMD CLIP_DESK_PORT CLIP_DESK_START_CMD BNM_PORT BNM_DIR BNM_START_CMD LAVISH_PORT LAVISH_DIR LAVISH_START_CMD PREVIEW_PORT PREVIEW_DIR PREVIEW_START_CMD RUNTIME_START_CMD RUNTIME_STATUS_CMD GONEDARK_START_CMD GONEDARK_STATUS_CMD TAILSCALE_BIN SERVE_MAP FM_DIR FM_LAUNCH_CMD FM_WORKSPACE_LABEL HERDR_BIN HERDR_SERVER_WAIT FM_RESTORE_WAIT LOG_DIR PORT_WAIT"
 SAVED=""
 for v in $VARS; do
   if [ -n "${!v+x}" ]; then
@@ -269,6 +269,24 @@ fm_idle_pane() {
     2>/dev/null
 }
 
+# fm_running: a firstmate already runs in $FM_DIR, as a herdr agent pane or a claude process.
+fm_running() {
+  fm_pane_running || fm_process_running
+}
+
+# fm_restored: herdr's own session restore brought a firstmate back within
+# $FM_RESTORE_WAIT seconds (default 15) of the server starting. Checked once more when
+# the window ends, so a restore that lands in its last moment is still seen.
+fm_restored() {
+  local n=0 wait="${FM_RESTORE_WAIT:-15}"
+  while [ "$n" -lt "$wait" ]; do
+    fm_running && return 0
+    sleep 1
+    n=$((n + 1))
+  done
+  fm_running
+}
+
 herdr_server_up() {
   "$HERDR_BIN" status --json 2>/dev/null | jq -e '.server.running == true' >/dev/null 2>&1
 }
@@ -283,7 +301,8 @@ step_firstmate() {
     return 0
   fi
   if [ "$DRY_RUN" = 1 ]; then
-    log "firstmate: not running; would ensure the herdr server is up, then:"
+    log "firstmate: not running; would ensure the herdr server is up (after starting it,"
+    log "  wait up to ${FM_RESTORE_WAIT:-15}s for herdr to restore a firstmate and keep that one), then:"
     log "  reuse an idle pane in the $FM_WORKSPACE_LABEL workspace, or"
     log "  $HERDR_BIN workspace create --label $FM_WORKSPACE_LABEL --cwd $FM_DIR --no-focus"
     log "  $HERDR_BIN pane run <pane> $FM_LAUNCH_CMD"
@@ -308,6 +327,14 @@ step_firstmate() {
       log "firstmate: herdr server did not come up within ${HERDR_SERVER_WAIT}s (see $LOG_DIR/herdr-server.log)"
       return 1
     }
+    # A server just started restores its last session, firstmate's `claude --resume`
+    # with it, a few seconds later. A fresh claude started before that lands makes a
+    # second firstmate, which takes the session lock from the restored one.
+    if fm_restored; then
+      log "firstmate: herdr restored the firstmate session in $FM_DIR; kept the restored session, not starting another"
+      return 0
+    fi
+    log "firstmate: nothing restored a firstmate within ${FM_RESTORE_WAIT:-15}s; starting one"
   fi
   local ws pane
   pane="$(fm_idle_pane)"
@@ -318,6 +345,11 @@ step_firstmate() {
       || { log "firstmate: workspace create failed"; return 1; }
     pane="$(printf '%s' "$ws" | jq -r '[.. | objects | .pane_id? // empty][0] // empty')"
     [ -n "$pane" ] || { log "firstmate: could not find the new pane id"; return 1; }
+  fi
+  # Once more right before the launch: never a second firstmate, however late one lands.
+  if fm_running; then
+    log "firstmate: a firstmate session appeared in $FM_DIR; kept the restored session, not starting another"
+    return 0
   fi
   "$HERDR_BIN" pane run "$pane" "$FM_LAUNCH_CMD" \
     || { log "firstmate: could not run '$FM_LAUNCH_CMD' in pane $pane"; return 1; }

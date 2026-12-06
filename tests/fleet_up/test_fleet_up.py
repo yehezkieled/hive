@@ -8,10 +8,12 @@ real unit is asked and no real scope is made.
 """
 
 import configparser
+import contextlib
 import os
 import plistlib
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -28,7 +30,35 @@ STUB_HERDR = r"""#!/usr/bin/env bash
 # Stateful herdr stub: `workspace create` makes a firstmate workspace with one
 # pane; `pane run` makes that pane report the claude agent. Deleting
 # $STUB_DIR/running simulates claude exiting (the shell pane stays).
+#
+# Session restore, only when a test asks for it: STUB_RESTORE_AFTER=<s> has the
+# started server bring the last firstmate back <s> seconds later, the way herdr
+# restores its panes; STUB_RESTORE_ON_CREATE=1 brings it back as `workspace create`
+# runs. The restored session is a fake claude process in $FM_DIR
+# (STUB_RESTORE_SEEN_AS=process, its pane not yet reporting an agent) or only a pane
+# reporting claude (=pane). With STUB_CLAUDE set, `pane run` starts that fake claude
+# in $FM_DIR too, so the process table shows every session either way started.
 echo "$*" >> "$STUB_DIR/calls"
+spawn_claude() {
+  [ -n "${STUB_CLAUDE:-}" ] || return 0
+  local before n=0
+  touch "$STUB_DIR/claude-pids"
+  before="$(wc -l < "$STUB_DIR/claude-pids")"
+  (cd "$FM_DIR" && exec setsid nohup "$STUB_CLAUDE" "$@") >/dev/null 2>&1 </dev/null &
+  while [ "$(wc -l < "$STUB_DIR/claude-pids")" -le "$before" ] \
+    && [ "$n" -lt 50 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+}
+restore() {
+  touch "$STUB_DIR/created"
+  if [ "${STUB_RESTORE_SEEN_AS:-process}" = pane ]; then
+    touch "$STUB_DIR/running"
+  else
+    spawn_claude --resume
+  fi
+}
 case "$1 $2" in
   "pane list")
     if [ ! -f "$STUB_DIR/created" ]; then
@@ -49,10 +79,15 @@ case "$1 $2" in
     fi ;;
   "workspace create")
     touch "$STUB_DIR/created"
+    [ -z "${STUB_RESTORE_ON_CREATE:-}" ] || restore
     printf '{"result":{"workspace":{"pane_id":"w1:p1"}}}' ;;
-  "pane run") touch "$STUB_DIR/running" ;;
+  "pane run") touch "$STUB_DIR/running"; spawn_claude ;;
   # The server is up unless a test took it down; `herdr server` brings it up again.
-  "server ") touch "$STUB_DIR/server-started" ;;
+  "server ")
+    touch "$STUB_DIR/server-started"
+    if [ -n "${STUB_RESTORE_AFTER:-}" ]; then
+      (sleep "$STUB_RESTORE_AFTER"; restore) >/dev/null 2>&1 </dev/null &
+    fi ;;
   "status --json")
     if [ -f "$STUB_DIR/server-down" ] && [ ! -f "$STUB_DIR/server-started" ]; then
       printf '{"server":{"running":false}}'
@@ -97,6 +132,7 @@ def env(tmp_path):
         "FM_DIR": str(fm_dir),
         "FLEET_UP_FAKE_PORTS": "",
         "FLEET_UP_FAKE_FM_PROCESS": "0",
+        "FM_RESTORE_WAIT": "0",  # no test waits for a restore unless it asks to
         "RUNTIME_STATUS_CMD": "false",
         "GONEDARK_STATUS_CMD": "false",
         "HIVE_RUNTIME_PATTERN": NO_RUNTIME,
@@ -239,6 +275,109 @@ def test_firstmate_workspace_without_an_idle_fm_pane_gets_a_new_one(env):
     c = calls(stub)
     assert sum(x.startswith("workspace create") for x in c) == 1
     assert not any(x.startswith("pane run w1:p9") for x in c)
+
+
+# --- herdr's session restore after a boot ---------------------------------------
+# After a reboot the firstmate step starts the herdr server, and herdr then restores
+# its last session, firstmate's `claude --resume` included, a couple of seconds later.
+# A fresh `claude` launched in that gap makes two firstmate sessions: the fresh, empty
+# one takes the session lock and the restored one, which holds the history, runs
+# read-only. These tests use a fake claude, a process whose name is claude (bash under
+# that name: a script's process takes its interpreter's name), so the real process check
+# sees it; they stop only the processes they started, by pid.
+
+FAKE_CLAUDE = """
+echo "$$" >> "$STUB_DIR/claude-pids"
+echo "claude $*" >> "$STUB_DIR/claude-launches"
+exec "$CLAUDE_AS_BASH" -c 'while :; do sleep 1; done'
+"""
+
+
+@pytest.fixture
+def restoring(env, tmp_path):
+    """A herdr that is down, and whose server restores sessions once started."""
+    e, stub = env
+    e["STUB_CLAUDE"] = str(_fake(tmp_path, "claude", FAKE_CLAUDE))
+    as_bash = tmp_path / "named" / "claude"
+    as_bash.parent.mkdir()
+    as_bash.symlink_to(shutil.which("bash"))
+    e["CLAUDE_AS_BASH"] = str(as_bash)
+    del e["FLEET_UP_FAKE_FM_PROCESS"]  # read the real process table
+    (stub / "server-down").touch()
+    try:
+        yield e, stub
+    finally:
+        time.sleep(float(e.get("STUB_RESTORE_AFTER", 0)) + 0.5)  # let a pending restore land
+        pids = stub / "claude-pids"
+        for pid in pids.read_text().split() if pids.exists() else []:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid), signal.SIGKILL)
+
+
+def sessions(stub):
+    """Every claude session started in the firstmate home: a fake process or a pane run."""
+    f = stub / "claude-launches"
+    launched = f.read_text().splitlines() if f.exists() else []
+    pane_only = [c for c in calls(stub) if c.startswith("pane run")] if not launched else []
+    return launched + pane_only
+
+
+@pytest.mark.parametrize("seen_as", ["process", "pane"])
+def test_a_firstmate_herdr_restores_late_is_kept_and_no_second_is_started(restoring, seen_as):
+    e, stub = restoring
+    e["STUB_RESTORE_AFTER"] = "2"
+    e["STUB_RESTORE_SEEN_AS"] = seen_as
+    e["FM_RESTORE_WAIT"] = "8"
+    if seen_as == "pane":
+        e["FLEET_UP_FAKE_FM_PROCESS"] = "0"
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "firstmate: starting the herdr server" in r.stdout
+    assert "kept the restored session" in r.stdout
+    assert not any(c.startswith(("workspace create", "pane run")) for c in calls(stub))
+    assert sessions(stub) == (["claude --resume"] if seen_as == "process" else [])
+
+
+def test_a_restore_that_lands_just_before_the_launch_is_still_kept(restoring):
+    # The window has passed, yet the restore lands while the step picks its pane: the
+    # check right before `pane run` sees it.
+    e, stub = restoring
+    e["STUB_RESTORE_ON_CREATE"] = "1"
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "kept the restored session" in r.stdout
+    assert not any(c.startswith("pane run") for c in calls(stub))
+    assert sessions(stub) == ["claude --resume"]
+
+
+def test_nothing_restored_starts_exactly_one_firstmate_after_the_window(restoring):
+    e, stub = restoring
+    e["FM_RESTORE_WAIT"] = "2"
+    started = time.monotonic()
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert time.monotonic() - started >= 2
+    assert "nothing restored a firstmate within 2s" in r.stdout
+    assert "firstmate: started in pane w1:p1" in r.stdout
+    assert sessions(stub) == ["claude "]
+    again = run(e, "--only", "firstmate")
+    assert "not starting a second" in again.stdout or "already running" in again.stdout
+    assert sessions(stub) == ["claude "]
+
+
+def test_a_firstmate_already_running_starts_nothing(restoring):
+    e, stub = restoring  # herdr is down too: the running session is found first
+    subprocess.run(
+        ["bash", "-c", '(cd "$FM_DIR" && exec setsid "$STUB_CLAUDE") >/dev/null 2>&1 </dev/null &'],
+        env=e,
+        check=True,
+    )
+    assert _wait_for(stub / "claude-pids")
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "not starting a second" in r.stdout
+    assert not any(c.startswith(("server", "workspace create", "pane run")) for c in calls(stub))
+    assert sessions(stub) == ["claude "]
 
 
 def _bin(tmp_path, *tools):
