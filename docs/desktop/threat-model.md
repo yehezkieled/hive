@@ -1,0 +1,298 @@
+# Desktop threat model
+
+What the Desktop has to be safe against, what each attacker can and cannot do, and the
+rules a reviewer checks the code against. It goes with [protocol.md](protocol.md), which
+says how each rule is kept.
+
+Status: draft, 2026-12-07, written before any product code and before the security
+lane's first review. Anything not checked against a file, a command, a document or a
+source is marked `[UNSURE]`.
+
+## 1. What is protected
+
+The PC's screen and keyboard. They reach everything on the PC: files, signed-in accounts,
+administrator rights.
+
+The bar, from the build plan (section 9.1): **as safe as the locked PC in the captain's
+house plus his own Tailscale account.** Not "as safe as the desk": the desk's owner check
+has a known limit ([section 3](#3-why-the-desk-cannot-be-the-lock)).
+
+Also protected, in this order after the first:
+
+| Asset | Why it matters |
+|---|---|
+| The right to open a session | It is the keyboard |
+| The right to answer the lock screen and admin prompts | It is administrator rights |
+| The enrolled list (devices and passkey public keys) | Whoever can add to it can open sessions |
+| The agent identity private key | Whoever holds it can pose as the PC to the captain's device |
+| The session keys | Whoever holds them during a session holds the keyboard |
+| The picture | Shows whatever is on the screen |
+| The agent's audit log | It is how misuse would be noticed |
+| Being able to connect at all while abroad | The reason the Desktop exists |
+
+## 2. Trust boundaries
+
+```
+ the internet | the tailnet                 | the PC
+              |                             |
+              |  enrolled device (iPad)     |  Windows, as SYSTEM:  supervisor, session helper,
+              |   browser, desk page        |                       Tailscale
+              |   passkey (device unlock)   |  Windows, low rights: net helper
+              |                             |  Windows, as the captain (not raised): anything
+              |  other tailnet devices      |    he runs, and WSL
+              |                             |  WSL, as the captain: the desk, firstmate,
+              |                             |    workers, any agent gone wrong
+```
+
+| Boundary | Guarded by |
+|---|---|
+| Internet to tailnet | Tailscale (WireGuard, the captain's Tailscale account). Not ours; assumed. |
+| Tailnet device to the agent's UDP port | Windows Firewall rule (the agent's program, one UDP port, tailnet addresses); the net helper's allowlist of enrolled devices' addresses |
+| Network bytes to SYSTEM | The net helper parses them at low rights. The supervisor takes from it only sealed frames, the fixed-layout sign-off messages, and a reported remote address that it checks with Tailscale. |
+| The captain's own user (WSL and Windows) to SYSTEM | One service control code with no data; files the user cannot write; a pipe only administrators can open. Nothing the user writes is read by a SYSTEM process. |
+| The desk to the agent | The agent takes nothing from the desk on trust. The desk carries an offer and an answer to the net helper, and that is all. |
+| A person to a session | An enrolled device and a passkey touch, both checked by the supervisor |
+
+## 3. Why the desk cannot be the lock
+
+The desk decides "this is the owner" from a loopback connection plus a header that
+`tailscale serve` adds (`src/hive/gateway/auth.py`). Any program on the PC that can open
+`127.0.0.1:8480` can send that header itself; `deploy/windows/README.md` says the same of
+the admin helper. That is acceptable for a fixed list of safe verbs. It is not acceptable
+for a keyboard.
+
+So the desk's two taps are the outer layer: they stop accidents, drive-by requests and
+floods. The lock is on the Windows side, in a SYSTEM service that nothing running as the
+captain can imitate, change or read the secrets of.
+
+## 4. Attackers
+
+For each: what they start with, what they can do, what stops them, what is left.
+
+### 4.1 A stranger on the internet
+
+Starts with nothing. The agent's port exists only on the PC's tailnet address, and only
+while armed. The desk is published by `tailscale serve` to the tailnet only.
+
+- **Cannot** reach the agent or the desk at all.
+- **Left:** whatever Tailscale itself leaves. A break of the captain's Tailscale account
+  is [4.6](#46-someone-who-takes-over-the-captains-tailscale-account).
+
+### 4.2 Another device on the tailnet
+
+A device the captain owns but has not enrolled, a tagged device, or a device shared into
+the tailnet.
+
+- **Can** reach the desk as far as the desk's own owner check lets it. **Can** send
+  packets to the agent's port while it is armed.
+- **Stopped by:** the net helper drops every packet whose source address is not an
+  enrolled device's, before reading it. Tailscale does not let a device send from another
+  device's tailnet address. The supervisor then asks Tailscale who owns the address; a
+  tagged or shared-in device never passes, enrolled or not.
+- **Left:** a device of the captain's own that is not enrolled can ask the desk to arm, as
+  the captain can. It gets a port that does not answer it.
+
+### 4.3 A program running as the captain, in WSL or in Windows
+
+The main attacker this design is built against: an agent gone wrong, a compromised
+dependency, a malicious script. It runs as his user, not raised. It can read and change
+the desk's code and data, send the owner header to the desk, read the pairing key, send
+the arm code to the service, and read the status file and the audit log.
+
+| It tries to | What happens |
+|---|---|
+| Arm the agent | It can. Arming opens a port that drops everything not from an enrolled device and speaks only the sign-off. It closes after 120 s. |
+| Arm again and again | Limited to 12 in 15 minutes by the supervisor. Each one is in the log. The desk's own limit (6 opens in 15 minutes) can be filled, which refuses the captain for up to 15 minutes. Denial of service by a program on the PC is out of scope ([section 7](#7-out-of-scope)), as it is for the desk today. |
+| Connect to the armed port itself | Its packets come from the PC's own address or from WSL's. Neither is on the allowlist, and the PC's own node never passes the device check. |
+| Send packets that claim the iPad's tailnet address | A program that is not raised cannot forge a source address on Windows. Root inside WSL can forge one on WSL's own virtual network, but Windows should not accept a packet for the tailnet address that arrives on another interface `[UNSURE]`, and the firewall rule can be tied to Tailscale's interface. Even if one got in, the answers go to the real iPad through the tailnet, so the forger never sees them and cannot finish the connection, let alone pass the passkey. Checkpoint 2 tries it. |
+| Pose as the agent on the desk link (it has the pairing key) | It can answer an offer with its own answer. The client then meets a "PC" that cannot sign with the agent identity key, says "This is not your PC's agent", and never asks for the passkey. Net effect: a refused session. |
+| Replay or reuse a passkey answer | Every answer signs a value that covers both sides' fresh keys and nonces, the agent's identity and the origin. It fits one connection once. |
+| Enrol its own device or passkey | Enrolment opens only from a raised console at the PC and ends with the captain typing `yes` in that console. |
+| Turn the agent off for good while he is abroad | Hard-off needs a passkey touch. Stopping the service (`sc.exe stop`) it can do; that is denial of service, and `sc.exe start` or a fleet-up run undoes it. |
+| Read the secrets | The identity private key and the enrolled list are readable only by SYSTEM and administrators. |
+| Change the program, the settings, the app list or the log | All are writable only by SYSTEM and administrators. |
+| Open the supervisor's command pipe | Administrators and SYSTEM only. |
+| Feed the supervisor crafted input | The supervisor reads nothing this attacker writes: one control code without data, and no file, socket or pipe of the user's. |
+| **Change the desk's page so that the captain's own browser misuses a live session** | **It can.** This is the risk that stays: [section 6](#6-the-risk-that-stays). |
+
+### 4.4 Someone holding the captain's device
+
+- **Unlocked iPad, not him.** Can open the Desktop tab and tap tiles. The passkey asks for
+  Face ID, Touch ID or the device passcode. Someone who knows the iPad's passcode passes:
+  iPadOS accepts the passcode in place of the face or finger. The bar is "his device and
+  its unlock". Then the Windows lock screen still stands, because a session begins and
+  ends locked; an attacker who also knows the Windows PIN has everything, as he would at
+  the PC.
+- **A session left open on the iPad.** Idle ends it after 15 minutes; a tab that is closed
+  or suspended ends it after 60 s; the length limit ends it after 60 minutes unless a
+  passkey touch extends it. Answering the lock screen or an admin prompt needs a passkey
+  touch in the last 5 minutes.
+- **A lost or stolen iPad.** Remove the device from the tailnet in Tailscale's admin
+  console, from any browser: the supervisor re-checks every 60 s during a session and at
+  every arm, so the device is shut out within a minute, with no visit to the PC. Removing
+  it from the enrolled list (`hive-desktop.exe revoke`) needs the PC and can wait.
+- **Left:** a passkey kept in iCloud Keychain is as safe as the Apple account. A second
+  device of the captain's can hold the same passkey, but it still has to be enrolled at
+  the PC as a device before it passes the device check.
+
+### 4.5 Someone at the PC
+
+Whatever the lock screen allows, as today. The agent adds no local door: no port on
+loopback, no listening pipe for unraised users, no hotkey. During a session the physical
+monitor shows what the captain does `[UNSURE]`, and the keyboard and mouse at the PC
+still work; a person in the room can watch and interfere. A privacy screen is a later
+extra. This is stated to the captain, not solved.
+
+### 4.6 Someone who takes over the captain's Tailscale account
+
+Can add their own device to the tailnet as the captain's user. That device is not
+enrolled, so it fails the device check, and it has no passkey. They **cannot** open a
+session. They can reach the desk as the owner, with everything the desk allows today
+(that is the desk's own threat model, not this one), and from there the position of
+[4.3](#43-a-program-running-as-the-captain-in-wsl-or-in-windows) as far as the desk's
+verbs go.
+
+### 4.7 A compromised net helper
+
+The part that parses packets, so the part most likely to have an exploitable flaw. Only
+an enrolled device's address can send it anything, which already narrows who can attack
+it to the captain's own devices and whatever runs on them.
+
+- **Can** see and change the picture. **Can** drop, delay and reorder messages, end the
+  session, and lie to the desk over the link.
+- **Cannot** read or forge input, tile requests or passkey exchanges: it holds no session
+  key and they are sealed between the page and the supervisor. **Cannot** start a session:
+  the supervisor does that after its own checks. **Cannot** touch the screen, the input,
+  the enrolled list or the identity key: it runs at low rights with none of those handles.
+- **Left:** a false picture could try to trick the captain into a tap. So the client draws
+  "admin prompt", "locked" and "input closed" from sealed messages, never from the picture
+  ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)), and input on a
+  secure screen still needs a recent passkey touch. A lie about the remote address is
+  bounded by the allowlist: it can only name an address it was allowed to hear from.
+
+### 4.8 A hostile or broken client
+
+Anything that speaks the protocol from an enrolled device, with or without the passkey.
+
+- Before sign-off it can send three message types of fixed layout (`HELLO`, `ASSERT`,
+  `ENROL_KEY`). Each is bounded and parsed without a general-purpose parser.
+- After sign-off it has the keyboard, as the captain does. It still **cannot** make the
+  agent run a path, a command or a script, read or write a file, or start anything with
+  SYSTEM rights: there is no message for any of those, and an unknown message ends the
+  session.
+- A tile is a number and an app is a place in a list that only an administrator can
+  change.
+
+### 4.9 An administrator on the PC, or SYSTEM
+
+Out of scope: they already own the PC. Note for the captain: the build plan found a second
+administrator account that appears to have no password. Until that is fixed (captain step
+C7), "an administrator on the PC" includes anyone who can sign in as that account.
+
+## 5. Security requirements
+
+Numbered so reviews and tests can cite them. "Protocol" points at the section of
+[protocol.md](protocol.md) that implements the rule; "Proved by" is the test or the
+checkpoint script in [checkpoints.md](checkpoints.md).
+
+| # | Requirement | Protocol | Proved by |
+|---|---|---|---|
+| S1 | No frame leaves the PC and no input is accepted before the supervisor has checked the device and the passkey. The session helper does not exist before that. | 6.1, 6.4 | Unit tests on the supervisor's state machine; checkpoint 2, script 2.6 |
+| S2 | Nothing running as the captain's user, in WSL or in Windows, can start a session, enrol a device, or answer a secure screen. | 4.2, 5.3, 6.8, 6.9, 10.3 | Checkpoint 2, script 2.6; the final review |
+| S3 | The net helper never holds a session key. Everything on the three data channels after sign-off is sealed between the client and the supervisor. | 6.5, 7 | Vector tests; a test that the net-helper build has no access to the key type |
+| S4 | A passkey answer is valid for one connection, once: it signs a hash that covers both fresh keys, both nonces, the agent's identity and the origin. | 6.2, 6.6 | Vector tests (`refused_assertions`); checkpoint 2 |
+| S5 | The client verifies the agent's identity signature before it asks for the passkey. | 6.4 step 5 | Client unit test; test agent with a wrong key |
+| S6 | The net helper drops packets from addresses not on the allowlist before reading them. The supervisor checks the remote address with Tailscale: same user, no tags, not shared in, never the PC itself. | 6.9 | Unit test with a fake socket; checkpoint 2, script 2.6 |
+| S7 | Input on the lock screen, the sign-in screen and admin prompts is accepted only within 5 minutes of a verified passkey touch. | 4.3, 6.7 | Session-helper unit tests; checkpoint 2, script 2.3 |
+| S8 | Input made for one screen never lands on another: a message with a stale `gen` is dropped. | 8.6 | Unit tests; checkpoint 2, script 2.3 |
+| S9 | The agent starts nothing with its own SYSTEM rights except its own helpers, from its own install folder. Tile actions run with the signed-in user's token. | 10.1, 10.6 | Code review; checkpoint 4, script 4.1 |
+| S10 | No byte from the network becomes part of a command line, a path or a file name. | 8.3, 10.6 | Code review; checkpoint 4, script 4.5 |
+| S11 | Every session ends with the PC locked, whatever the reason, including a crashed helper. | 4.4 | Supervisor tests for every end reason; checkpoint 2, scripts 2.4 and 2.7 |
+| S12 | Enrolment needs a raised console at the PC and the captain typing `yes` there. | 6.8 | Checkpoint 2, script 2.1 |
+| S13 | Hard-off needs a passkey touch and is undone only from a raised console at the PC. | 4.1, 6.4 | Checkpoint 2, script 2.8 |
+| S14 | Between sessions only the supervisor runs: no helper, no port, no socket, no parser of outside data. | 4.1, 4.2 | Checkpoint 2, script 2.5 |
+| S15 | SYSTEM processes read nothing that the captain's user can write. | 10.3 | Installer test of every access list; code review |
+| S16 | The program, settings, enrolled list, identity key and log cannot be written by the captain's unraised user; the identity key and enrolled list cannot be read by him. | 10.3 | Installer test, run unraised |
+| S17 | The agent's log and the desk's log never hold keystrokes, typed or pasted text, clipboard contents or anything from the screen. Nothing received from the network is logged as text. | 12 | Code review; a test that greps the logs after a scripted session |
+| S18 | The client is told only "refused", never which check failed. | 6.3 | Unit test |
+| S19 | The agent opens exactly one port: UDP, on the tailnet address only, while armed, in enrolment or live. | 5.4, 10.1 | Checkpoint 2, script 2.5 (`netstat` before, during and after) |
+| S20 | All limits and timers are the supervisor's and are compiled in. Nothing sent by the desk or the client can change them. | 11 | Code review |
+| S21 | The development way round the passkey (`insecure-dev`) is not compiled into the service build, and the live desk refuses to start with it. | 13 | A build test that the release binary rejects message type `07`; a desk settings test |
+| S22 | The client draws the secure-screen and input-closed indicators from sealed messages, never from the picture. | 8.5 | Client unit test |
+| S23 | The Desktop page allows no script, frame, image or connection from anywhere but the desk itself, and is never shown inside a frame. | - | A test of the page's response headers, as for the Terminal page |
+| S24 | The agent does not update itself, download anything or load code from outside its install folder (except the graphics driver's encoder library, loaded from the system folder by full path). | 10.1 | Code review |
+| S25 | Every `unsafe` block in the Windows code carries a comment saying why it is sound and is reviewed by a second model. | - | Review rule |
+
+## 6. The risk that stays
+
+The client is a web page served by the desk, and the desk runs in WSL as the captain.
+During a live session the browser runs whatever the desk serves, with the session keys
+and the keyboard in its hands. Typed PINs pass through it.
+
+If something running as his user changed the desk's page, then **the next time the
+captain himself opens a session**, with his device and his passkey touch, that page could
+misuse it: send its own keys and clicks, answer an admin prompt inside the 5 minutes
+after his touch, read what he types. It could also hand the browser a false identity key
+for the agent; that gains nothing more, since a page that controls the session needs no
+impostor.
+
+No browser-based remote desktop can remove this. What bounds it:
+
+- It needs him: present, with his enrolled device, touching his passkey. A compromised
+  desk cannot open a session by itself, ever.
+- Every session start sends a push alert to his phone.
+- The agent's log is written by SYSTEM and cannot be changed from WSL or from his
+  unraised Windows session.
+- The same trust already carries the Terminal tab's keyboard.
+
+A native iPad app would remove it. The captain ruled out "another app", so it is not
+built. This risk is stated to him in the plan (section 9.6) and in
+[ADR 0037](../adr/0037-native-remote-desktop-windows-side-trust-anchor.md).
+
+## 7. Out of scope
+
+Stated so that nobody reads silence as cover.
+
+| Not defended | Why |
+|---|---|
+| Denial of service by a program on the PC | It can stop the desk too. It cannot be prevented by anything that runs beside it. |
+| An administrator account or SYSTEM on the PC | They own the PC already |
+| A compromised device of the captain's (malware on the iPad with his passkey unlock) | It is him, as far as any server can tell |
+| Tailscale's own security, and the security of his Tailscale and Apple accounts | Assumed; the device check and the passkey each stand if the other account falls |
+| The person in the room during a session | [4.5](#45-someone-at-the-pc); a later extra |
+| Windows itself (a preview build on this PC `[UNSURE]`) | Session and screen behaviour may change with an update; the checkpoint scripts are rerun after one |
+| Traffic analysis on the tailnet | Sizes and timing of an encrypted stream |
+
+## 8. What the first review should attack
+
+A list for the security lane, of the places where this design is newest or leans on
+something unproven.
+
+1. **The sign-off** ([protocol.md, section 6](protocol.md#6-sign-off)). It is our own
+   composition of standard parts (ECDH, a signed transcript, a passkey answer over the
+   transcript hash, HKDF, AES-GCM). Check: does the transcript cover everything that must
+   not be swapped; can either side be made to derive keys with a party it did not
+   authenticate; is there any path where an `ASSERT` is accepted for a challenge that was
+   already used.
+2. **Nonce reuse.** One key per channel and direction, a counter from 0, new keys at
+   every sign-off, and one holder (the supervisor) so a restarted helper cannot start a
+   counter again. Check every path that makes a key or resets a counter.
+3. **The supervisor's inputs.** List every byte it reads and from whom. It should be:
+   one control code; sign-off messages of fixed layout; sealed frames; one address from
+   the net helper; Tailscale's answers; its own files; the raised console's pipe.
+4. **Tailscale's answers** are parsed by a SYSTEM process. They come from Tailscale's own
+   SYSTEM service, found by full path. Check how the path is found and that the output is
+   parsed strictly.
+5. **Starting a process in the screen session** with a SYSTEM token, and starting tile
+   actions with the user's token: handle inheritance, the environment block, the desktop
+   name, the working folder, quoting of the fixed command lines.
+6. **The access lists** the installer sets, tested from an unraised shell, including the
+   service's own security descriptor.
+7. **The low-rights net helper**: what its token can actually open
+   ([protocol.md, open point 11](protocol.md#15-open-points)).
+8. **Enrolment**: the 10 minutes in which any device of the captain's own user may reach
+   the sign-off, and the console confirmation that closes it.
+9. **The desk's new surface**: three routes, one action, the pass, the link's proof, the
+   page's response headers.
+10. **The end of a session**: that every path locks, including a helper that dies at the
+    worst moment.
