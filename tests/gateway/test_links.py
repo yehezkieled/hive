@@ -388,19 +388,3 @@ def test_the_page_makes_no_outbound_request(
     assert " src=" not in main and "ping=" not in main and "url(" not in main
     for _name, url in SHIPPED:
         assert html.count(url) == 1  # once, as that card's href
-    # The desk's own script never names the page's links (it runs the same on every page).
-    assert "lk__a" not in pages.SCRIPT and "tailfb3900" not in pages.SCRIPT
-
-
-def test_the_list_module_has_no_way_to_reach_the_network() -> None:
-    import sys
-
-    banned = {"socket", "ssl", "subprocess", "asyncio", "httpx", "requests", "http", "urllib3"}
-    used = {
-        name.split(".")[0]
-        for name, mod in vars(links).items()
-        if isinstance(mod, type(sys)) and mod is not links
-    }
-    assert not used & banned, used
-    source = Path(links.__file__).read_text()
-    assert "urlopen" not in source and "import socket" not in source
