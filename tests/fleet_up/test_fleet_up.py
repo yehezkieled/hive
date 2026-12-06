@@ -37,7 +37,8 @@ STUB_HERDR = r"""#!/usr/bin/env bash
 # runs. The restored session is a fake claude process in $FM_DIR
 # (STUB_RESTORE_SEEN_AS=process, its pane not yet reporting an agent) or only a pane
 # reporting claude (=pane). With STUB_CLAUDE set, `pane run` starts that fake claude
-# in $FM_DIR too, so the process table shows every session either way started.
+# in $FM_DIR too, with the arguments the run command gave claude, so the process table
+# shows every session either way started.
 echo "$*" >> "$STUB_DIR/calls"
 spawn_claude() {
   [ -n "${STUB_CLAUDE:-}" ] || return 0
@@ -82,7 +83,13 @@ case "$1 $2" in
     touch "$STUB_DIR/created"
     [ -z "${STUB_RESTORE_ON_CREATE:-}" ] || restore
     printf '{"result":{"workspace":{"pane_id":"w1:p1"}}}' ;;
-  "pane run") touch "$STUB_DIR/running"; spawn_claude ;;
+  "pane run")
+    touch "$STUB_DIR/running"
+    set -f
+    # shellcheck disable=SC2086
+    set -- $4
+    shift
+    spawn_claude "$@" ;;
   # The server is up unless a test took it down; `herdr server` brings it up again.
   "server ")
     touch "$STUB_DIR/server-started"
@@ -134,12 +141,14 @@ def env(tmp_path):
         "FLEET_UP_FAKE_PORTS": "",
         "FLEET_UP_FAKE_FM_PROCESS": "0",
         "FM_RESTORE_WAIT": "0",  # no test waits for a restore unless it asks to
+        "FM_RESUME_WAIT": "1",
         "RUNTIME_STATUS_CMD": "false",
         "GONEDARK_STATUS_CMD": "false",
         "HIVE_RUNTIME_PATTERN": NO_RUNTIME,
         "HIVE_DIR": str(tmp_path),
         "TAILSCALE_BIN": str(tmp_path / "no-such-tailscale"),
     }
+    e.pop("CLAUDE_CONFIG_DIR", None)  # transcripts are looked up under the fake HOME
     return e, stub_dir
 
 
@@ -290,6 +299,8 @@ def test_firstmate_workspace_without_an_idle_fm_pane_gets_a_new_one(env):
 FAKE_CLAUDE = """
 echo "$$" >> "$STUB_DIR/claude-pids"
 echo "claude $*" >> "$STUB_DIR/claude-launches"
+# A resume of a conversation that cannot start: claude says so and exits at once.
+[ "${1:-}" = --resume ] && [ -f "$STUB_DIR/resume-fails" ] && exit 1
 exec "$CLAUDE_AS_BASH" -c 'while :; do sleep 1; done'
 """
 
@@ -466,6 +477,207 @@ def test_a_firstmate_already_running_starts_nothing(restoring):
     assert "not starting a second" in r.stdout
     assert not any(c.startswith(("server", "workspace create", "pane run")) for c in calls(stub))
     assert sessions(stub) == ["claude "]
+
+
+# --- resuming the same firstmate conversation -----------------------------------
+# When the step has to start a firstmate, it resumes the conversation firstmate recorded
+# as the one that last held the fleet ($FM_DIR/state/.lock-session), and opens a blank
+# one only when none can be resumed. The ids here are made up for the test.
+
+SESSION_ID = "0d3c2b1a-9e8f-4a7b-8c6d-5e4f3a2b1c0d"
+
+
+def _record(e, content=SESSION_ID + "\n", transcript=True):
+    """Firstmate's session record, and Claude Code's transcript of that conversation."""
+    fm = Path(e["FM_DIR"])
+    (fm / "state").mkdir(exist_ok=True)
+    (fm / "state" / ".lock-session").write_text(content)
+    if transcript:
+        enc = "".join(c if c.isalnum() else "-" for c in str(fm))
+        project = Path(e["HOME"]) / ".claude" / "projects" / enc
+        project.mkdir(parents=True, exist_ok=True)
+        (project / f"{SESSION_ID}.jsonl").write_text("{}\n")
+
+
+def _all_logs(e, r):
+    log_dir = Path(e["HOME"]) / ".local" / "state" / "hive-fleet-up"
+    logs = [p.read_text() for p in log_dir.rglob("*") if p.is_file()] if log_dir.exists() else []
+    return r.stdout + r.stderr + "".join(logs)
+
+
+def test_a_recorded_conversation_is_resumed_not_started_blank(restoring):
+    e, stub = restoring
+    _record(e)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == [f"claude --resume {SESSION_ID}"]
+    assert "firstmate: resumed conversation" in r.stdout
+    assert r.stdout.rstrip().endswith("firstmate: started in pane w1:p1")
+    assert SESSION_ID not in _all_logs(e, r)
+    # The pane runs the resume alone: nothing chained after it can open a blank one.
+    assert [c for c in calls(stub) if c.startswith("pane run")] == [
+        f"pane run w1:p1 claude --resume {SESSION_ID}"
+    ]
+
+
+def test_the_launch_commands_own_flags_are_kept_on_a_resume(restoring):
+    e, stub = restoring
+    e["FM_LAUNCH_CMD"] = "claude --model opus"
+    _record(e)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == [f"claude --model opus --resume {SESSION_ID}"]
+
+
+@pytest.mark.parametrize(
+    ("content", "transcript", "why"),
+    [
+        (None, False, "no session record"),
+        ("", True, "the session record is empty"),
+        ("\n", True, "the session record is empty"),
+        ("not-a-session-id\n", True, "the session record is not a session id"),
+        (f"{SESSION_ID}\n{SESSION_ID}\n", True, "the session record is not a session id"),
+        (f"{SESSION_ID}" + "x" * 129, True, "the session record is not a session id"),
+        (SESSION_ID + "\0", True, "the session record is not a session id"),
+        (f"--dangerously-skip-permissions {SESSION_ID}", True, "not a session id"),
+        (f"{SESSION_ID}; touch pwned", True, "not a session id"),
+        ("../../../etc/passwd", True, "not a session id"),
+        (SESSION_ID.upper(), True, "not a session id"),
+        (SESSION_ID, False, "no transcript of it for"),
+    ],
+)
+def test_nothing_to_resume_starts_one_blank_firstmate(restoring, content, transcript, why):
+    e, stub = restoring
+    if content is not None:
+        _record(e, content, transcript)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == ["claude "]
+    assert "firstmate: no conversation to resume (" in r.stdout
+    assert why in r.stdout
+    assert "), started blank" in r.stdout
+    assert SESSION_ID not in _all_logs(e, r)
+    assert not (Path(e["FM_DIR"]) / "pwned").exists()
+
+
+def test_a_record_that_is_a_link_is_not_followed(restoring, tmp_path):
+    e, stub = restoring
+    _record(e)
+    real = Path(e["FM_DIR"]) / "state" / ".lock-session"
+    target = tmp_path / "elsewhere"
+    real.rename(target)
+    real.symlink_to(target)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == ["claude "]
+    assert "not a plain file" in r.stdout
+
+
+def test_resuming_can_be_turned_off(restoring):
+    e, stub = restoring
+    e["FM_RESUME"] = "0"
+    _record(e)
+    r = run(e, "--only", "firstmate")
+    assert sessions(stub) == ["claude "]
+    assert "no conversation to resume (resuming is off), started blank" in r.stdout
+
+
+def test_the_record_path_is_a_setting(restoring, tmp_path):
+    e, stub = restoring
+    _record(e)
+    moved = tmp_path / "record"
+    (Path(e["FM_DIR"]) / "state" / ".lock-session").rename(moved)
+    e["FM_SESSION_FILE"] = str(moved)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == [f"claude --resume {SESSION_ID}"]
+
+
+def test_a_resume_that_fails_to_start_starts_exactly_one_blank(restoring):
+    e, stub = restoring
+    _record(e)
+    (stub / "resume-fails").touch()
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == [f"claude --resume {SESSION_ID}", "claude "]
+    assert "firstmate: resume failed to start, started blank" in r.stdout
+    assert "resumed conversation" not in r.stdout
+    assert SESSION_ID not in _all_logs(e, r)
+    again = run(e, "--only", "firstmate")  # the blank one runs now: nothing more starts
+    assert "not starting a second" in again.stdout or "already running" in again.stdout
+    assert sessions(stub) == [f"claude --resume {SESSION_ID}", "claude "]
+
+
+def test_a_resumed_session_that_ends_later_is_resumed_again_never_blank(restoring):
+    e, stub = restoring
+    _record(e)
+    r = run(e, "--only", "firstmate")
+    assert "resumed conversation" in r.stdout
+    # The healthy session ends after the run (its normal end, Ctrl-C, a crash).
+    for pid in (stub / "claude-pids").read_text().split():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pid), signal.SIGKILL)
+    time.sleep(0.3)
+    assert sessions(stub) == [f"claude --resume {SESSION_ID}"]  # no blank opened behind it
+    (stub / "running").unlink()  # the pane is an idle shell again
+    again = run(e, "--only", "firstmate")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "reusing pane w1:p1" in again.stdout
+    assert "resumed conversation" in again.stdout
+    assert sessions(stub) == [f"claude --resume {SESSION_ID}"] * 2
+
+
+def test_a_running_firstmate_is_never_resumed_over(restoring):
+    e, stub = restoring
+    _record(e)
+    subprocess.run(
+        ["bash", "-c", '(cd "$FM_DIR" && exec setsid "$STUB_CLAUDE") >/dev/null 2>&1 </dev/null &'],
+        env=e,
+        check=True,
+    )
+    assert _wait_for(stub / "claude-pids")
+    r = run(e, "--only", "firstmate")
+    assert "not starting a second" in r.stdout
+    assert sessions(stub) == ["claude "]
+    assert not any(c.startswith("pane run") for c in calls(stub))
+
+
+def test_a_restore_is_kept_and_nothing_is_resumed_over_it(restoring):
+    e, stub = restoring
+    _record(e)
+    e["STUB_RESTORE_AFTER"] = "1"
+    e["FM_RESTORE_WAIT"] = "5"
+    r = run(e, "--only", "firstmate")
+    assert "kept the restored session" in r.stdout
+    assert sessions(stub) == ["claude --resume"]
+    assert not any(c.startswith("pane run") for c in calls(stub))
+
+
+def test_a_launch_command_that_resumes_itself_runs_as_set(restoring):
+    # An older hand-made config resumes in FM_LAUNCH_CMD itself: no second resume is added.
+    e, stub = restoring
+    e["FM_LAUNCH_CMD"] = "claude --continue"
+    _record(e)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sessions(stub) == ["claude --continue"]
+    assert (
+        r.stdout.count(
+            "firstmate: started via the configured launch command, which owns resume-or-blank "
+            "(resume vs blank not observed by fleet-up)"
+        )
+        == 1
+    )
+    assert SESSION_ID not in _all_logs(e, r)
+
+
+def test_dry_run_says_it_would_resume_without_the_id(env):
+    e, stub = env
+    _record(e)
+    r = run(e, "--dry-run", "--only", "firstmate")
+    assert "--resume <the recorded conversation>" in r.stdout
+    assert SESSION_ID not in r.stdout
+    assert not any(c.startswith("pane run") for c in calls(stub))
 
 
 def _bin(tmp_path, *tools):

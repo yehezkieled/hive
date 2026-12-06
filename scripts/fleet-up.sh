@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
 done
 
 # Environment wins over the config file: remember what was set, source, restore.
-VARS="GATEWAY_PORT GATEWAY_START_CMD CLIP_DESK_PORT CLIP_DESK_START_CMD BNM_PORT BNM_DIR BNM_START_CMD LAVISH_PORT LAVISH_DIR LAVISH_START_CMD PREVIEW_PORT PREVIEW_DIR PREVIEW_START_CMD RUNTIME_START_CMD RUNTIME_STATUS_CMD GONEDARK_START_CMD GONEDARK_STATUS_CMD TAILSCALE_BIN SERVE_MAP FM_DIR FM_LAUNCH_CMD FM_WORKSPACE_LABEL HERDR_BIN HERDR_SERVER_WAIT FM_RESTORE_WAIT LOG_DIR PORT_WAIT"
+VARS="GATEWAY_PORT GATEWAY_START_CMD CLIP_DESK_PORT CLIP_DESK_START_CMD BNM_PORT BNM_DIR BNM_START_CMD LAVISH_PORT LAVISH_DIR LAVISH_START_CMD PREVIEW_PORT PREVIEW_DIR PREVIEW_START_CMD RUNTIME_START_CMD RUNTIME_STATUS_CMD GONEDARK_START_CMD GONEDARK_STATUS_CMD TAILSCALE_BIN SERVE_MAP FM_DIR FM_LAUNCH_CMD FM_RESUME FM_SESSION_FILE FM_RESUME_WAIT FM_WORKSPACE_LABEL HERDR_BIN HERDR_SERVER_WAIT FM_RESTORE_WAIT LOG_DIR PORT_WAIT"
 SAVED=""
 for v in $VARS; do
   if [ -n "${!v+x}" ]; then
@@ -43,6 +43,8 @@ fi
 # shellcheck disable=SC1090
 . "$CONF"
 eval "$SAVED"
+# Derived after the config, so a config that moves FM_DIR moves the record with it.
+FM_SESSION_FILE="${FM_SESSION_FILE:-${FM_DIR:-}/state/.lock-session}"
 
 # Tools installed for the user (herdr, claude, node) live in ~/.local/bin. A service
 # manager's PATH does not list it, and the desk's Wake runs this script with the desk
@@ -287,6 +289,83 @@ fm_restored() {
   fm_running
 }
 
+# fm_resume_id: find the firstmate conversation to resume and set FM_RESUME_ID to it
+# (never logged). It is the session id firstmate recorded as the one that last held the
+# fleet ($FM_SESSION_FILE), used only when it is a plain file holding one Claude Code
+# session id (a UUID, so it can carry no shell syntax, option or path) and Claude Code
+# keeps that conversation's transcript for $FM_DIR. Otherwise it fails and sets
+# FM_RESUME_WHY to why there is nothing to resume.
+FM_RESUME_ID=""
+FM_RESUME_WHY=""
+fm_resume_id() {
+  local f="$FM_SESSION_FILE" id projects enc real
+  FM_RESUME_ID=""
+  if [ "${FM_RESUME:-1}" = 0 ]; then
+    FM_RESUME_WHY="resuming is off"
+    return 1
+  fi
+  if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
+    FM_RESUME_WHY="the session record is not a plain file"
+    return 1
+  fi
+  if [ ! -e "$f" ]; then
+    FM_RESUME_WHY="no session record"
+    return 1
+  fi
+  local bytes without_nul
+  bytes="$(wc -c < "$f" 2>/dev/null | tr -d '[:space:]')" || bytes=""
+  case "$bytes" in '' | *[!0-9]*) bytes=0 ;; esac
+  without_nul="$(tr -d '\000' < "$f" 2>/dev/null | wc -c | tr -d '[:space:]')" || without_nul=""
+  if [ "$bytes" -gt 37 ] || [ "$without_nul" != "$bytes" ]; then
+    FM_RESUME_WHY="the session record is not a session id"
+    return 1
+  fi
+  id="$(cat "$f" 2>/dev/null)" || id=""
+  if [ -z "$id" ]; then
+    FM_RESUME_WHY="the session record is empty"
+    return 1
+  fi
+  # One line: exactly a lowercase UUID; $(...) already dropped one trailing newline.
+  if [ "$(printf '%s' "$id" | wc -l | tr -d ' ')" != 0 ] \
+    || ! printf '%s' "$id" | grep -qE '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+    FM_RESUME_WHY="the session record is not a session id"
+    return 1
+  fi
+  # Claude Code keeps a folder's transcripts under its path with every other character
+  # turned into '-'; the real path too, for an FM_DIR reached through a link.
+  projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+  real="$(cd "$FM_DIR" 2>/dev/null && pwd -P)" || real="$FM_DIR"
+  for enc in "$FM_DIR" "$real"; do
+    enc="$(printf '%s' "$enc" | sed 's/[^A-Za-z0-9]/-/g')"
+    if [ -f "$projects/$enc/$id.jsonl" ]; then
+      FM_RESUME_ID="$id"
+      return 0
+    fi
+  done
+  FM_RESUME_WHY="no transcript of it for $FM_DIR"
+  return 1
+}
+
+# fm_launch_resumes: FM_LAUNCH_CMD already resumes on its own (an older hand-made config):
+# it runs as set, and the step adds no resume of its own.
+fm_launch_resumes() {
+  case " $FM_LAUNCH_CMD " in *" --resume"*|*" -r "*|*" --continue"*|*" -c "*) return 0 ;; esac
+  return 1
+}
+
+# fm_survives <seconds>: the started claude still runs in $FM_DIR once the window ends.
+# Read from the process table, not herdr's pane report, which can stay "claude" for a
+# moment after claude exits.
+fm_survives() {
+  local n=0 wait="$1"
+  case "$wait" in '' | *[!0-9]*) wait=10 ;; esac
+  while [ "$n" -lt "$wait" ]; do
+    sleep 1
+    n=$((n + 1))
+  done
+  fm_process_running
+}
+
 herdr_server_up() {
   "$HERDR_BIN" status --json 2>/dev/null | jq -e '.server.running == true' >/dev/null 2>&1
 }
@@ -305,7 +384,12 @@ step_firstmate_locked() {
     log "  wait up to ${FM_RESTORE_WAIT:-15}s for herdr to restore a firstmate and keep that one), then:"
     log "  reuse an idle pane in the $FM_WORKSPACE_LABEL workspace, or"
     log "  $HERDR_BIN workspace create --label $FM_WORKSPACE_LABEL --cwd $FM_DIR --no-focus"
-    log "  $HERDR_BIN pane run <pane> $FM_LAUNCH_CMD"
+    if ! fm_launch_resumes && fm_resume_id; then
+      log "  $HERDR_BIN pane run <pane> $FM_LAUNCH_CMD --resume <the recorded conversation>"
+      log "  (and $FM_LAUNCH_CMD, blank, only if that resume is gone within ${FM_RESUME_WAIT:-10}s)"
+    else
+      log "  $HERDR_BIN pane run <pane> $FM_LAUNCH_CMD"
+    fi
     return 0
   fi
   # Say which tool is missing instead of waiting for a server that cannot start.
@@ -351,9 +435,41 @@ step_firstmate_locked() {
     log "firstmate: a firstmate session appeared in $FM_DIR; kept the restored session, not starting another"
     return 0
   fi
-  "$HERDR_BIN" pane run "$pane" "$FM_LAUNCH_CMD" \
-    || { log "firstmate: could not run '$FM_LAUNCH_CMD' in pane $pane"; return 1; }
+  fm_launch "$pane" || return 1
   log "firstmate: started in pane $pane"
+}
+
+# fm_launch <pane>: start firstmate in the pane, resuming the recorded conversation when
+# there is one. A blank session starts only when nothing can be resumed, or when the
+# resume is gone again within $FM_RESUME_WAIT seconds (default 10): it did not start.
+# The pane runs one command with no fallback chained after it, so a resumed session that
+# ends later (its normal end, Ctrl-C, a crash) never opens a blank one behind it; the next
+# run resumes it again. Says which it did in one line, never with the session id.
+fm_launch() {
+  local pane="$1"
+  if fm_launch_resumes; then
+    fm_pane_run "$pane" "$FM_LAUNCH_CMD" || return 1
+    log "firstmate: started via the configured launch command, which owns resume-or-blank (resume vs blank not observed by fleet-up)"
+    return
+  fi
+  if ! fm_resume_id; then
+    fm_pane_run "$pane" "$FM_LAUNCH_CMD" || return 1
+    log "firstmate: no conversation to resume ($FM_RESUME_WHY), started blank"
+    return 0
+  fi
+  fm_pane_run "$pane" "$FM_LAUNCH_CMD --resume $FM_RESUME_ID" "$FM_LAUNCH_CMD --resume <recorded>" || return 1
+  if fm_survives "${FM_RESUME_WAIT:-10}"; then
+    log "firstmate: resumed conversation"
+    return 0
+  fi
+  fm_pane_run "$pane" "$FM_LAUNCH_CMD" || return 1
+  log "firstmate: resume failed to start, started blank"
+}
+
+# fm_pane_run <pane> <cmd> [<cmd as said>]: type the command into the pane's shell.
+fm_pane_run() {
+  "$HERDR_BIN" pane run "$1" "$2" \
+    || { log "firstmate: could not run '${3:-$2}' in pane $1"; return 1; }
 }
 
 step_firstmate() {

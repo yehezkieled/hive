@@ -52,8 +52,44 @@ the herdr server is up and runs `claude` in an idle shell pane (no agent,
 cwd `FM_DIR`) of an earlier `firstmate` workspace, left when `claude` exited
 (for example no network at boot), so each rerun retries in place. Crew panes
 (any agent, or another cwd) are never reused; with no idle pane it creates a
-new workspace at `FM_DIR`. It runs `claude` (the launch command in firstmate's
-README, "Install and launch").
+new workspace at `FM_DIR`. It runs `FM_LAUNCH_CMD` (default `claude`, the launch
+command in firstmate's README, "Install and launch"), resuming firstmate's last
+conversation when there is one (below).
+
+**The same firstmate, not a blank one.** When the step has to start a firstmate,
+it resumes the conversation that last held the fleet: firstmate records its
+session id in `FM_DIR/state/.lock-session` (`FM_SESSION_FILE` moves it), and the
+pane runs `FM_LAUNCH_CMD --resume <that id>`. The record is used only when it is a
+plain file (not a link) holding exactly one Claude Code session id (one line, a
+lowercase UUID, so it can carry no shell syntax, option or path) and Claude Code
+keeps that conversation's transcript for `FM_DIR`
+(`~/.claude/projects/<FM_DIR with every other character as ->/<id>.jsonl`, or under
+`CLAUDE_CONFIG_DIR`). Otherwise it starts a blank one. The step then waits
+`FM_RESUME_WAIT` seconds (default 10) and reads the process table: a resume that
+could not start (claude refused the conversation and exited at once) is followed by
+exactly one blank `FM_LAUNCH_CMD` in the same pane. The pane never runs a fallback
+chained after the resume (`claude --resume ... || claude`): a resumed session that
+ends later (its normal end, Ctrl-C, a crash) would open a blank one behind it. A
+session that ends after the step instead leaves an idle pane, and the next run (the
+5-minute timer, or Wake) resumes it again. One line says which happened, never with
+the session id:
+
+- `fleet-up: firstmate: resumed conversation`
+- `fleet-up: firstmate: no conversation to resume (<why>), started blank`; `<why>` is
+  `no session record` (the normal case on a new host), `the session record is
+  empty`, `the session record is not a session id`, `the session record is not a
+  plain file`, `no transcript of it for <FM_DIR>` or `resuming is off`
+- `fleet-up: firstmate: resume failed to start, started blank`
+
+followed by `fleet-up: firstmate: started in pane <pane>`. `FM_RESUME=0` turns
+resuming off (always blank). A `FM_LAUNCH_CMD` that already resumes on its own
+(`--resume`, `-r`, `--continue`, `-c`) runs as set, with nothing added. None of this
+runs while a firstmate pane or process exists, or when herdr restored one (below).
+For a command that already owns resume behavior, fleet-up logs exactly one outcome
+line: `fleet-up: firstmate: started via the configured launch command, which owns
+resume-or-blank (resume vs blank not observed by fleet-up)`. The command's result is
+opaque to fleet-up, so that line does not claim which session it opened.
+The restore wait and existing-session checks still run before starting a pane.
 
 **herdr's session restore wins.** When the step has to start the herdr server
 (after a boot), herdr restores its last session a few seconds later, firstmate's
@@ -69,9 +105,11 @@ one (`nothing restored a firstmate within 15s; starting one`). It checks once mo
 right before running `claude`, whether it started the server or not. This catches a
 restore that lands while the step selects a pane, but herdr can still restore after
 that final check; preventing that race requires herdr to coordinate with this
-launch. When the server was already up there is no wait. The wait fits the
-desk's Wake (which gives the step 90 s: at most 20 s for the server and 15 s for the
-restore) and the 5-minute timer.
+launch. When the server was already up there is no wait. The waits fit the
+desk's Wake (which gives the step 90 s: at most 20 s for the server, 15 s for the
+restore and 10 s to see a resume start) and the 5-minute timer. A resume makes the
+step, and so a Wake's "Starting…" before its result, about `FM_RESUME_WAIT` seconds
+longer than a blank start.
 
 [UNSURE] Starting the herdr server with `herdr server` when it is
 down was not exercised here; if it needs a different command, set it by
@@ -132,9 +170,10 @@ without a terminal. Two separate actions, each offered only in its own state:
   `herdr not found: ...`); the script's whole output goes to the desk's log.
 - **Restart session** (state `session up, watcher silent`, a connected but wedged
   session): stops that one firstmate session and then runs the same fleet-up
-  step to start a fresh one. It signals only the single `claude` process whose
-  working directory is firstmate's home, by pid (SIGTERM, then SIGKILL after 10 s);
-  never a worker, a crew or a broad `pkill`. Once the process table shows no
+  step to start a new session, resuming the same conversation as above. It signals
+  only the single `claude` process whose working directory is firstmate's home, by
+  pid (SIGTERM, then SIGKILL after 10 s); never a worker, a crew or a broad `pkill`.
+  Once the process table shows no
   firstmate `claude` left, a herdr pane at firstmate's home that still reports
   `agent: claude` (with its foreground cwd, if reported, also the home: a crew
   pane opened in the home keeps that cwd but runs in its worktree, and is never
