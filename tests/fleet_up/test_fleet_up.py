@@ -478,9 +478,7 @@ def _bin(tmp_path, *tools):
 
 
 # What the firstmate step and the herdr stub need; no herdr, as on a service manager's PATH.
-SERVICE_TOOLS = (
-    "bash", "cat", "date", "dirname", "jq", "mkdir", "mv", "ps", "rm", "stat", "touch"
-)
+SERVICE_TOOLS = ("bash", "cat", "date", "dirname", "jq", "mkdir", "mv", "ps", "rm", "stat", "touch")
 
 
 def _bin_without_setsid(tmp_path):
