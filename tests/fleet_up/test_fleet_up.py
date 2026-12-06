@@ -397,6 +397,17 @@ def test_firstmate_reclaims_old_lock_without_pid(env):
     assert sum(c.startswith("pane run") for c in calls(stub)) == 1
 
 
+def test_firstmate_does_not_reclaim_fresh_lock_without_pid(env):
+    e, stub = env
+    lock = Path(e["HOME"]) / ".local/state/hive-fleet-up/firstmate.lock"
+    lock.mkdir(parents=True)
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "another fleet-up run holds the lock" in r.stdout
+    assert lock.is_dir()
+    assert not any(c.startswith(("workspace create", "pane run")) for c in calls(stub))
+
+
 def test_firstmate_reclaims_lock_owned_by_unrelated_live_process(env):
     e, stub = env
     owner = subprocess.Popen(["sleep", "30"])

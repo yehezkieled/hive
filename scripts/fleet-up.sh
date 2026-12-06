@@ -380,9 +380,12 @@ step_firstmate() {
       log "firstmate: another fleet-up run holds the lock; skipping"
       return 0
     fi
-    lock_mtime="$(stat -f %m "$lock" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || echo 0)"
     now="$(date +%s)"
-    case "$lock_mtime" in *[!0-9]*|'') lock_mtime=0 ;; esac
+    lock_mtime="$(stat -c %Y "$lock" 2>/dev/null || true)"
+    case "$lock_mtime" in
+      *[!0-9]*|'') lock_mtime="$(stat -f %m "$lock" 2>/dev/null || true)" ;;
+    esac
+    case "$lock_mtime" in *[!0-9]*|'') lock_mtime="$now" ;; esac
     if [ "$((now - lock_mtime))" -lt 3 ]; then
       log "firstmate: another fleet-up run holds the lock; skipping"
       return 0
