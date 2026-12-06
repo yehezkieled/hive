@@ -366,28 +366,41 @@ step_firstmate() {
   local lock="$lock_dir/firstmate.lock" owner stale="$lock_dir/firstmate.lock.stale.$$"
   if ! mkdir "$lock" 2>/dev/null; then
     owner="$(cat "$lock/pid" 2>/dev/null || true)"
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    local live_owner=0 lock_mtime now owner_cmd
+    case "$owner" in
+      ''|*[!0-9]*) ;;
+      *)
+        if kill -0 "$owner" 2>/dev/null; then
+          owner_cmd="$(ps -p "$owner" -o command= 2>/dev/null || true)"
+          case "$owner_cmd" in *fleet-up.sh*) live_owner=1 ;; esac
+        fi
+        ;;
+    esac
+    if [ "$live_owner" = 1 ]; then
       log "firstmate: another fleet-up run holds the lock; skipping"
       return 0
     fi
-    if [ -n "$owner" ]; then
-      mv "$lock" "$stale" 2>/dev/null || {
-        log "firstmate: another fleet-up run holds the lock; skipping"
-        return 0
-      }
-      rm -rf "$stale"
-      mkdir "$lock" 2>/dev/null || {
-        log "firstmate: another fleet-up run holds the lock; skipping"
-        return 0
-      }
-    else
+    lock_mtime="$(stat -f %m "$lock" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || echo 0)"
+    now="$(date +%s)"
+    case "$lock_mtime" in *[!0-9]*|'') lock_mtime=0 ;; esac
+    if [ "$((now - lock_mtime))" -lt 3 ]; then
       log "firstmate: another fleet-up run holds the lock; skipping"
       return 0
     fi
+    mv "$lock" "$stale" 2>/dev/null || {
+      log "firstmate: another fleet-up run holds the lock; skipping"
+      return 0
+    }
+    rm -rf "$stale"
+    mkdir "$lock" 2>/dev/null || {
+      log "firstmate: another fleet-up run holds the lock; skipping"
+      return 0
+    }
   fi
   printf '%s\n' "$$" >"$lock/pid"
   FM_LOCK_PATH="$lock"
-  trap 'rm -rf "$FM_LOCK_PATH"' EXIT HUP INT TERM
+  trap 'rm -rf "$FM_LOCK_PATH"' EXIT
+  trap 'exit 1' HUP INT TERM
   step_firstmate_locked
 }
 

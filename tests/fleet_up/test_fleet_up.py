@@ -385,6 +385,63 @@ def test_concurrent_firstmate_runs_start_exactly_one(env):
     assert sum(c.startswith("pane run") for c in calls(stub)) == 1
 
 
+def test_firstmate_reclaims_old_lock_without_pid(env):
+    e, stub = env
+    lock = Path(e["HOME"]) / ".local/state/hive-fleet-up/firstmate.lock"
+    lock.mkdir(parents=True)
+    old = time.time() - 5
+    os.utime(lock, (old, old))
+    r = run(e, "--only", "firstmate")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "firstmate: started in pane w1:p1" in r.stdout
+    assert sum(c.startswith("pane run") for c in calls(stub)) == 1
+
+
+def test_firstmate_reclaims_lock_owned_by_unrelated_live_process(env):
+    e, stub = env
+    owner = subprocess.Popen(["sleep", "30"])
+    try:
+        lock = Path(e["HOME"]) / ".local/state/hive-fleet-up/firstmate.lock"
+        lock.mkdir(parents=True)
+        (lock / "pid").write_text(f"{owner.pid}\n")
+        old = time.time() - 5
+        os.utime(lock, (old, old))
+        r = run(e, "--only", "firstmate")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "firstmate: started in pane w1:p1" in r.stdout
+        assert sum(c.startswith("pane run") for c in calls(stub)) == 1
+    finally:
+        owner.terminate()
+        owner.wait()
+
+
+def test_firstmate_signal_exits_while_holding_lock(env):
+    e, stub = env
+    e["STUB_CREATE_DELAY"] = "2"
+    first = subprocess.Popen(
+        ["bash", str(SCRIPT), "--only", "firstmate"],
+        env=e,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not any(
+            c.startswith("workspace create") for c in calls(stub)
+        ):
+            time.sleep(0.05)
+        assert any(c.startswith("workspace create") for c in calls(stub))
+        os.killpg(first.pid, signal.SIGTERM)
+        first.communicate(timeout=10)
+        assert not any(c.startswith("pane run") for c in calls(stub))
+    finally:
+        if first.poll() is None:
+            os.killpg(first.pid, signal.SIGKILL)
+            first.wait()
+
+
 def test_a_firstmate_already_running_starts_nothing(restoring):
     e, stub = restoring  # herdr is down too: the running session is found first
     subprocess.run(
@@ -410,7 +467,9 @@ def _bin(tmp_path, *tools):
 
 
 # What the firstmate step and the herdr stub need; no herdr, as on a service manager's PATH.
-SERVICE_TOOLS = ("bash", "cat", "dirname", "jq", "mkdir", "mv", "rm", "touch")
+SERVICE_TOOLS = (
+    "bash", "cat", "date", "dirname", "jq", "mkdir", "mv", "ps", "rm", "stat", "touch"
+)
 
 
 def _bin_without_setsid(tmp_path):

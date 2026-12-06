@@ -45,9 +45,10 @@ worktree does not count) or a `claude` process has `FM_DIR` as its
 working directory. All `fleet-up` firstmate steps serialize their checks and
 launch through a lock in `LOG_DIR` (or `~/.local/state/hive-fleet-up` when that
 setting is absent); a concurrent caller that cannot acquire it
-logs and exits successfully without launching. A lock left by a crashed owner is
-reclaimed on the next run. Otherwise the step makes sure the herdr server is up
-and runs `claude` in an idle shell pane (no agent,
+logs and exits successfully without launching. A stale lock is reclaimed after a
+three-second creation grace period, and a recorded PID counts as an owner only
+while it still identifies a `fleet-up.sh` process. Otherwise the step makes sure
+the herdr server is up and runs `claude` in an idle shell pane (no agent,
 cwd `FM_DIR`) of an earlier `firstmate` workspace, left when `claude` exited
 (for example no network at boot), so each rerun retries in place. Crew panes
 (any agent, or another cwd) are never reused; with no idle pane it creates a
