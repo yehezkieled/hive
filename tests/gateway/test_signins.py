@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from hive.gateway import machine, pages, reach, signins
 from hive.gateway.actions import ActionError
 from hive.gateway.app import _safe_next, create_app
+from hive.gateway.assets import FONTS_DIR
 from hive.gateway.live import LiveHub
 from hive.gateway.machine import Reading, Unknown
 from hive.gateway.settings import GatewaySettings
@@ -1163,6 +1164,8 @@ var f=q('#f');
 if(!(f.contentDocument&&f.contentDocument.querySelector('.sgb')))
 await new Promise(function(r){f.addEventListener('load',r);});
 var w=f.contentWindow,d=w.document,e=d.documentElement,m=d.querySelector('main');
+await d.fonts.load('500 14px "Familjen Grotesk"');await d.fonts.ready;
+R.font=d.fonts.check('500 14px "Familjen Grotesk"');
 function all(s){return [].slice.call(d.querySelectorAll(s));}
 function tall(x){return Math.round(x.getBoundingClientRect().height);}
 var a=d.getElementById('alerts');a.hidden=false;a.textContent='Alerts off';
@@ -1186,8 +1189,12 @@ R.dark=w.getComputedStyle(d.body).backgroundColor;
 
 
 def _framed(tmp_path: Path, page: str, size: tuple[int, int], *flags: str) -> dict:
+    """The page in a frame of exactly ``size``, set in the desk's own fonts read from the repo
+    (a file:// page cannot fetch them from the desk): whether the menu's links fit a phone
+    depends on the real type's width."""
     import html as html_mod
 
+    page = page.replace("url(/fonts/", f"url({FONTS_DIR.as_uri()}/")
     host = (
         "<!doctype html><html><body style='margin:0'>"
         f"<iframe id=f width={size[0]} height={size[1]} style='border:0;display:block' "
@@ -1236,6 +1243,7 @@ def test_the_page_fits_phone_and_ipad_without_sideways_scroll(
     page = pages.render_signins(_panel(FLOWS[flow], tmp_path, claude=NOW + 2 * DAY), _ctx())
     r = _framed(tmp_path, page, size)
     assert (r["iw"], r["ih"]) == size, r
+    assert r["font"], r  # measured in the desk's own type, not a fallback
     assert r["rows"] == 3 and r["reach"] == 1, r  # the Claude card's service light
     assert r["reachFont"] >= 13, r
     assert r["sw"] <= r["iw"] and r["cut"] == 0, r  # no sideways scroll, nothing cut off

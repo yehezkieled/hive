@@ -68,6 +68,9 @@ font:500 15px var(--ft);color:var(--muted);text-decoration:none;white-space:nowr
 .chrome nav a[aria-current]::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:3px;
 border-radius:2px 2px 0 0;background:var(--mark)}
 .chrome__st{grid-area:st;justify-self:end;display:flex;align-items:center;gap:8px;min-width:0}
+/* a small laptop: the links sit closer, so the chips' longest labels still clear them */
+@media (min-width:1024px) and (max-width:1179px){.chrome{column-gap:16px}.chrome nav a{padding:0 8px}
+.chrome nav a[aria-current]::after{left:8px;right:8px}}
 /* below a laptop the chips share the brand's row and the links get a full-width row of their own */
 @media (max-width:1023px){
 .chrome{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"brand st" "nav nav";height:calc(101px + env(safe-area-inset-top))}
@@ -81,11 +84,16 @@ justify-content:space-between;overflow-x:auto;scrollbar-width:none}
 .chrome nav a[aria-current]::after{left:6px;right:6px}
 .chrome__st .qchip{padding:0 10px;gap:6px}
 .tchip__l{display:none}}
-@media (max-width:400px){.chrome nav a{padding:0 2px}.chrome nav a[aria-current]::after{left:2px;right:2px}}
-/* a 320 px slide-over still takes all seven in one row: smaller type, no padding to spare */
-@media (max-width:374px){.chrome nav{padding-inline:0}.chrome nav a{min-width:0;font-size:13px}
-.chrome{column-gap:10px}.chrome__brand{min-width:44px}.chrome__brand span{display:none}
+/* every link stays in one row on any phone: from 440 px down the row's type, padding and
+   least link width are sized from the screen's width, so the row is never wider than it */
+@media (max-width:440px){.chrome nav{padding-inline:2vw}
+.chrome nav a{padding:0 1vw;min-width:9.5vw;font-size:clamp(12.5px,3.46vw,14px)}
+.chrome nav a[aria-current]::after{left:1vw;right:1vw}}
+@media (max-width:374px){.chrome{column-gap:10px}.chrome__brand{min-width:44px}.chrome__brand span{display:none}
 .chrome__st{gap:6px}.chrome__st .qchip{padding:0 8px}}
+/* a 320 px slide-over: the smallest type, and no padding or least width to spare */
+@media (max-width:359px){.chrome nav{padding-inline:0}.chrome nav a{min-width:0;padding:0 2px;font-size:12.5px}
+.chrome nav a[aria-current]::after{left:2px;right:2px}}
 /* the chips: firstmate's liveness and the busier plan window; a tap opens a panel under the bar */
 .qwrap{margin:0}
 .qchip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line);
@@ -615,4 +623,26 @@ font:600 22px var(--fm);letter-spacing:.12em}
 @media (max-width:1023px){.sg{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}}
 @media (max-width:640px){.sg{grid-template-columns:minmax(0,1fr)}.sgrow{padding:14px}.sgrow__big{font-size:22px;margin-top:4px}.sgf{padding:14px}
 .sgf__steps>li{padding-left:54px}}
+/* the Links page: a card per private page, and the whole card is the link */
+.lkb{display:flex;flex-direction:column;gap:14px;overflow-y:auto;overscroll-behavior:contain;padding:2px 0;
+scrollbar-width:thin;scrollbar-color:var(--field) transparent}
+.lkb>*{flex:none}
+/* as many columns as fit a whole address on one line: three on a PC, two on an iPad, one on a phone */
+.lk{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px;list-style:none;margin:0;padding:0}
+.lk__a{display:flex;flex-direction:column;gap:4px;height:100%;min-height:104px;padding:18px;
+border:1px solid var(--line);border-radius:var(--r3);background:var(--card);color:var(--ink);text-decoration:none;
+transition:border-color .15s var(--e),transform .15s var(--e)}
+.lk__a:hover{border-color:var(--ink);transform:translateY(-1px)}
+.lk__a:active{transform:translateY(1px)}
+.lk__a:focus-visible{outline-offset:-2px}
+.lk__h{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.lk__n{min-width:0;font:600 19px/1.25 var(--fd);letter-spacing:-.012em;overflow-wrap:anywhere}
+.lk__go{flex:none;font-size:18px;line-height:1;color:var(--muted)}
+.lk__a:hover .lk__go{color:var(--ink)}
+.lk__u{font:13px/1.5 var(--fm);color:var(--muted);word-break:break-all}
+.lk__u b{font-weight:600;color:var(--ink)}
+.lk__d{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.lk__src{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+@media (max-width:640px){.lk{gap:8px}.lk__a{min-height:0;padding:12px 14px}.lk__n{font-size:17px}}
+@media (max-width:389px){.lk__u{font-size:12px}}
 """

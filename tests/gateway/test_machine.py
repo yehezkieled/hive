@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from hive import gonedark
 from hive.gateway import machine, pages
 from hive.gateway.app import _safe_next, create_app
+from hive.gateway.assets import FONTS_DIR
 from hive.gateway.live import LiveHub
 from hive.gateway.settings import GatewaySettings, tailscale_binary
 from hive.gateway.wake import FirstmateStatus, StatusCache
@@ -1084,6 +1085,8 @@ var f=q('#f');
 if(!(f.contentDocument&&f.contentDocument.querySelector('.mach')))
 await new Promise(function(r){f.addEventListener('load',r);});
 var w=f.contentWindow,d=w.document,e=d.documentElement,c=d.querySelectorAll('.mach__col');
+await d.fonts.load('500 14px "Familjen Grotesk"');await d.fonts.ready;
+R.font=d.fonts.check('500 14px "Familjen Grotesk"');
 function all(s){return [].slice.call(d.querySelectorAll(s));}
 var a=d.getElementById('alerts');a.hidden=false;a.textContent='Alerts off';
 R.iw=w.innerWidth;R.ih=w.innerHeight;R.sw=e.scrollWidth;R.sh=e.scrollHeight;
@@ -1118,11 +1121,14 @@ def _framed(tmp_path: Path, page: str, size: tuple[int, int]) -> dict:
 
     Headless Chrome will not open a window narrower than 500 px, so the page goes in a frame of
     the wanted size: its media queries and its scrolling answer to the frame, as on a device.
-    Its clock is ``FROZEN_CLOCK``, so the times it shows are the same on any day.
+    Its clock is ``FROZEN_CLOCK``, so the times it shows are the same on any day. It is set in
+    the desk's own fonts, read from the repo (a file:// page cannot fetch them from the desk):
+    whether the menu's links fit a phone depends on the real type's width.
     """
     import html as html_mod
 
     page = page.replace("<script>", f"<script>{FROZEN_CLOCK}</script><script>", 1)
+    page = page.replace("url(/fonts/", f"url({FONTS_DIR.as_uri()}/")
     host = (
         "<!doctype html><html><body style='margin:0'>"
         f"<iframe id=f width={size[0]} height={size[1]} style='border:0;display:block' "
@@ -1180,6 +1186,7 @@ def test_the_page_fits_phone_and_ipad_without_sideways_scroll(
     shown = _busy_view() if view == "busy" else view_of(good(claude_expiry=NOW + 10 * DAY))
     r = _framed(tmp_path, pages.render_machine(shown, _ctx()), size)
     assert (r["iw"], r["ih"]) == size, r
+    assert r["font"], r  # measured in the desk's own type, not a fallback
     assert r["rows"] == 9 + len(shown.risks)
     assert r["sw"] <= r["iw"] and r["cut"] == 0, r  # no sideways scroll, nothing cut off
     _assert_link_rows(r["navTops"], size[0])
