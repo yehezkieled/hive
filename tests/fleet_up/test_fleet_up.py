@@ -537,6 +537,7 @@ def test_the_launch_commands_own_flags_are_kept_on_a_resume(restoring):
         ("\n", True, "the session record is empty"),
         ("not-a-session-id\n", True, "the session record is not a session id"),
         (f"{SESSION_ID}\n{SESSION_ID}\n", True, "the session record is not a session id"),
+        (f"{SESSION_ID}" + "x" * 129, True, "the session record is not a session id"),
         (f"--dangerously-skip-permissions {SESSION_ID}", True, "not a session id"),
         (f"{SESSION_ID}; touch pwned", True, "not a session id"),
         ("../../../etc/passwd", True, "not a session id"),
@@ -659,6 +660,10 @@ def test_a_launch_command_that_resumes_itself_runs_as_set(restoring):
     r = run(e, "--only", "firstmate")
     assert r.returncode == 0, r.stdout + r.stderr
     assert sessions(stub) == ["claude --continue"]
+    assert r.stdout.count(
+        "firstmate: started via the configured launch command, which owns resume-or-blank (resume vs blank not observed by fleet-up)"
+    ) == 1
+    assert SESSION_ID not in _all_logs(e, r)
 
 
 def test_dry_run_says_it_would_resume_without_the_id(env):

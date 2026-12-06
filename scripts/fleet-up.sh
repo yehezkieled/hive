@@ -312,7 +312,14 @@ fm_resume_id() {
     FM_RESUME_WHY="no session record"
     return 1
   fi
-  id="$(head -c 128 "$f" 2>/dev/null)" || id=""
+  local bytes
+  bytes="$(wc -c < "$f" 2>/dev/null | tr -d '[:space:]')" || bytes=""
+  case "$bytes" in '' | *[!0-9]*) bytes=0 ;; esac
+  if [ "$bytes" -gt 37 ]; then
+    FM_RESUME_WHY="the session record is not a session id"
+    return 1
+  fi
+  id="$(cat "$f" 2>/dev/null)" || id=""
   if [ -z "$id" ]; then
     FM_RESUME_WHY="the session record is empty"
     return 1
@@ -440,7 +447,8 @@ step_firstmate_locked() {
 fm_launch() {
   local pane="$1"
   if fm_launch_resumes; then
-    fm_pane_run "$pane" "$FM_LAUNCH_CMD"
+    fm_pane_run "$pane" "$FM_LAUNCH_CMD" || return 1
+    log "firstmate: started via the configured launch command, which owns resume-or-blank (resume vs blank not observed by fleet-up)"
     return
   fi
   if ! fm_resume_id; then

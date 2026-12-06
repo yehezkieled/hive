@@ -84,8 +84,12 @@ the session id:
 followed by `fleet-up: firstmate: started in pane <pane>`. `FM_RESUME=0` turns
 resuming off (always blank). A `FM_LAUNCH_CMD` that already resumes on its own
 (`--resume`, `-r`, `--continue`, `-c`) runs as set, with nothing added. None of this
-runs while a firstmate pane or process exists, or when herdr restored one (below):
-those checks and the restore wait come first and are unchanged.
+runs while a firstmate pane or process exists, or when herdr restored one (below).
+For a command that already owns resume behavior, fleet-up logs exactly one outcome
+line: `fleet-up: firstmate: started via the configured launch command, which owns
+resume-or-blank (resume vs blank not observed by fleet-up)`. The command's result is
+opaque to fleet-up, so that line does not claim which session it opened.
+The restore wait and existing-session checks still run before starting a pane.
 
 **herdr's session restore wins.** When the step has to start the herdr server
 (after a boot), herdr restores its last session a few seconds later, firstmate's
