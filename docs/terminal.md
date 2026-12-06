@@ -6,11 +6,10 @@ on the desk covers, such as a `!` command or a question only the terminal
 answers, so the PC never has to be touched. It opens **read-only**. Typing needs
 a second confirm, and only one tab can type at a time.
 
-Open it from the **Terminal** tab on Machine (Machine's tabs are Health, Terminal and
-Desktop; each is its own page), from the firstmate chip in the header (**Open firstmate's
-terminal**), or from the Machine page. The old address `/terminal` redirects (308) to
-`/machine/terminal`, so bookmarks and old links keep working; the websocket stays at
-`/terminal/ws`.
+Open it from the **Terminal** tab on Machine, from the firstmate chip in the header
+(**Open firstmate's terminal**), or from the Machine page. The old address `/terminal`
+redirects (308) to `/machine/terminal`, so bookmarks and old links keep working; the
+websocket stays at `/terminal/ws`.
 
 ## States
 

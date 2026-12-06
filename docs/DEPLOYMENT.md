@@ -1300,7 +1300,7 @@ offers no Windows button. The PC restarts only now: there is no restart at a set
 cancel button until the helper has a cancel verb. The buttons, their time-outs and what to
 do when one fails: [run-queue.md](run-queue.md).
 
-**Terminal (`/machine/terminal`, a Machine tab; `/terminal` redirects to it).** Firstmate's own herdr pane, live, read-only by default
+**Terminal (`/machine/terminal`, a Machine tab).** Firstmate's own herdr pane, live, read-only by default
 (`gateway/terminal.py`). Opening needs the two-tap step-up and gives the page a pass
 for one websocket (`/terminal/ws`, same port, same owner/Host checks plus a required
 allowed `Origin`) that ends after 30 minutes; typing needs a second two-tap **Take
