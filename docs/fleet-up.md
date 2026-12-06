@@ -170,9 +170,10 @@ without a terminal. Two separate actions, each offered only in its own state:
   `herdr not found: ...`); the script's whole output goes to the desk's log.
 - **Restart session** (state `session up, watcher silent`, a connected but wedged
   session): stops that one firstmate session and then runs the same fleet-up
-  step to start a new session (resuming the same conversation, as above). It signals only the single `claude` process whose
-  working directory is firstmate's home, by pid (SIGTERM, then SIGKILL after 10 s);
-  never a worker, a crew or a broad `pkill`. Once the process table shows no
+  step to start a new session, resuming the same conversation as above. It signals
+  only the single `claude` process whose working directory is firstmate's home, by
+  pid (SIGTERM, then SIGKILL after 10 s); never a worker, a crew or a broad `pkill`.
+  Once the process table shows no
   firstmate `claude` left, a herdr pane at firstmate's home that still reports
   `agent: claude` (with its foreground cwd, if reported, also the home: a crew
   pane opened in the home keeps that cwd but runs in its worktree, and is never
