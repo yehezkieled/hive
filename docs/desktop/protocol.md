@@ -320,8 +320,8 @@ The fingerprints in offer and answer protect the picture's transport. They are n
 lets a session start: sign-off is ([section 6](#6-sign-off)).
 
 `[UNSURE]` that iPad Safari sends to a tailnet address offered this way. It is the first
-thing checkpoint 1 proves. If it does not, the fallback is a second candidate of type
-`tcp` on the same address and port; that changes this section and nothing after it.
+thing the C2 probe or checkpoint 1 can prove. If either shows Safari cannot send to the
+UDP candidate, bring this back to the captain as a decision.
 
 ### 5.5 What the desk reads from the agent
 
@@ -1156,7 +1156,7 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 
 | # | Not known yet | Settled by | If the answer is no |
 |---|---|---|---|
-| 1 | iPad Safari sends WebRTC to a tailnet address offered as the only candidate | Checkpoint 1 | TCP candidate on the same port ([5.4](#54-offer-and-answer)) |
+| 1 | iPad Safari sends WebRTC to a tailnet address offered as the only candidate | C2 probe or checkpoint 1 | Bring it back to the captain as a decision ([5.4](#54-offer-and-answer)) |
 | 2 | Passkeys work inside the Home Screen app | Stage 0 iPad probe | Open the Desktop tab in Safari |
 | 3 | Which H.264 profiles and sizes iPad Safari decodes over WebRTC | Stage 0 iPad probe | Lower the top rung |
 | 4 | `tailscale serve` passes the websocket upgrade with the owner header (already open for the Terminal page, `docs/terminal.md`) | Checkpoint 1 | The set-up path needs another carrier; this document changes |
