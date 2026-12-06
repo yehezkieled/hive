@@ -1554,6 +1554,11 @@ tailscale serve --bg --https=8446 http://127.0.0.1:8480
 tailscale serve status        # every line must say "(tailnet only)"; never use funnel
 ```
 
+This PC also publishes the desk on the default HTTPS port with
+`tailscale serve --bg --https=443 http://127.0.0.1:8480`, so
+`https://desktop-lfme032.tailfb3900.ts.net/` reaches the same desk and is the address
+listed on the Links page; `:8446` keeps working too.
+
 Install and run it as a user service (`deploy/systemd/hive-gateway.service`; edit
 `WorkingDirectory` if the checkout is elsewhere):
 
