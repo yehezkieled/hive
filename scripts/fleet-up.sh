@@ -312,10 +312,11 @@ fm_resume_id() {
     FM_RESUME_WHY="no session record"
     return 1
   fi
-  local bytes
+  local bytes without_nul
   bytes="$(wc -c < "$f" 2>/dev/null | tr -d '[:space:]')" || bytes=""
   case "$bytes" in '' | *[!0-9]*) bytes=0 ;; esac
-  if [ "$bytes" -gt 37 ]; then
+  without_nul="$(tr -d '\000' < "$f" 2>/dev/null | wc -c | tr -d '[:space:]')" || without_nul=""
+  if [ "$bytes" -gt 37 ] || [ "$without_nul" != "$bytes" ]; then
     FM_RESUME_WHY="the session record is not a session id"
     return 1
   fi

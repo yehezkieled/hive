@@ -538,6 +538,7 @@ def test_the_launch_commands_own_flags_are_kept_on_a_resume(restoring):
         ("not-a-session-id\n", True, "the session record is not a session id"),
         (f"{SESSION_ID}\n{SESSION_ID}\n", True, "the session record is not a session id"),
         (f"{SESSION_ID}" + "x" * 129, True, "the session record is not a session id"),
+        (SESSION_ID + "\0", True, "the session record is not a session id"),
         (f"--dangerously-skip-permissions {SESSION_ID}", True, "not a session id"),
         (f"{SESSION_ID}; touch pwned", True, "not a session id"),
         ("../../../etc/passwd", True, "not a session id"),
