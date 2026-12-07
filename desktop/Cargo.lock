@@ -679,6 +679,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-softenc"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-media",
+ "hive-desktop-wire",
+ "openh264",
+ "openh264-sys2",
+]
+
+[[package]]
 name = "hive-desktop-test-agent"
 version = "0.1.0"
 dependencies = [
