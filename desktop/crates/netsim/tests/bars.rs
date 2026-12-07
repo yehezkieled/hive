@@ -329,10 +329,11 @@ fn profile_b_holds_rung_3_with_no_freeze() {
 /// ladder.md's proposed bar for B. It is not met: p95 is about 433 ms. The tail is loss
 /// recovery at a 180 ms round trip (a lost press waits for the data channel to resend it;
 /// a lost video packet waits for a NACK and its resend), which nothing in protocol v1 or
-/// the ladder shortens. Whether to change the bar, the profile or the design is an open
-/// point; see `desktop/README.md`.
+/// the ladder shortens. The bar stays as written and is not lowered: tuning the simulator
+/// and the design to meet it is open follow-up work for lane J (link testing). See
+/// `desktop/README.md`.
 #[test]
-#[ignore = "misses: p95 about 433 ms against 350 ms; an open point, see desktop/README.md"]
+#[ignore = "misses: p95 about 433 ms against 350 ms; open follow-up for lane J, see desktop/README.md"]
 fn profile_b_taps_under_350_ms() {
     let profile = Profile::b();
     let end = Duration::from_secs(60);

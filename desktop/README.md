@@ -98,5 +98,6 @@ and kept so it can be run. The tail comes from loss recovery at a 180 ms round t
 - A video packet lost on the way waits for a NACK and the resend, and frames after it
   wait behind it.
 
-Nothing in protocol v1 or the ladder shortens that. Whether the bar, the profile or the
-design changes is an open point for lanes C and J.
+Nothing in protocol v1 or the ladder shortens that. The bar is not lowered to make the
+test pass: tuning the simulator and the design to meet it is open follow-up work for
+lane J (link testing).
