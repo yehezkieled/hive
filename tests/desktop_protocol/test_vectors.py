@@ -125,23 +125,18 @@ def test_passkey_counter_is_stored_and_zero_counter_remains_accepted(vectors: di
     challenge = bytes.fromhex(signoff["th"])
     credential = _credential(vectors)
     client_data = ref.make_client_data("webauthn.get", challenge, cfg["origin"])
-    private = ref.ec.derive_private_key(
-        int(vectors["keys"]["passkey"]["private"], 16), ref.CURVE
-    )
+    private = ref.ec.derive_private_key(int(vectors["keys"]["passkey"]["private"], 16), ref.CURVE)
 
     def assertion(sign_count: int) -> ref.Assertion:
         authenticator_data = ref.make_authenticator_data(
             cfg["rp_id"], ref.FLAG_UP | ref.FLAG_UV | ref.FLAG_BE | ref.FLAG_BS, sign_count
         )
         signature = ref.sign_der(private, authenticator_data + ref.sha256(client_data))
-        return ref.Assertion(
-            credential.credential_id, authenticator_data, client_data, signature
-        )
+        return ref.Assertion(credential.credential_id, authenticator_data, client_data, signature)
 
     incremented = assertion(1)
     assert (
-        ref.check_assertion(incremented, challenge, cfg["origin"], cfg["rp_id"], credential)
-        == "ok"
+        ref.check_assertion(incremented, challenge, cfg["origin"], cfg["rp_id"], credential) == "ok"
     )
     assert credential.sign_count == 1
     assert (
@@ -318,7 +313,7 @@ def test_messages_match_their_layout(vectors: dict) -> None:
         (
             "SCREEN",
             0,
-            ): "50 0007 00 01 01 0d70 05a0 02f8 0000 0780 05a0 05a0 0438 02 1e 000d 04090409",
+        ): "50 0007 00 01 01 0d70 05a0 02f8 0000 0780 05a0 05a0 0438 02 1e 000d 04090409",
     }
     for (name, index), layout in by_hand.items():
         assert bytes.fromhex(by_name[name][index]["bytes"]) == bytes.fromhex(layout), name

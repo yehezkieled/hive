@@ -87,10 +87,10 @@ the tailnet.
   packets to the agent's port while it is armed.
 - **Stopped by:** operating-system packet filters permit the net-helper process to
   exchange UDP in either direction only with allowlisted addresses on the Tailscale
-  interface and to use its loopback desk link. The low-rights helper also drops packets from addresses outside
-  that allowlist before parsing them. The supervisor checks its own allowlist and asks
-  Tailscale who owns the helper-reported address hint; a tagged or shared-in device
-  never passes, enrolled or not.
+  interface and to use its loopback desk link. The low-rights helper also drops packets
+  from addresses outside that allowlist before parsing them. The supervisor checks its
+  own allowlist, then asks Tailscale who owns the helper-reported address hint; a tagged
+  or shared-in device never passes, enrolled or not.
 - **Left:** a device of the captain's own that is not enrolled can ask the desk to arm, as
   the captain can. It gets a port that does not answer it.
 

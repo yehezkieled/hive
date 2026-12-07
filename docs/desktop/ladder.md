@@ -152,11 +152,12 @@ tier's lowest frame rate. A shared relay cannot enter Standard at 60. Stepping d
 skip tiers; stepping up never does. The growing hold keeps a link between rungs from
 flickering.
 
-**The start.** A connection starts on rung 3 at its lowest frame rate with a key frame, so the first picture
-arrives quickly on any link. For the first 10 s, `dwell` is 2 ticks and `hold` is 0: a
-good link reaches rung 1 in about 3 s `[UNSURE]`. When a client comes back within the
-60 s of grace ([protocol.md, section 4.5](protocol.md#45-coming-back)), it starts one
-rung below the rung it had.
+**The start.** A connection starts on rung 3 at its lowest frame rate with a key frame,
+so the first picture arrives quickly on any link. For the first 10 s, `dwell` is 2 ticks
+and `hold` is 0. A good link reaches rung 1 in about 3 s `[UNSURE]`. When a client
+comes back within the 60 s of grace
+([protocol.md, section 4.5](protocol.md#45-coming-back)), it starts one rung below the
+rung it had.
 
 **Asking the link for more.** A bandwidth estimate only grows if something is sent to
 test it. The transport is told the bitrate in use and the bitrate wanted (the ceiling

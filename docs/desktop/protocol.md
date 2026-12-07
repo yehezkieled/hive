@@ -58,8 +58,8 @@ These are the rules the rest of the document exists to keep. Each has a number i
  |                  |  page, taps,        |          ^ websocket, loopback                |
  |                  |  offer and answer   |          |                                    |
  |                  |                     |  NET HELPER (low rights): UDP port, WebRTC.   |
-|  session keys    |<===================>|  Parses network at low rights; sends typed    |
-|                  |                     |  records; cannot open sealed bytes.            |
+ |  session keys    |<===================>|  Parses network at low rights; sends typed    |
+ |                  |                     |  records; cannot open sealed bytes.           |
  |                  |  WebRTC, tailnet:   |     | sealed bytes            ^ encoded       |
  +------------------+  picture + sealed   |     v                         | picture       |
                        messages           |  SUPERVISOR (SYSTEM,       SESSION HELPER     |
@@ -127,9 +127,9 @@ service, next to start, stop and query.
   other code in 128 to 255 is ignored and logged.
 - In `idle`, code 200 installs the operating-system filters, then starts the net helper
   and moves to `armed`. If filter installation fails, it removes any partial filters,
-  starts no helper and moves to `fault`. In `fault` it repeats the checks, so a fault that has passed clears at the
-  next try. In
-  `armed`, `enrol`, `live` and `ending` it is ignored. In `off` it is ignored and logged.
+  starts no helper and moves to `fault`. In `fault` it repeats the checks, so a fault
+  that has passed clears at the next try. In `armed`, `enrol`, `live` and `ending` it is
+  ignored. In `off` it is ignored and logged.
 - The supervisor accepts at most **12 arms in any 15 minutes**. Further ones are ignored,
   with one audit line for the burst.
 - Arming is not a secret-guarded act and is not meant to be. Anything running as the
@@ -175,10 +175,10 @@ All timers are the supervisor's. Values are in [section 11](#11-limits-and-timer
 For every reason except 5 the supervisor, in this order: tells the client (`END`, when a
 connection is still up); has the session helper release every key and button it holds
 down and **lock the PC**; stops both helpers, which closes the port, then removes the
-operating-system filters; writes the audit line; updates the status file. If the session helper is gone, the supervisor starts a
-fresh one only to lock. The lock is confirmed from Windows' own session notification; if
-no confirmation comes within 5 s the supervisor tries once more and logs
-`lock-unconfirmed`. Locking a PC that is already locked changes nothing.
+operating-system filters; writes the audit line; updates the status file. If the session
+helper is gone, the supervisor starts a fresh one only to lock. Windows' own session
+notification confirms the lock. If no confirmation comes within 5 s, the supervisor tries
+once more and logs `lock-unconfirmed`. Locking a PC that is already locked changes nothing.
 
 ### 4.5 Coming back
 
@@ -1005,8 +1005,8 @@ another self-describing network value.
 | From helper | `LINK` | 1 up, 0 down; `1` only after the supervisor accepts the desk's ack |
 | From helper | `PEER_UP` | Connection number, remote-address hint and port; never authorization evidence |
 | From helper | `RX_HELLO` | Connection number and fixed 100-byte HELLO fields |
-| From helper | `RX_ASSERT` | Connection number; credential id (length 1–255 plus 255-byte zero-padded slot), authenticator data (length 1–256 plus 256-byte slot), client data (length 1–1024 plus 1024-byte slot); fixed 64-byte `r || s` signature |
-| From helper | `RX_ENROL_KEY` | Connection number; credential id (length 1–255 plus 255-byte zero-padded slot); fixed 65-byte public point |
+| From helper | `RX_ASSERT` | Connection number; credential id (length 1 to 255 plus 255-byte zero-padded slot), authenticator data (length 1 to 256 plus 256-byte slot), client data (length 1 to 1024 plus 1024-byte slot); fixed 64-byte `r || s` signature |
+| From helper | `RX_ENROL_KEY` | Connection number; credential id (length 1 to 255 plus 255-byte zero-padded slot); fixed 65-byte public point |
 | From helper | `RX_DEV_ASSERT` | Connection number; development builds only, no body |
 | From helper | `RX_SEALED` | Connection number, channel, counter, ciphertext length, 16,616-byte zero-padded ciphertext slot and 16-byte tag; supervisor checks length and authenticates before opening contents |
 | From helper | `PEER_DOWN` | Connection number |
