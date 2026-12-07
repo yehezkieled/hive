@@ -18,7 +18,7 @@ Linux in CI and is the same code in the Linux test agent.
 
 | Decision | Reaches the client as |
 |---|---|
-| The **rung**: a picture size and a top frame rate | `SCREEN.rung`, the encoded size and the frame rate ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)) |
+| The **rung**: a picture size and a top frame rate; Standard also has a selected frame rate | `SCREEN.rung`, the encoded size and the frame rate ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)) |
 | The encoder's bitrate | The stream itself |
 | Whether to send a frame at all | - |
 | How a lost packet is repaired | - |
@@ -39,10 +39,12 @@ For the whole 3440 × 1440 screen:
 | 3 | Light | 0.5 | 1720 × 720 | 30 | 1.5 to 4 Mbit/s | A relayed path, weak hotel wifi |
 | 4 | Survival | 0.375 | 1290 × 540 | 15 | 0.5 to 1.2 Mbit/s | Poor mobile data |
 
-These are the plan's four tiers. Standard runs from 30 to 60 frames a second. When
-stepping down, reduce its frame rate to 30 before changing to a smaller picture; when
-stepping up, raise its frame rate to 60 before changing to a larger picture. A shared
-relay is capped at Standard and 30 frames a second.
+These are the plan's four tiers. Standard runs at either 30 or 60 frames a second. The
+selected Standard frame rate is part of ladder state: down-pressure changes it from 60
+to 30 before another down step may shrink the picture; up-pressure changes it from 30 to
+60 before another up step may enlarge the picture. Both transitions use the upper half
+of Standard's bitrate range. Any size change or skipped tier lands at the new tier's
+lowest frame rate. A shared relay is capped at Standard and 30 frames a second.
 
 - **Size.** The encoded picture is the view times the scale, each side rounded down to an
   even number. For the focus region (for example 1920 × 1440) rung 2 is 1440 × 1080.
@@ -79,24 +81,49 @@ A       = 0.85 * E                    leave room for repair packets and the data
 ceiling = 1                           the best rung allowed
           2 on a shared relay path    no more than Standard at 30 frames/s
           and never a rung whose picture is larger than the client can decode
+frames  = the rung's lowest rate, except Standard may be at 60
+          Standard at 60 is forbidden when the path is a shared relay
 
 every tick:
+  down = false
 
   DOWN, at once when the link cannot carry the rung:
     if more than 250 ms of picture is waiting:
-        rung = min(4, rung + 1)
-        if this is within 10 s of the last step up:  hold = min(2 * hold, 160 s)
-        last_down = now
+        if rung == 2 and frames == 60:
+            frames = 30
+        else:
+            rung = min(4, rung + 1)
+            frames = the new rung's lowest rate
+        down = true
+    else if rung == 2 and frames == 60 and A < (lo(2) + hi(2)) / 2 for 2 ticks:
+        frames = 30
+        down = true
     else if A < lo(rung) for 2 ticks in a row:
         rung = the best rung r, from the ceiling down, with lo(r) <= A; rung 4 if none
+        frames = the new rung's lowest rate
+        down = true
+
+    if down:
         if this is within 10 s of the last step up:  hold = min(2 * hold, 160 s)
         last_down = now
 
   UP, slowly and one rung at a time:
-    else if rung is below the ceiling
+    if not down and rung == 2 and frames == 30
+         and path is not a shared relay
+         and A >= 1.2 * ((lo(2) + hi(2)) / 2) for `dwell` ticks in a row
+         and now - last_down >= hold:
+        frames = 60
+    else if not down and rung is below the ceiling
          and A >= 1.2 * lo(next rung up) for `dwell` ticks in a row
          and now - last_down >= hold:
         rung = next rung up
+        frames = the new rung's lowest rate
+
+  if path is a shared relay and rung < 2:
+      rung = 2
+      frames = 30
+  else if path is a shared relay and rung == 2:
+      frames = 30
 
   if now - last_down >= 300 s:  hold = 20 s
 
@@ -111,15 +138,20 @@ every tick:
 | Down after | 2 ticks (1 s) | How long the link must be short before stepping down |
 | Queue limit | 250 ms | More than this waiting means the link is short right now |
 | Up margin | 1.2 | How far above the next rung's lower bound the link must be |
+| Standard frame-rate threshold | `(lo(2) + hi(2)) / 2` | The midpoint of Standard's bitrate range; Standard changes between 30 and 60 frames/s against this threshold |
 | `dwell` | 10 ticks (5 s) | How long it must stay there before stepping up |
 | `hold` | 20 s, doubling to 160 s | The wait after a step down. It doubles when a step up is followed by a step down within 10 s, and returns to 20 s after 5 quiet minutes. |
 | Frame-rate floor | 5 frames/s | The least frame rate below the Survival rung's lower bound |
 
-**Stepping down may skip rungs; stepping up never does.** Falling fast keeps the picture
-moving. Climbing slowly, with a wait that grows each time a climb fails, keeps a link
-that sits between two rungs from flickering between them.
+**Frame rate falls before picture size.** Standard at 60 first changes to 30 on the
+ordinary down test, and only a later down test may shrink it to Light. Standard rises
+from 30 to 60 on the ordinary up test, measured against the upper half of its bitrate
+range. Every size change, in either direction, and every skipped tier lands at the new
+tier's lowest frame rate. A shared relay cannot enter Standard at 60. Stepping down may
+skip tiers; stepping up never does. The growing hold keeps a link between rungs from
+flickering.
 
-**The start.** A connection starts on rung 3 with a key frame, so the first picture
+**The start.** A connection starts on rung 3 at its lowest frame rate with a key frame, so the first picture
 arrives quickly on any link. For the first 10 s, `dwell` is 2 ticks and `hold` is 0: a
 good link reaches rung 1 in about 3 s `[UNSURE]`. When a client comes back within the
 60 s of grace ([protocol.md, section 4.5](protocol.md#45-coming-back)), it starts one
@@ -202,7 +234,7 @@ moving.
 ## 8. Tests the ladder's code must have
 
 The ladder is a pure function, so each of these is a table of inputs and the expected
-rung and bitrate, run on Linux:
+rung, frame rate and bitrate, run on Linux:
 
 1. A steady link in the middle of each rung's band holds that rung.
 2. A link that falls from 20 to 1 Mbit/s reaches rung 4 within 2 ticks, without visiting
@@ -212,13 +244,15 @@ rung and bitrate, run on Linux:
 4. A link that sits just under a rung's lower bound does not flicker: the growing `hold`
    shows in the number of rung changes over 5 minutes.
 5. The start: rung 3 first; rung 1 within 3 s on a 50 Mbit/s link.
-6. A shared relay path never goes above rung 2 or 30 frames/s; a change to a direct path lifts the
-   ceiling.
+6. A shared relay path never goes above rung 2 or 30 frames/s, including when the path
+   changes from direct while at Sharp, entering Standard from Sharp or raising its rate;
+   a change to a direct path lifts the ceiling.
 7. The focus region uses bounds scaled by `f`.
 8. Below `lo(4)` the frame rate falls towards 5 and the bitrate never exceeds `A`.
 9. Wild values from the net helper (zero, huge, changing every tick) are clamped and
    cause no rung change faster than the rules allow.
-10. A queue over 250 ms steps down even when the estimate has not fallen yet.
+10. A queue over 250 ms first lowers Standard from 60 to 30 frames/s, then a later down
+    step may shrink the picture; it also steps down every other rung.
 
 ## 9. Open points
 

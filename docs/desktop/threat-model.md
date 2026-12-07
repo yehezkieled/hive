@@ -47,8 +47,8 @@ Also protected, in this order after the first:
 | Boundary | Guarded by |
 |---|---|
 | Internet to tailnet | Tailscale (WireGuard, the captain's Tailscale account). Not ours; assumed. |
-| Tailnet device to the agent's UDP port | Windows Firewall rule (the agent's program, one UDP port, tailnet addresses); the net helper's allowlist of enrolled devices' addresses |
-| Network bytes to SYSTEM | The net helper parses them at low rights. The supervisor takes from it only sealed frames, the fixed-layout sign-off messages, and a reported remote address that it checks with Tailscale. |
+| Tailnet device to the agent's UDP port | Operating-system packet filters for the net-helper process allow bidirectional UDP only with allowlisted addresses on the Tailscale interface, and its loopback link to the desk; the helper's own source-address drop is a second layer |
+| Network bytes to SYSTEM | The net helper parses unsealed network messages at low rights and sends bounded typed records; SYSTEM rechecks lengths and performs cryptographic checks. The supervisor treats the helper's address report only as a hint, checks it against its own allowlist and asks Tailscale directly. |
 | The captain's own user (WSL and Windows) to SYSTEM | One service control code with no data; files the user cannot write; a pipe only administrators can open. Nothing the user writes is read by a SYSTEM process. |
 | The desk to the agent | The agent takes nothing from the desk on trust. The desk carries an offer and an answer to the net helper, and that is all. |
 | A person to a session | An enrolled device and a passkey touch, both checked by the supervisor |
@@ -85,10 +85,12 @@ the tailnet.
 
 - **Can** reach the desk as far as the desk's own owner check lets it. **Can** send
   packets to the agent's port while it is armed.
-- **Stopped by:** the net helper drops every packet whose source address is not an
-  enrolled device's, before reading it. Tailscale does not let a device send from another
-  device's tailnet address. The supervisor then asks Tailscale who owns the address; a
-  tagged or shared-in device never passes, enrolled or not.
+- **Stopped by:** operating-system packet filters permit the net-helper process to
+  exchange UDP in either direction only with allowlisted addresses on the Tailscale
+  interface and to use its loopback desk link. The low-rights helper also drops packets from addresses outside
+  that allowlist before parsing them. The supervisor checks its own allowlist and asks
+  Tailscale who owns the helper-reported address hint; a tagged or shared-in device
+  never passes, enrolled or not.
 - **Left:** a device of the captain's own that is not enrolled can ask the desk to arm, as
   the captain can. It gets a port that does not answer it.
 
@@ -101,10 +103,10 @@ the arm code to the service, and read the status file and the audit log.
 
 | It tries to | What happens |
 |---|---|
-| Arm the agent | It can. Arming opens a port that drops everything not from an enrolled device and speaks only the sign-off. It closes after 120 s. |
+| Arm the agent | It can. Arming opens a port reachable only from allowlisted devices under operating-system filters; the helper also drops disallowed sources. It speaks only the sign-off and closes after 120 s. |
 | Arm again and again | Limited to 12 in 15 minutes by the supervisor. Each one is in the log. The desk's own limit (6 opens in 15 minutes) can be filled, which refuses the captain for up to 15 minutes. Denial of service by a program on the PC is out of scope ([section 7](#7-out-of-scope)), as it is for the desk today. |
-| Connect to the armed port itself | Its packets come from the PC's own address or from WSL's. Neither is on the allowlist, and the PC's own node never passes the device check. |
-| Send packets that claim the iPad's tailnet address | A program that is not raised cannot forge a source address on Windows. Root inside WSL can forge one on WSL's own virtual network, but Windows should not accept a packet for the tailnet address that arrives on another interface `[UNSURE]`, and the firewall rule can be tied to Tailscale's interface. Even if one got in, the answers go to the real iPad through the tailnet, so the forger never sees them and cannot finish the connection, let alone pass the passkey. Checkpoint 2 tries it. |
+| Connect to the armed port itself | Its packets come from the PC's own address or from WSL's. The operating-system filters admit only allowlisted peers; the PC's own node never passes the supervisor's device check. |
+| Send packets that claim the iPad's tailnet address | The operating-system filters bind the net helper's UDP exchange to allowlisted addresses on the Tailscale interface in both directions; WSL cannot open a path to an unallowed address through the helper. The helper's address report is only a hint, which the supervisor checks against its own allowlist and Tailscale Whois. Checkpoint 2 tries an unenrolled source and helper egress to an unallowed address. |
 | Pose as the agent on the desk link (it has the pairing key) | It can answer an offer with its own answer. The client then meets a "PC" that cannot sign with the agent identity key, says "This is not your PC's agent", and never asks for the passkey. Net effect: a refused session. |
 | Replay or reuse a passkey answer | Every answer signs a value that covers both sides' fresh keys and nonces, the agent's identity and the origin. It fits one connection once. |
 | Enrol its own device or passkey | Enrolment opens only from a raised console at the PC and ends with the captain typing `yes` in that console. |
@@ -112,7 +114,7 @@ the arm code to the service, and read the status file and the audit log.
 | Read the secrets | The identity private key and the enrolled list are readable only by SYSTEM and administrators. |
 | Change the program, the settings, the app list or the log | All are writable only by SYSTEM and administrators. |
 | Open the supervisor's command pipe | Administrators and SYSTEM only. |
-| Feed the supervisor crafted input | The supervisor reads nothing this attacker writes: one control code without data, and no file, socket or pipe of the user's. |
+| Feed the supervisor crafted input | The attacker cannot write the supervisor's pipe. Network bytes are parsed by the low-rights helper into bounded typed records; the supervisor rechecks lengths and performs the cryptographic checks itself. |
 | **Change the desk's page so that the captain's own browser misuses a live session** | **It can.** This is the risk that stays: [section 6](#6-the-risk-that-stays). |
 
 ### 4.4 Someone holding the captain's device
@@ -154,28 +156,35 @@ verbs go.
 
 ### 4.7 A compromised net helper
 
-The part that parses packets, so the part most likely to have an exploitable flaw. Only
-an enrolled device's address can send it anything, which already narrows who can attack
-it to the captain's own devices and whatever runs on them.
+The part that parses packets, so the part most likely to have an exploitable flaw.
+Operating-system filters permit the net helper's UDP traffic only with addresses in the
+supervisor's allowlist, in both directions. The helper runs at low rights and cannot
+change the filters; it also drops other source addresses itself.
 
 - **Can** see and change the picture. **Can** drop, delay and reorder messages, end the
-  session, and lie to the desk over the link.
+  session, lie to the desk over the link, and report the wrong address for one of two
+  enrolled devices (which can make the audit name the wrong device).
 - **Cannot** read or forge input, tile requests or passkey exchanges: it holds no session
-  key and they are sealed between the page and the supervisor. **Cannot** start a session:
-  the supervisor does that after its own checks. **Cannot** touch the screen, the input,
-  the enrolled list or the identity key: it runs at low rights with none of those handles.
+  key and sealed frames are authenticated by the supervisor before their contents are
+  read. It cannot hand SYSTEM a format to decode: all unsealed messages are parsed at
+  low rights into typed, bounded records, whose lengths the supervisor checks again.
+  It cannot admit an unenrolled device, including one holding a synced copy of the
+  passkey: the supervisor checks the reported address only as a hint against its own
+  allowlist and Tailscale Whois. **Cannot** start a session: the supervisor does that
+  after its own checks. **Cannot** touch the screen, input, enrolled list, identity key
+  or OS filters: it runs at low rights without those handles.
 - **Left:** a false picture could try to trick the captain into a tap. So the client draws
   "admin prompt", "locked" and "input closed" from sealed messages, never from the picture
   ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)), and input on a
-  secure screen still needs a recent passkey touch. A lie about the remote address is
-  bounded by the allowlist: it can only name an address it was allowed to hear from.
+  secure screen still needs a recent passkey touch.
 
 ### 4.8 A hostile or broken client
 
 Anything that speaks the protocol from an enrolled device, with or without the passkey.
 
-- Before sign-off it can send three message types of fixed layout (`HELLO`, `ASSERT`,
-  `ENROL_KEY`). Each is bounded and parsed without a general-purpose parser.
+- Before sign-off its unsealed message types are parsed by the low-rights helper into
+  bounded typed records; the supervisor checks their lengths and does cryptographic
+  verification without a general-purpose network parser.
 - After sign-off it has the keyboard, as the captain does. It still **cannot** make the
   agent run a path, a command or a script, read or write a file, or start anything with
   SYSTEM rights: there is no message for any of those, and an unknown message ends the
@@ -199,10 +208,10 @@ checkpoint script in [checkpoints.md](checkpoints.md).
 |---|---|---|---|
 | S1 | No frame leaves the PC and no input is accepted before the supervisor has checked the device and the passkey. The session helper does not exist before that. | 6.1, 6.4 | Unit tests on the supervisor's state machine; checkpoint 2, script 2.6 |
 | S2 | Nothing running as the captain's user, in WSL or in Windows, can start a session, enrol a device, or answer a secure screen. | 4.2, 5.3, 6.8, 6.9, 10.3 | Checkpoint 2, script 2.6; the final review |
-| S3 | The net helper never holds a session key. Everything on the three data channels after sign-off is sealed between the client and the supervisor. | 6.5, 7 | Vector tests; a test that the net-helper build has no access to the key type |
+| S3 | The net helper parses unsealed network messages at low rights and never holds a session key. It sends bounded typed records; the supervisor rechecks lengths and performs all cryptographic checks. Sealed frames are authenticated before their contents are read. | 6.4, 6.5, 7, 10.1, 10.4 | Code review; a test that the net-helper build has no access to the key type |
 | S4 | A passkey answer is valid for one connection, once: it signs a hash that covers both fresh keys, both nonces, the agent's identity and the origin. | 6.2, 6.6 | Vector tests (`refused_assertions`); checkpoint 2 |
 | S5 | The client verifies the agent's identity signature before it asks for the passkey. | 6.4 step 5 | Client unit test; test agent with a wrong key |
-| S6 | The net helper drops packets from addresses not on the allowlist before reading them. The supervisor checks the remote address with Tailscale: same user, no tags, not shared in, never the PC itself. | 6.9 | Unit test with a fake socket; checkpoint 2, script 2.6 |
+| S6 | Operating-system packet filters permit the net-helper process to exchange UDP only with allowlisted addresses on the Tailscale interface in both directions and its loopback desk link; the helper also drops disallowed sources. The supervisor checks its own allowlist and verifies the address hint with Tailscale: same user, no tags, not shared in, never the PC itself. `[UNSURE]` WFP mechanism. | 6.9 | Checkpoint 2, script 2.6 |
 | S7 | Input on the lock screen, the sign-in screen and admin prompts is accepted only within 5 minutes of a verified passkey touch. | 4.3, 6.7 | Session-helper unit tests; checkpoint 2, script 2.3 |
 | S8 | Input made for one screen never lands on another: a message with a stale `gen` is dropped. | 8.6 | Unit tests; checkpoint 2, script 2.3 |
 | S9 | The agent starts nothing with its own SYSTEM rights except its own helpers, from its own install folder. Tile actions run with the signed-in user's token. | 10.1, 10.6 | Code review; checkpoint 4, script 4.1 |
@@ -278,8 +287,8 @@ something unproven.
    every sign-off, and one holder (the supervisor) so a restarted helper cannot start a
    counter again. Check every path that makes a key or resets a counter.
 3. **The supervisor's inputs.** List every byte it reads and from whom. It should be:
-   one control code; sign-off messages of fixed layout; sealed frames; one address from
-   the net helper; Tailscale's answers; its own files; the raised console's pipe.
+   one control code; typed, bounded sign-off records and sealed-frame records from the
+   low-rights helper; Tailscale's answers; its own files; the raised console's pipe.
 4. **Tailscale's answers** are parsed by a SYSTEM process. They come from Tailscale's own
    SYSTEM service, found by full path. Check how the path is found and that the output is
    parsed strictly.
@@ -288,7 +297,8 @@ something unproven.
    name, the working folder, quoting of the fixed command lines.
 6. **The access lists** the installer sets, tested from an unraised shell, including the
    service's own security descriptor.
-7. **The low-rights net helper**: what its token can actually open
+7. **The low-rights net helper**: what its token can actually open and whether it can
+   change the service-installed packet filters
    ([protocol.md, open point 11](protocol.md#15-open-points)).
 8. **Enrolment**: the 10 minutes in which any device of the captain's own user may reach
    the sign-off, and the console confirmation that closes it.

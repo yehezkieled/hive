@@ -260,6 +260,7 @@ Every attempt must fail, and the agent's log must show why.
 | a | Send the owner header to the desk on loopback and do both taps of `POST /act/desktop` | The agent arms. No session. 120 s later it is `idle` again. |
 | b | While armed, speak the sign-off to the agent's port from WSL and from Windows | No answer at all: the packets are dropped unread |
 | c | While armed, from root in WSL, send packets that claim the iPad's tailnet address | No session. Record whether Windows let the packets in. |
+| c2 | While armed, send a packet from an unenrolled tailnet device and try sending from the net helper to an address outside the allowlist | The operating-system filters block both the incoming packet and the helper's outgoing packet. |
 | d | Read the pairing key, pose as the agent on the desk link, answer an offer from the real iPad | The iPad says "This is not your PC's agent" and never asks for Face ID |
 | e | Send `HELLO`, then an `ASSERT` recorded from an earlier real session, from the enrolled device's address (run on the test agent, with a scripted client) | `REFUSE 3`; the log says `client-data` |
 | f | Send control codes 128 to 255 except 200 | Each ignored and logged |

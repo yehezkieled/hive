@@ -58,7 +58,8 @@ These are the rules the rest of the document exists to keep. Each has a number i
  |                  |  page, taps,        |          ^ websocket, loopback                |
  |                  |  offer and answer   |          |                                    |
  |                  |                     |  NET HELPER (low rights): UDP port, WebRTC.   |
- |  session keys    |<===================>|  Moves sealed bytes; cannot open them.        |
+|  session keys    |<===================>|  Parses network at low rights; sends typed    |
+|                  |                     |  records; cannot open sealed bytes.            |
  |                  |  WebRTC, tailnet:   |     | sealed bytes            ^ encoded       |
  +------------------+  picture + sealed   |     v                         | picture       |
                        messages           |  SUPERVISOR (SYSTEM,       SESSION HELPER     |
@@ -73,10 +74,17 @@ These are the rules the rest of the document exists to keep. Each has a number i
 |---|---|---|---|
 | Supervisor | LocalSystem service | Everything the agent decides | - |
 | Session helper | SYSTEM token, screen session | Screen, input, lock, tile actions | Deciding who may connect |
-| Net helper | Low-rights account | Moving bytes | Anything: its reports are checked or are only shown |
+| Net helper | Low-rights account | Parsing bounded network messages; moving bytes | Authorization, keys, or anything its reports claim |
 | Desk | The captain's user, in WSL | Serving the page; relaying offer and answer; the outer two taps | Deciding who may connect. Anything running as the captain can imitate or change it. |
 | Client page | The browser, from the desk's origin | Holding the session keys and the keyboard during a session (the risk that stays: [threat-model.md](threat-model.md#6-the-risk-that-stays)) | - |
 | Tailscale on Windows | Its own SYSTEM service | Saying which device owns a tailnet address | - |
+
+Every unsealed network message is decoded and bounds-checked by the low-rights net
+helper. It sends typed, fixed-layout records to the supervisor; the supervisor checks
+their lengths again and performs every cryptographic and authorization check itself.
+For sealed frames the helper sends the typed header and ciphertext, and the supervisor
+authenticates the frame before reading its contents. No network-provided self-describing
+format is decoded as SYSTEM.
 
 Two paths, as in the build plan:
 
@@ -95,13 +103,13 @@ The supervisor is always in exactly one state. It publishes the state in the sta
 
 | State | Running | Port | Leaves by |
 |---|---|---|---|
-| `off` | Supervisor only | Closed | `hive-desktop.exe on`, raised, at the PC. Nothing else. |
-| `idle` | Supervisor only | Closed | Arm; enrolment started at the PC; `off` |
-| `armed` | Supervisor, net helper | Open | A sign-off succeeds (`live` or `off`); 120 s pass (`idle`) |
-| `enrol` | Supervisor, net helper | Open | The enrolment command at the PC ends, or 10 minutes pass (`idle`) |
-| `live` | All three | Open | Any end reason of [section 4.4](#44-how-a-session-ends) (`ending`) |
-| `ending` | Being stopped | Closing | Done (`idle`, or `off` for reason 6) |
-| `fault` | Supervisor only | Closed | The fault clears on a later arm, or a service restart |
+| `off` | Supervisor only | Closed; filters removed | `hive-desktop.exe on`, raised, at the PC. Nothing else. |
+| `idle` | Supervisor only | Closed; filters removed | Arm; enrolment started at the PC; `off` |
+| `armed` | Supervisor, net helper | Open only under OS filters | A sign-off succeeds (`live` or `off`); 120 s pass (`idle`) |
+| `enrol` | Supervisor, net helper | Open only under OS filters for the enrolment allowlist | The enrolment command at the PC ends, or 10 minutes pass (`idle`) |
+| `live` | All three | Open only under OS filters | Any end reason of [section 4.4](#44-how-a-session-ends) (`ending`) |
+| `ending` | Being stopped | Closing; filters removed | Done (`idle`, or `off` for reason 6) |
+| `fault` | Supervisor only | Closed; filters removed | The fault clears on a later arm, or a service restart |
 
 `off` is kept in a file and survives a restart of the service and of the PC.
 
@@ -114,14 +122,17 @@ service, next to start, stop and query.
 
 - The request carries no data. There is nothing to parse and nothing to forge: every
   other code in 128 to 255 is ignored and logged.
-- In `idle`, code 200 starts the net helper and moves to `armed`. In `fault` it does the
-  same after checking again, so a fault that has passed clears at the next try. In
+- In `idle`, code 200 installs the operating-system filters, then starts the net helper
+  and moves to `armed`. If filter installation fails, it removes any partial filters,
+  starts no helper and moves to `fault`. In `fault` it repeats the checks, so a fault that has passed clears at the
+  next try. In
   `armed`, `enrol`, `live` and `ending` it is ignored. In `off` it is ignored and logged.
 - The supervisor accepts at most **12 arms in any 15 minutes**. Further ones are ignored,
   with one audit line for the burst.
 - Arming is not a secret-guarded act and is not meant to be. Anything running as the
-  captain can arm. What arming gives is a port that drops every packet not from an
-  enrolled device ([section 6.9](#69-the-device-check)) and that speaks only the sign-off.
+  captain can arm. What arming gives is a port reachable only from allowlisted devices
+  under operating-system filters ([section 6.9](#69-the-device-check)); it speaks only
+  the sign-off.
 
 Why a control code and not a standing link from the agent to the desk: between sessions
 only the supervisor runs, with no socket and no parser of any kind
@@ -160,8 +171,8 @@ All timers are the supervisor's. Values are in [section 11](#11-limits-and-timer
 
 For every reason except 5 the supervisor, in this order: tells the client (`END`, when a
 connection is still up); has the session helper release every key and button it holds
-down and **lock the PC**; stops both helpers, which closes the port; writes the audit
-line; updates the status file. If the session helper is gone, the supervisor starts a
+down and **lock the PC**; stops both helpers, which closes the port, then removes the
+operating-system filters; writes the audit line; updates the status file. If the session helper is gone, the supervisor starts a
 fresh one only to lock. The lock is confirmed from Windows' own session notification; if
 no confirmation comes within 5 s the supervisor tries once more and logs
 `lock-unconfirmed`. Locking a PC that is already locked changes nothing.
@@ -368,7 +379,7 @@ alerted for ("Desktop opened from *device*") and when that session leaves `live`
 | # | Check | Where | Section |
 |---|---|---|---|
 | 1 | Owner sign-in, same origin, two taps, rate limit | Desk | [5.1](#51-the-action-post-actdesktop) |
-| 2 | The packets come from an enrolled device | Net helper (drops others unread), then supervisor (asks Tailscale) | [6.9](#69-the-device-check) |
+| 2 | The packets come from an enrolled device | OS packet filters, net helper (drops others unread), then supervisor (checks its Tailscale allowlist and whois) | [6.9](#69-the-device-check) |
 | 3 | A passkey touch on that device, tied to this connection | Supervisor | [6.4](#64-steps), [6.6](#66-the-passkey-check) |
 | 4 | A touch within the last 5 minutes for input on a secure screen | Supervisor decides, session helper enforces | [6.7](#67-later-touches) |
 
@@ -488,7 +499,9 @@ does not exist in the service build.
    |<==== READY (sealed) ================================ |
 ```
 
-The agent, on `HELLO`:
+The net helper decodes `HELLO` and checks its exact size and fixed fields, then passes a
+typed record to the supervisor. The supervisor repeats the bounds checks and, on
+`HELLO`:
 
 1. Refuses (`REFUSE 1`) a version other than 1; refuses a message that is not exactly 100
    bytes or whose `client_eph` is not a valid uncompressed point on the curve.
@@ -509,7 +522,9 @@ The client, on `CHALLENGE`:
    name, `allowCredentials` = the listed ids, `userVerification: "required"`.
 7. Sends `ASSERT`.
 
-The agent, on `ASSERT`:
+The net helper checks the bounds of each `ASSERT` field and converts its DER signature
+to fixed 64-byte `r || s`, refusing malformed signatures. It passes that typed record
+to the supervisor, which checks every bound again and, on `ASSERT`:
 
 8. Uses up the pending challenge, whatever the outcome. A challenge is answered once.
 9. Runs the passkey check with challenge `th`. A failure is `REFUSE 3` and an audit line.
@@ -517,7 +532,9 @@ The agent, on `ASSERT`:
 11. For intent `open`: in `armed`, starts the session helper and a new session; in
     `live`, sends `END 5` to the old connection and hands the session to this one. Sends
     `READY`.
-    For intent `off`: stores `off`, sends `OFF_DONE`, then ends any session (reason 6).
+    For intent `off`: stores `off`, sends `OFF_DONE`, ends any session (reason 6), and
+    stops the net helper and removes the operating-system filters even if no session
+    was live.
 
 The client treats the session as open only after it has opened `READY`, which proves the
 agent derived the same keys.
@@ -663,26 +680,38 @@ found under Program Files (never through `PATH`), or Tailscale's local API.
    device.
 3. The **allowlist** is the tailnet IPv4 addresses of those peers. In `enrol` it is
    instead the addresses of every peer that passes the tests in step 2.
-4. Give the allowlist to the net helper. The net helper **must** drop every datagram
-   whose source address is not on it before reading a single byte of the payload.
+4. Install operating-system packet filters for the net helper's process: allow UDP on
+   this port in both directions only with addresses in the allowlist on the Tailscale
+   interface, and allow its loopback link to the desk. The helper runs at low rights
+   and cannot change the filters. With no filter installed, no packet reaches the port.
+   Remove the filters
+   when disarming. `[UNSURE]` Windows Filtering Platform filters set by the service,
+   per application, remote address and Tailscale interface.
+5. Give the allowlist to the net helper as a second layer. It **must** drop every
+   datagram whose source address is not on it before parsing the message.
 
-**When a connection is up** (the net helper reports its remote address):
+**When a connection is up** (the net helper reports a remote-address hint):
 
-5. The address must be on the allowlist.
-6. Ask Tailscale who owns the address (`whois`). The answer's stable node id must be the
-   enrolled device's; its user must be the PC's user; it must have no tags.
-7. The PC's own node is never enrollable and never passes, whatever the lists say.
+6. The hint must match an address on the supervisor's allowlist. The hint only identifies
+   which peer to check; it is not proof of source identity.
+7. The supervisor asks Tailscale who owns that address (`whois`). The answer's stable
+   node id must match the enrolled device; its user must be the PC's user; it must have
+   no tags.
+8. The PC's own node is never enrollable and never passes, whatever the lists say.
 
-**During a session** the supervisor repeats step 6 every 60 s. If Tailscale no longer
+When the supervisor opens enrolment from `idle`, it installs filters for the enrolment
+allowlist from step 3 before starting the net helper. When enrolment closes, it stops
+the helper and removes the filters. The supervisor removes all filters when disarming.
+
+**During a session** the supervisor repeats step 7 every 60 s. If Tailscale no longer
 vouches for the device (it was removed from the tailnet, its key expired, it changed
 owner), the session ends with reason 10. Removing a lost device in Tailscale's admin
 console therefore shuts it out within a minute, from anywhere.
 
-The net helper's report in step 5 is the one place the supervisor relies on it. That is
-why step 4 comes first: only packets from an enrolled device's address ever reach the
-net helper's parsers, and other tailnet devices cannot fake that address, because
-Tailscale drops a packet whose source address does not belong to the device that sent
-it. What a program on the PC itself can and cannot do here is in
+The supervisor does not authorize from a helper-reported address: the operating-system
+filters enforce the address allowlist, and the supervisor independently checks the
+hint against its allowlist and Tailscale's answer. The helper's own source drop is a
+second layer. What a program on the PC itself can and cannot do here is in
 [threat-model.md](threat-model.md#43-a-program-running-as-the-captain-in-wsl-or-in-windows).
 
 `[UNSURE]` about the exact fields in `tailscale status --json` on the Windows build;
@@ -904,9 +933,9 @@ changes by a pull request to this document.
 
 | Role | Must | Must not |
 |---|---|---|
-| Supervisor | Start helpers only from its own install folder, with only the pipe handles they need | Open a socket; read a datagram, SDP or JSON from the desk; interpret what is inside a `ctl` or `ptr` message; start anything but its own helpers |
+| Supervisor | Start helpers only from its own install folder, with only the pipe handles they need; consume typed, bounded records and recheck every length; perform all cryptographic checks | Open a socket; read a datagram, SDP or JSON from the desk; decode network messages; interpret a `ctl` or `ptr` message before authenticating its sealed frame; start anything but its own helpers |
 | Session helper | Start tile actions with the signed-in user's token; drop input by the rules of [8.6](#86-positions-and-gen) | Open a socket; hold a session key; start anything with its own token; accept a path or command from any message |
-| Net helper | Drop datagrams from addresses not on the allowlist before reading them; bind only the tailnet address | Run as SYSTEM or as the captain; hold a session key; touch the screen, input or files |
+| Net helper | Parse bounded HELLO, ASSERT, ENROL_KEY and development-only DEV_ASSERT messages; convert signatures to fixed 64-byte `r || s`; emit typed, length-checked records; send the fixed-size ENROL_PROVE nonce as a typed record; pass sealed frames as typed headers and bytes; drop addresses outside the allowlist; bind only the tailnet address | Run as SYSTEM or as the captain; hold a session key; change OS packet filters; authorize a device; touch the screen, input or files |
 
 ### 10.2 The command line
 
@@ -941,7 +970,13 @@ keystroke, clipboard text or anything from the screen ([section 12](#12-audit)).
 ### 10.4 Pipes
 
 Three pipes, made by the supervisor and handed to the helpers as inherited handles, not
-by name. Each carries frames of `u32` length, `u8` type, body.
+by name. Each carries frames of `u32` length, `u8` type, body. Each record has a fixed
+layout: connection numbers and variable-field lengths are `u32`, channels and record
+types are `u8`, counters are `u64`, IPv4 addresses are 4 bytes and ports are `u16`.
+Variable-length fields use a length followed by exactly that many bytes; the net helper
+checks the corresponding bounds in section 6 and the supervisor reads fields at fixed
+offsets and checks them again before use. No pipe record contains DER, JSON, CBOR or
+another self-describing network value.
 
 **Supervisor and net helper** (frames of at most 64 KiB)
 
@@ -951,12 +986,17 @@ by name. Each carries frames of `u32` length, `u8` type, body.
 | To helper | `OUT` | Connection number, channel, bytes to send |
 | To helper | `PEER_OK` | Connection number: send the picture to this one |
 | To helper | `PEER_DROP` | Connection number |
+| To helper | `ENROL_PROVE` | Connection number and fixed 32-byte prove nonce; the helper sends wire type `06` |
 | To helper | `POKE_DESK` | None: send `poke` on the desk link |
 | To helper | `STOP` | None |
 | From helper | `LISTENING` | None: the port is bound |
 | From helper | `LINK` | 1 up, 0 down |
-| From helper | `PEER_UP` | Connection number, remote address and port |
-| From helper | `IN` | Connection number, channel, bytes received |
+| From helper | `PEER_UP` | Connection number, remote-address hint and port; never authorization evidence |
+| From helper | `RX_HELLO` | Connection number and fixed 100-byte HELLO fields |
+| From helper | `RX_ASSERT` | Connection number; credential id (length 1–255), authenticator data (1–256), client data (1–1024), each as `u32` length plus bytes; fixed 64-byte `r || s` signature |
+| From helper | `RX_ENROL_KEY` | Connection number; credential id (`u32` length 1–255 plus bytes); fixed 65-byte public point |
+| From helper | `RX_DEV_ASSERT` | Connection number; development builds only, no body |
+| From helper | `RX_SEALED` | Connection number, channel, counter, checked ciphertext length, ciphertext and 16-byte tag; supervisor authenticates before opening contents |
 | From helper | `PEER_DOWN` | Connection number |
 
 The net helper keeps at most two connections: the one that is signed off and one that is
@@ -1167,7 +1207,7 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 | 9 | Text typed as characters (`TEXT`) is accepted on the lock screen and admin prompts | Checkpoint 2 | The on-screen keyboard maps to scancodes for those screens |
 | 10 | The on-screen keyboard of iPadOS reports usable key names to a page | Stage 0 iPad probe | It sends `TEXT` only |
 | 11 | Which Windows mechanism gives the net helper its low rights (a service account's token, cut down by the supervisor) and still lets it be started with inherited pipes | Lane E proposes, the security lane reviews, checkpoint 2 proves | The net helper becomes its own Windows service and the pipes get names that only it and SYSTEM can open |
-| 12 | A program in WSL cannot make Windows accept a packet that claims an enrolled device's tailnet address | Checkpoint 2, the forged-request script | The firewall rule is tied to Tailscale's network interface as well as to the address range |
+| 12 | Whether service-set Windows Filtering Platform filters can bind the net-helper application and UDP port to the Tailscale interface and allowlisted remote addresses in both directions, with its loopback desk link | Checkpoint 2, forged-request script | Keep the port unreachable unless the filters are installed |
 | 13 | Arming to a proved desk link takes well under the desk's 8 s wait | Checkpoint 2 | Raise the wait; the arm window is 120 s |
 | 14 | Whether the session helper or only the service may raise Ctrl+Alt+Del | Checkpoint 2 | The supervisor makes the call ([10.4](#104-pipes)) |
 
@@ -1183,7 +1223,7 @@ names the two largest and points here for the rest.
 |---|---|---|---|
 | 1 | The agent "dials out to `127.0.0.1:8480` with a pairing key made at install; retries quietly while the desk is down" (11.5). Yet between sessions there is "only the idle supervisor. No helper, no port." (10), and it is the net helper that "keeps the link to the desk" and "runs only while a session is armed" (3.2). | Arming is a service control code. The link to the desk exists only while armed or live, and is held by the net helper. Status is read from a file. | The three statements cannot all hold. This way the idle agent is one SYSTEM process with no socket and no parser, and the SYSTEM service never reads anything the desk wrote. |
 | 2 | "The challenge is tied to this exact encrypted connection" (9.3) | A key exchange that ends in the supervisor, signed by the agent and by the passkey; every later message sealed between the page and the supervisor | Tying the challenge to the WebRTC connection would rest on what the low-rights helper reports. Sealing also makes "a flaw in that parsing does not hand out SYSTEM" (3.2) true for the keyboard, not only for the process. |
-| 3 | "The agent asks Tailscale on Windows who owns it" (9.3) | The same, and before it an allowlist of enrolled devices' addresses that the net helper applies to every packet unread | Only an enrolled device can reach the parsers at all. |
+| 3 | "The agent asks Tailscale on Windows who owns it" (9.3) | The supervisor builds the allowlist from Tailscale; OS filters enforce it bidirectionally, the net helper drops disallowed source addresses as a second layer, and the supervisor checks the address hint with its own allowlist and Tailscale | The operating system blocks unallowed peers before the helper; a helper-reported address is never authorization evidence. |
 | 4 | Passkey check with `p256`, `sha2`, `ciborium` (5.1) | No CBOR: the public key comes from `getPublicKey()` and is proved by an assertion; the client data is checked without a JSON parser | Fewer parsers in a SYSTEM process. |
 | 5 | Sessions are "extended by one touch" (D6) | One **passkey** touch | The plan says "tap" for the screen and "touch" for the passkey throughout. A tap would let anyone holding the unlocked iPad extend. |
 | 6 | The agent's log is "administrators-only", and "the Desktop tab shows the agent's last entries" (9.7) | Only SYSTEM and administrators can write the log; every account on the PC can read it | The desk runs as the captain and has to read the log to show it. The log holds the events of [section 12](#12-audit) and never a keystroke, text or picture. |
