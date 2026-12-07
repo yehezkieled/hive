@@ -29,8 +29,9 @@ these and does not need to change them.
 
 When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
 an oversized picture. When the view grows past the limit between two ladder ticks,
-`media` sends neither `SCREEN` nor a frame until the next tick has picked a rung that fits. The test agent exposes this as `TestAgent::no_rung_fits` and logs
-the condition. Protocol v1 has no message to tell the client; that remains open.
+`media` sends neither `SCREEN` nor a frame until the next tick has picked a rung that
+fits. The test agent exposes this as `TestAgent::no_rung_fits` and logs the condition.
+Protocol v1 has no message to tell the client; that remains open.
 
 **Windows-only.** These build only for Windows; elsewhere they are empty. The session
 lane (E) adds its crates here.
