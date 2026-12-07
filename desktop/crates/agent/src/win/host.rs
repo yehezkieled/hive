@@ -28,13 +28,13 @@ pub struct WinHost {
     session: Option<Child>,
     /// Always `None` until the net helper exists (see `start_net_helper`).
     net: Option<Child>,
-    audit: Option<AuditLog<File, Coarse>>,
+    audit: AuditLog<File, Coarse>,
 }
 
 impl WinHost {
     /// A host that posts helper records to `events` and writes the audit log through
-    /// `audit` (none when the file could not be opened).
-    pub fn new(events: Sender<Ev>, audit: Option<AuditLog<File, Coarse>>) -> WinHost {
+    /// `audit`.
+    pub fn new(events: Sender<Ev>, audit: AuditLog<File, Coarse>) -> WinHost {
         WinHost {
             events,
             generation: 0,
@@ -155,10 +155,8 @@ impl Host for WinHost {
         );
     }
 
-    fn audit(&mut self, unix_ms: u64, event: &Event) {
-        if let Some(log) = &mut self.audit {
-            let _ = log.write(unix_ms, event);
-        }
+    fn audit(&mut self, unix_ms: u64, event: &Event) -> bool {
+        self.audit.write(unix_ms, event).is_ok()
     }
 
     fn save_devices(&mut self, devices: &[DeviceRecord]) -> bool {

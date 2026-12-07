@@ -191,7 +191,12 @@ fn boot(locked: bool) -> Result<Boot<NoPasskeyCheck>, String> {
         // every passkey is refused and no session can open.
         passkeys: NoPasskeyCheck,
         devices,
-        off: std::path::Path::new(paths::OFF_MARKER).exists(),
+        // Only a marker that is known to be absent means "not off": one that cannot be
+        // looked at is taken as set (4.1).
+        off: !matches!(
+            std::path::Path::new(paths::OFF_MARKER).try_exists(),
+            Ok(false)
+        ),
         locked,
         version: VERSION,
     })
@@ -204,9 +209,10 @@ fn serve(reporter: &mut Reporter, sender: Sender<Ev>, events: Receiver<Ev>) {
         .map(|file| AuditLog::new(file, Coarse(EventLog::open()), VERSION));
     let mut console = console_session();
     let locked = console.is_some_and(session_locked);
-    let boot = match boot(locked) {
-        Ok(boot) => boot,
-        Err(_) => return serve_broken(reporter, &clock, audit, &events),
+    // Without its files or its audit log the agent does not run (12.4).
+    let (boot, audit) = match (boot(locked), audit) {
+        (Ok(boot), Some(audit)) => (boot, audit),
+        (_, audit) => return serve_broken(reporter, &clock, audit, &events),
     };
     let mut host = WinHost::new(sender.clone(), audit);
     let mut sup = Supervisor::new(clock.now(), boot, &mut host);
@@ -261,17 +267,7 @@ fn handle(
         Ev::Stop => {}
         Ev::Control(code) => sup.control(now, code, host),
         Ev::SessionChange(change, session) => {
-            let current = console_session();
-            if current != *console {
-                // The screen changed hands: tell the supervisor no one owns it, then, if
-                // someone does now, whether that session is locked and that it owns it.
-                *console = current;
-                sup.screen_owner(now, false, host);
-                if let Some(owner) = current {
-                    sup.locked(now, session_locked(owner), host);
-                    sup.screen_owner(now, true, host);
-                }
-            } else if Some(session) == current {
+            if !screen_changed_hands(now, sup, host, console) && Some(session) == *console {
                 match change {
                     WTS_SESSION_LOCK => sup.locked(now, true, host),
                     WTS_SESSION_UNLOCK => sup.locked(now, false, host),
@@ -294,6 +290,9 @@ fn handle(
             }
         }
         Ev::SessionExit(generation) => {
+            // Windows ends the helper with its session, and may say so before it says
+            // the screen changed hands: the supervisor hears of the screen first (4.6).
+            screen_changed_hands(now, sup, host, console);
             if host.is_session(generation) {
                 host.forget_session();
                 sup.session_helper_exited(now, host);
@@ -302,7 +301,29 @@ fn handle(
     }
 }
 
-/// The files could not be read: say `fault` with the word `settings`, log it, and do
+/// Tells the supervisor when the session that owns the screen is not the one it was:
+/// first that no one owns it, then, if someone does now, whether that session is locked
+/// and that it owns it. Whether it changed.
+fn screen_changed_hands(
+    now: Now,
+    sup: &mut Supervisor<NoPasskeyCheck>,
+    host: &mut WinHost,
+    console: &mut Option<u32>,
+) -> bool {
+    let current = console_session();
+    if current == *console {
+        return false;
+    }
+    *console = current;
+    sup.screen_owner(now, false, host);
+    if let Some(owner) = current {
+        sup.locked(now, session_locked(owner), host);
+        sup.screen_owner(now, true, host);
+    }
+    true
+}
+
+/// The files could not be read, or the audit log could not be opened: say `fault` with the word `settings`, log it, and do
 /// nothing else until stopped. Arming, the console and everything else are ignored.
 fn serve_broken(
     reporter: &mut Reporter,

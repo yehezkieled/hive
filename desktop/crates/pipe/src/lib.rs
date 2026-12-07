@@ -176,28 +176,42 @@ mod tests {
     }
 
     /// S3: the net helper links this crate, so it must not be able to reach a key type.
+    /// Asked of cargo itself: every package this crate is built with, on every target,
+    /// through any chain of dependencies.
     #[test]
     fn this_crate_depends_on_no_crate_that_holds_keys() {
-        let manifest = include_str!("../Cargo.toml");
-        let deps = manifest
-            .split("[dependencies]")
-            .nth(1)
-            .unwrap()
-            .split("\n[")
-            .next()
+        let tree = std::process::Command::new(env!("CARGO"))
+            .args(["tree", "--offline", "--package", env!("CARGO_PKG_NAME")])
+            .args(["--edges", "normal,build", "--target", "all"])
+            .args(["--prefix", "none", "--format", "{lib}"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
             .unwrap();
+        assert!(
+            tree.status.success(),
+            "{}",
+            String::from_utf8_lossy(&tree.stderr)
+        );
+        let packages: std::collections::BTreeSet<&str> = std::str::from_utf8(&tree.stdout)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert!(packages.contains("hive_desktop_pipe"), "{packages:?}");
+        assert!(packages.contains("hive_desktop_wire"), "{packages:?}");
         for forbidden in [
-            "keys",
-            "seal",
+            "hive_desktop_keys",
+            "hive_desktop_seal",
+            "hive_desktop_supervisor",
             "p256",
-            "aes-gcm",
+            "aes_gcm",
             "hkdf",
             "hmac",
-            "supervisor",
         ] {
             assert!(
-                !deps.contains(forbidden),
-                "the pipe crate must not depend on {forbidden}"
+                !packages.contains(forbidden),
+                "the pipe crate must not be built with {forbidden}: {packages:?}"
             );
         }
     }

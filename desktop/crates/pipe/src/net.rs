@@ -86,8 +86,7 @@ pub mod from_types {
     pub const RX_SEALED: u8 = 0x89;
     /// `PEER_DOWN`.
     pub const PEER_DOWN: u8 = 0x8A;
-    /// `RX_BAD`: a message the helper could not turn into a record. Not in the table of
-    /// section 10.4; see [`super::Bad`].
+    /// `RX_BAD`: a message the helper could not turn into a record; see [`super::Bad`].
     pub const RX_BAD: u8 = 0x8B;
 }
 
@@ -180,9 +179,10 @@ impl SealedFrame {
 
 /// Why the net helper could not turn a message into a record.
 ///
-/// The table of section 10.4 has no record for this; without one, the supervisor could
-/// neither answer `REFUSE 1` to a `HELLO` of another version nor log `version` or
-/// `malformed` (section 12.1). It carries no network bytes. Listed as an open point.
+/// The `RX_BAD` record of section 10.4: without it, the supervisor could neither answer
+/// `REFUSE 1` to a `HELLO` of another version nor log `version` or `malformed` (section
+/// 12.1). It carries no network bytes. Added by lane E and waiting for the security
+/// lane's review: open point 15 of section 15.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bad {
     /// 1: a `HELLO` of another protocol version.

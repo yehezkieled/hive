@@ -120,7 +120,11 @@ impl Settings {
                 "settings: origin must be https:// with no trailing slash",
             ));
         }
-        if f.rp_id.is_empty() || !f.origin[8..].starts_with(&f.rp_id) {
+        let authority = &f.origin[8..];
+        let host = authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host);
+        if f.rp_id.is_empty() || f.rp_id != host {
             return Err(bad("settings: rp_id must be the origin's host name"));
         }
         if f.port == 0 {
@@ -308,6 +312,15 @@ mod tests {
             SETTINGS.replace("C:\\\\Windows\\\\notepad.exe", "notepad.exe"),
             SETTINGS.replace("\"v\": 1,", "\"v\": 1, \"extra\": 0,"),
             SETTINGS.replace("\"rp_id\": \"desk.example.ts.net\"", "\"rp_id\": \"evil\""),
+            SETTINGS.replace(
+                "\"rp_id\": \"desk.example.ts.net\"",
+                "\"rp_id\": \"desk.exa\"",
+            ),
+            SETTINGS.replace("\"rp_id\": \"desk.example.ts.net\"", "\"rp_id\": \"d\""),
+            SETTINGS.replace(
+                "\"rp_id\": \"desk.example.ts.net\"",
+                "\"rp_id\": \"desk.example.ts.net:8446\"",
+            ),
         ] {
             assert!(Settings::from_json(&broken).is_err(), "{broken}");
         }

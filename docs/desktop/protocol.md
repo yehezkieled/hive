@@ -114,7 +114,11 @@ The supervisor is always in exactly one state. It publishes the state in the sta
 | `ending` | Being stopped | Closing; filters removed | Done (`idle`, or `off` for reason 6) |
 | `fault` | Supervisor only | Closed; filters removed | Fault clears on a later arm, service restarts, or raised-console `off` |
 
-`off` is kept in a file and survives a restart of the service and of the PC.
+`off` is kept in a file and survives a restart of the service and of the PC. The agent
+says `off`, and answers `OFF_DONE`, only once that file is written; if it cannot be
+written the agent faults with `settings` instead
+([section 12.4](#124-when-the-agent-cannot-write)). At service start a marker that cannot
+be looked at counts as set.
 
 ### 4.2 Arming
 
@@ -173,7 +177,7 @@ All timers are the supervisor's. Values are in [section 11](#11-limits-and-timer
 | 4 | `silence` | 60 s without a valid `auth` message |
 | 5 | `replaced` | Sent to the old connection when a new sign-off takes the session over; the session itself goes on |
 | 6 | `off` | A passkey-checked sign-off with intent `off`, or raised-console `off` at the PC |
-| 7 | `fault` | A helper stopped or failed and could not be restarted |
+| 7 | `fault` | A helper stopped or failed and could not be restarted, or the agent could not write its audit log or one of its files ([12.4](#124-when-the-agent-cannot-write)) |
 | 8 | `stopping` | The service is stopping or Windows is shutting down |
 | 9 | `protocol` | A sealed frame did not open, or a message broke a rule of this document |
 | 10 | `device` | The device was removed from the enrolled list, or Tailscale no longer vouches for it |
@@ -201,7 +205,11 @@ the 60 s the session has ended and the PC is locked, and opening again is a new 
   the session that now owns the screen. The connection and its keys carry on, because the
   supervisor holds them: the client sees a new `SCREEN` and a fresh key frame. A session
   helper that starts in the middle of a session first lets go of the modifier keys and
-  the mouse buttons, in case the old one was holding any.
+  the mouse buttons, in case the old one was holding any. So does one started only to
+  lock, before it locks.
+- **The session helper stops while no session owns the screen** (between a sign-out and
+  the next sign-in). The supervisor starts none and does not end the session: the new
+  owner gets a new helper, within the 30 s below.
 - **The net helper stops.** The connection is lost. The supervisor starts a new net
   helper and the client comes back as in [section 4.5](#45-coming-back).
 - A helper is started again at most 3 times in any 60 s. After that, or when no session
@@ -1026,6 +1034,22 @@ another self-describing network value.
 | From helper | `RX_DEV_ASSERT` | Connection number; development builds only, no body |
 | From helper | `RX_SEALED` | Connection number, channel, counter, ciphertext length, 16,616-byte zero-padded ciphertext slot and 16-byte tag; supervisor checks length and authenticates before opening contents |
 | From helper | `PEER_DOWN` | Connection number |
+| From helper | `RX_BAD` | Record type `0x8B`. Connection number, channel, and one byte for why: `1` a `HELLO` of another protocol version, `2` an unsealed message that is not well formed, `3` a sealed frame shorter or longer than the bounds of [section 7.1](#7-sealing). No byte of the message itself. |
+
+`RX_BAD` is what lets the supervisor answer and log a message the helper could not turn
+into a record; the helper still decides nothing. What the supervisor does with it:
+
+- On the session's connection: why `3` on `ptr` counts as one `ptr` frame that did not
+  open (100 in a session end it with reason 9); anything else ends the session with
+  reason 9.
+- On any other connection, for `ctl` or `ptr`: it counts as one frame before sign-off
+  (16, then the connection is dropped).
+- On any other connection, for `auth`: `REFUSE 1` for why `1`, otherwise `REFUSE 3`;
+  the connection is dropped and a `sign-off` line is written with result `version` or
+  `malformed`.
+
+`RX_BAD` was added while building the supervisor and is waiting for the security lane's
+review ([section 14](#14-versions-and-changing-this-document), open point 15).
 
 The net helper keeps at most two connections: the one that is signed off and one that is
 signing off. A third is refused until one of them is gone.
@@ -1189,7 +1213,27 @@ down; each offer relayed; each push alert sent.
 Tailscale), `port` (the UDP port could not be bound), `helper` (a helper would not start
 or kept stopping), `screen` (no session owns the screen, or capture failed), `encoder`
 (no encoder could be started), `settings` (the settings or the device list could not be
-read).
+read, or the audit log, the `off` marker or the device list could not be written).
+
+### 12.4 When the agent cannot write
+
+The agent does not run unaudited. If the audit log cannot be opened at service start, or
+any audit line cannot be written, the supervisor faults with `settings`:
+
+- It does not arm, open enrolment, or accept a sign-off that would open or resume a
+  session or enrol a device. A sign-off with intent `off` is still honoured: turning off
+  is always allowed.
+- A live session ends with reason 7, in the order of
+  [section 4.4](#44-how-a-session-ends), so the PC is locked; then the state is `fault`.
+- `armed` and `enrol` close the port and become `fault`. `off` stays `off`.
+- The fault clears only when a later arm, or a later enrolment opened at the PC, first
+  writes the `fault` line to the log. If the log could not be opened at all, only a
+  restart of the service tries again.
+
+The same holds when the agent cannot store something it must keep across a restart: the
+`off` marker of a desk hard-off (no `OFF_DONE` is sent and the connection is dropped), or
+a passkey's new counter after a sign-off or a touch. A failed store at the raised console
+(`off`, `on`, `revoke`, the `yes` to an enrolment) fails there and changes nothing.
 
 ## 13. Profiles
 
@@ -1247,6 +1291,7 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 | 12 | Whether service-set Windows Filtering Platform filters can bind the net-helper application and UDP port to the Tailscale interface and allowlisted remote addresses in both directions, with its loopback desk link | Checkpoint 2, forged-request script | Keep the port unreachable unless the filters are installed |
 | 13 | Arming to a proved desk link takes well under the desk's 8 s wait | Checkpoint 2 | Raise the wait; the arm window is 120 s |
 | 14 | Whether the session helper or only the service may raise Ctrl+Alt+Del | Checkpoint 2 | The supervisor makes the call ([10.4](#104-pipes)) |
+| 15 | Whether the net-helper record `RX_BAD` (`0x8B`, [10.4](#104-pipes)) stays. It is security-relevant: it is a record from the untrusted helper that the supervisor acts on (it can end a session with reason 9, drop a connection, and cause a `REFUSE` and a `sign-off` audit line). It carries a connection number, a channel and a one-byte reason, and no network bytes. | The security lane's review ([section 14](#14-versions-and-changing-this-document)) | Remove the record; the helper drops such messages, and a `HELLO` of another version gets no `REFUSE 1` |
 
 ## Appendix: where this differs from the build plan
 

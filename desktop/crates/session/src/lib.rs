@@ -441,6 +441,17 @@ impl SessionHelper {
         self.tiles = start.tiles;
         // A helper started in the middle of a session lets go first, in case the one
         // before it was holding a modifier or a button (section 4.6).
+        self.release_inherited(desk);
+        desk.send(FromSession::Ready);
+        desk.send(FromSession::Desktop {
+            gen_: self.gen_,
+            desktop: self.platform.desktop,
+        });
+    }
+
+    /// Lets go of every modifier key and mouse button, whoever pressed it: a helper before
+    /// this one may have stopped while holding one down.
+    fn release_inherited(&mut self, desk: &mut impl Desk) {
         for (scancode, extended) in MODIFIERS {
             desk.inject(Op::Key {
                 scancode,
@@ -455,14 +466,12 @@ impl SessionHelper {
                 at: None,
             });
         }
-        desk.send(FromSession::Ready);
-        desk.send(FromSession::Desktop {
-            gen_: self.gen_,
-            desktop: self.platform.desktop,
-        });
     }
 
     fn end(&mut self, desk: &mut impl Desk) -> Next {
+        if !self.started {
+            self.release_inherited(desk);
+        }
         self.release_all(desk);
         if self.attached {
             desk.picture(false);

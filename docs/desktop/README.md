@@ -21,7 +21,7 @@ that settles it.
 | Document | Holds | Normative? |
 |---|---|---|
 | [protocol.md](protocol.md) | States, the set-up path through the desk, sign-off, sealing, every message, the picture, the contract between the agent's three roles, limits, audit | Yes |
-| [threat-model.md](threat-model.md) | What is protected, each attacker, requirements S1 to S25, the risk that stays, what a review should attack | Yes: the requirements |
+| [threat-model.md](threat-model.md) | What is protected, each attacker, requirements S1 to S26, the risk that stays, what a review should attack | Yes: the requirements |
 | [ladder.md](ladder.md) | The rungs, when to step down and up, repair, the simulator's profiles and bars | The rules, yes; every number is a starting point |
 | [checkpoints.md](checkpoints.md) | The script for each stage's checkpoint, and the captain's steps they need | Yes: a stage is done when its scripts pass |
 | [vectors/v1.json](vectors/v1.json) | Test vectors for every byte-exact part of the protocol | Yes. Generated; do not edit by hand. |

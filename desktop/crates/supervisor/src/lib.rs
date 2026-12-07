@@ -27,7 +27,9 @@
 //!   session helper gets `ctl` and `ptr` messages only after that.
 //! - **10.1** It decodes no network format: the net helper's records are fixed-layout and
 //!   are checked again by [`hive_desktop_pipe::net::FromNet::decode`].
-//! - **12** Every event goes to the audit log as a typed [`Event`].
+//! - **12** Every event goes to the audit log as a typed [`Event`]. A line that cannot be
+//!   written, or a store of the `off` marker or a passkey counter that fails, is the fault
+//!   `settings`: nothing arms or signs off, and a live session ends (12.4).
 
 #![forbid(unsafe_code)]
 
@@ -226,8 +228,9 @@ pub trait Host {
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer>;
     /// Replaces `public\status.json` in one step.
     fn write_status(&mut self, json: &str);
-    /// Writes one audit event (the file, and the Event Log's coarse word).
-    fn audit(&mut self, unix_ms: u64, event: &Event);
+    /// Writes one audit event (the file, and the Event Log's coarse word). `false` when
+    /// the line did not reach the file.
+    fn audit(&mut self, unix_ms: u64, event: &Event) -> bool;
     /// Stores the enrolled devices.
     fn save_devices(&mut self, devices: &[DeviceRecord]) -> bool;
     /// Stores or clears the `off` marker.
@@ -359,6 +362,8 @@ pub struct Supervisor<P: PasskeyCheck> {
     restarts_session: VecDeque<u64>,
     restarts_net: VecDeque<u64>,
     enrol_status: Option<EnrolStatus>,
+    /// An audit line, the `off` marker or a passkey counter could not be written (12.4).
+    unwritable: bool,
 }
 
 fn next_gen(g: u16) -> u16 {
@@ -427,11 +432,13 @@ impl<P: PasskeyCheck> Supervisor<P> {
             restarts_session: VecDeque::new(),
             restarts_net: VecDeque::new(),
             enrol_status: None,
+            unwritable: false,
         };
         // A filter left behind by a crash of the service is removed before anything else.
         host.remove_filters();
-        host.audit(now.unix_ms, &Event::ServiceStart);
+        s.audit(now, host, Event::ServiceStart);
         s.publish(now, host);
+        s.fail_closed(now, host);
         s
     }
 
@@ -477,8 +484,42 @@ impl<P: PasskeyCheck> Supervisor<P> {
         }
     }
 
-    fn audit(&self, now: Now, host: &mut impl Host, event: Event) {
-        host.audit(now.unix_ms, &event);
+    fn audit(&mut self, now: Now, host: &mut impl Host, event: Event) {
+        if !host.audit(now.unix_ms, &event) {
+            self.unwritable = true;
+        }
+    }
+
+    /// Section 12.4: once a write has failed, a live session ends and every other state
+    /// but `off` becomes the fault `settings`.
+    fn fail_closed(&mut self, now: Now, host: &mut impl Host) {
+        if !self.unwritable {
+            return;
+        }
+        match self.state {
+            State::Live => self.end_session(now, EndReason::Fault, host),
+            State::Armed | State::Enrol => {
+                if self.state == State::Enrol {
+                    self.enrol_status = Some(EnrolStatus::Ended(false));
+                }
+                self.close_port(host);
+                self.fault(now, FaultWord::Settings, host);
+            }
+            State::Idle => self.fault(now, FaultWord::Settings, host),
+            State::Fault if self.fault != Some(FaultWord::Settings) => {
+                self.fault(now, FaultWord::Settings, host);
+            }
+            State::Off | State::Ending | State::Fault => {}
+        }
+    }
+
+    /// Whether the agent's files can be written. After a failed write, the fault line is
+    /// tried once more: only when it reaches the log may the agent arm again.
+    fn writable(&mut self, now: Now, host: &mut impl Host) -> bool {
+        if self.unwritable {
+            self.unwritable = !host.audit(now.unix_ms, &Event::Fault(FaultWord::Settings));
+        }
+        !self.unwritable
     }
 
     fn session_id(&self) -> SessionId {
@@ -498,6 +539,9 @@ impl<P: PasskeyCheck> Supervisor<P> {
         match self.state {
             State::Off => self.audit(now, host, Event::Arm(ArmResult::IgnoredOff)),
             State::Idle | State::Fault => {
+                if !self.writable(now, host) {
+                    return;
+                }
                 if within(&mut self.arms, now.mono_ms, ARM_PERIOD_MS) >= ARMS {
                     if !self.limit_logged {
                         self.limit_logged = true;
@@ -643,6 +687,9 @@ impl<P: PasskeyCheck> Supervisor<P> {
         if !matches!(self.state, State::Idle | State::Fault) {
             return Outcome::State;
         }
+        if !self.writable(now, host) {
+            return Outcome::Failed;
+        }
         match self.open_port(true, host) {
             Ok(()) => {
                 self.window_ends_ms = now.mono_ms + ENROL_WINDOW_MS;
@@ -658,13 +705,18 @@ impl<P: PasskeyCheck> Supervisor<P> {
         }
     }
 
-    fn enrol_state(&self) -> EnrolState {
-        let pending = self.conns.values().find_map(|c| match &c.phase {
-            Phase::Enrolling(e) => Some(e),
+    /// The connection waiting for the captain's answer. There is at most one: a second
+    /// enrol sign-off is refused while it waits, and it ends with its opening.
+    fn pending_enrolment(&self) -> Option<(u32, &Enrolling)> {
+        self.conns.iter().find_map(|(id, c)| match &c.phase {
+            Phase::Enrolling(e) => Some((*id, &**e)),
             _ => None,
-        });
-        match (&self.enrol_status, pending) {
-            (_, Some(e)) => EnrolState::Pending(Pending {
+        })
+    }
+
+    fn enrol_state(&self) -> EnrolState {
+        match (&self.enrol_status, self.pending_enrolment()) {
+            (_, Some((_, e))) => EnrolState::Pending(Pending {
                 name: e.peer.name.clone(),
                 owner: e.peer.owner.clone(),
                 fingerprint: e.fingerprint,
@@ -678,12 +730,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
     }
 
     fn enrol_answer(&mut self, now: Now, yes: bool, host: &mut impl Host) -> Outcome {
-        let Some(conn) = self
-            .conns
-            .iter()
-            .find(|(_, c)| matches!(c.phase, Phase::Enrolling(_)))
-            .map(|(id, _)| *id)
-        else {
+        let Some((conn, _)) = self.pending_enrolment() else {
             return Outcome::State;
         };
         self.finish_enrolment(now, conn, yes, host);
@@ -790,6 +837,15 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 host.to_net(ToNet::LinkAckResult(ok));
             }
             FromNet::PeerUp { conn, addr, .. } => {
+                if matches!(
+                    self.conns.get(&conn),
+                    Some(Conn {
+                        phase: Phase::Enrolling(_),
+                        ..
+                    })
+                ) {
+                    return self.finish_enrolment(now, conn, false, host);
+                }
                 self.conns.insert(
                     conn,
                     Conn {
@@ -1080,6 +1136,17 @@ impl<P: PasskeyCheck> Supervisor<P> {
         };
         let intent = ch.intent as u8;
         let device = self.peer_device(&ch.peer);
+        if ch.intent == Intent::Enrol && self.pending_enrolment().is_some() {
+            return self.refuse(
+                now,
+                conn,
+                RefuseReason::NotNow,
+                intent,
+                SignOffResult::State,
+                device,
+                host,
+            );
+        }
 
         // Check 1: the credential is the enrolled one (or the one being enrolled).
         let (credential, challenge, stored) = match (&ch.new_key, ch.intent) {
@@ -1133,7 +1200,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             && counter != self.devices[i].counter
         {
             self.devices[i].counter = counter;
-            host.save_devices(&self.devices);
+            self.unwritable |= !host.save_devices(&self.devices);
         }
         let th = ch.th;
         let peer = ch.peer.clone();
@@ -1161,6 +1228,17 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 device: device.clone(),
             },
         );
+        if self.unwritable && ch.intent != Intent::Off {
+            return self.refuse(
+                now,
+                conn,
+                RefuseReason::NotNow,
+                intent,
+                SignOffResult::State,
+                device,
+                host,
+            );
+        }
         match ch.intent {
             Intent::Open => self.open_session(now, conn, channels, th, &peer, host),
             Intent::Off => self.desk_off(now, conn, channels, device, host),
@@ -1230,7 +1308,11 @@ impl<P: PasskeyCheck> Supervisor<P> {
         device: DeviceRef,
         host: &mut impl Host,
     ) {
-        host.save_off(true);
+        if !host.save_off(true) {
+            host.to_net(ToNet::PeerDrop(conn));
+            self.unwritable = true;
+            return self.fail_closed(now, host);
+        }
         if let Ok(bytes) = AuthS2c::OffDone.encode()
             && let Ok(frame) = channels.seal(Channel::Auth, &bytes)
         {
@@ -1663,7 +1745,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             let secure_until = now.unix_at(s.secure_until_ms);
             if counter != self.devices[i].counter {
                 self.devices[i].counter = counter;
-                host.save_devices(&self.devices);
+                self.unwritable |= !host.save_devices(&self.devices);
             }
             host.to_session(ToSession::SecureUntil(secure_until));
         } else {
@@ -1783,7 +1865,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             s.helper_ready = false;
         }
         match self.state {
-            State::Live => self.restart_session_helper(now, host),
+            State::Live if self.screen_owned => self.restart_session_helper(now, host),
             State::Ending => {
                 // It locked and exited, or it crashed: the lock confirmation decides.
             }
@@ -1796,8 +1878,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
         if let Some(s) = &mut self.session {
             s.helper_ready = false;
         }
-        let allowed = within(&mut self.restarts_session, now.mono_ms, RESTART_PERIOD_MS) < RESTARTS
-            && self.screen_owned;
+        let allowed = within(&mut self.restarts_session, now.mono_ms, RESTART_PERIOD_MS) < RESTARTS;
         if !allowed || !host.start_session_helper() {
             self.audit(
                 now,
@@ -2018,6 +2099,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 c.phase = Phase::Open;
             }
         }
+        self.fail_closed(now, host);
         match self.state {
             State::Armed if now.mono_ms >= self.window_ends_ms => {
                 self.close_port(host);
@@ -2032,11 +2114,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 if let Some(conn) = late {
                     self.finish_enrolment(now, conn, false, host);
                 } else if now.mono_ms >= self.window_ends_ms {
-                    let waiting = self
-                        .conns
-                        .iter()
-                        .find_map(|(id, c)| matches!(c.phase, Phase::Enrolling(_)).then_some(*id));
-                    match waiting {
+                    match self.pending_enrolment().map(|(conn, _)| conn) {
                         Some(conn) => self.finish_enrolment(now, conn, false, host),
                         None => {
                             self.enrol_status = Some(EnrolStatus::Ended(false));

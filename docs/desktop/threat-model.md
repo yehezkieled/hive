@@ -27,7 +27,7 @@ Also protected, in this order after the first:
 | The agent identity private key | Whoever holds it can pose as the PC to the captain's device |
 | The session keys | Whoever holds them during a session holds the keyboard |
 | The picture | Shows whatever is on the screen |
-| The agent's audit log | It is how misuse would be noticed |
+| The agent's audit log | It is how misuse would be noticed. The agent does not run without it: when a line cannot be written it faults with `settings`, arms nothing, and ends a live session with the PC locked (protocol.md 12.4) |
 | Being able to connect at all while abroad | The reason the Desktop exists |
 
 ## 2. Trust boundaries
@@ -236,6 +236,7 @@ checkpoint script in [checkpoints.md](checkpoints.md).
 | S23 | The Desktop page allows no script, frame, image or connection from anywhere but the desk itself, and is never shown inside a frame. | - | A test of the page's response headers, as for the Terminal page |
 | S24 | The agent does not update itself, download anything or load code from outside its install folder (except the graphics driver's encoder library, loaded from the system folder by full path). | 10.1 | Code review |
 | S25 | Every `unsafe` block in the Windows code carries a comment saying why it is sound and is reviewed by a second model. | - | Review rule |
+| S26 | The agent does not run unaudited, and does not claim what it could not store. If the audit log cannot be opened or a line cannot be written, or the `off` marker or a passkey counter cannot be stored, the supervisor faults with `settings`: it arms nothing, opens no session, and ends a live one with the PC locked. | 4.1, 12.4 | Supervisor tests: a log that fails at start, while idle, while armed and while live; a desk hard-off and a counter that cannot be stored |
 
 ## 6. The risk that stays
 

@@ -419,7 +419,7 @@ real PC with the captain present.
 ### 5.1 The review is closed
 
 The security lane's final review, by an instance that did not write the code, against
-every requirement S1 to S25. Each finding is fixed, or accepted by the captain in
+every requirement S1 to S26. Each finding is fixed, or accepted by the captain in
 writing.
 
 ### 5.2 Kill drill

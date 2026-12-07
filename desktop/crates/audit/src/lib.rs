@@ -38,7 +38,8 @@ pub enum FaultWord {
     Screen = 5,
     /// 6: no encoder could be started.
     Encoder = 6,
-    /// 7: the settings or the device list could not be read.
+    /// 7: the settings or the device list could not be read, or the audit log, the `off`
+    /// marker or the device list could not be written.
     Settings = 7,
 }
 

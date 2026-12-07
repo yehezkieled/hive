@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 # The net helper links this crate. It must never depend on the crates that hold keys
-# (keys, seal): threat-model.md S3. A test reads this file to keep it so.
+# (keys, seal): threat-model.md S3. A test asks cargo for the resolved graph to keep it so.
 [dependencies]
 hive-desktop-wire.workspace = true
 hive-desktop-audit.workspace = true

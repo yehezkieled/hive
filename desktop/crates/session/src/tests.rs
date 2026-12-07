@@ -467,7 +467,40 @@ fn end_without_start_and_a_lost_supervisor_both_lock() {
         h.on_record(NOW, ToSession::End(EndReason::Fault), &mut fake),
         Next::Exit
     );
-    assert_eq!(fake.take(), [Did::Lock, Did::Send(FromSession::LockDone)]);
+    let did = fake.take();
+    let (ups, rest) = did.split_at(did.len() - 2);
+    assert_eq!(rest, [Did::Lock, Did::Send(FromSession::LockDone)]);
+    assert_eq!(ups.len(), MODIFIERS.len() + BUTTONS.len());
+    for (scancode, extended) in MODIFIERS {
+        assert!(ups.contains(&Did::Op(Op::Key {
+            scancode,
+            extended,
+            down: false
+        })));
+    }
+    for button in BUTTONS {
+        assert!(ups.contains(&Did::Op(Op::Button {
+            button,
+            down: false,
+            at: None
+        })));
+    }
+
+    let mut h = SessionHelper::new(Platform {
+        desktop: Desktop::User,
+        size: (10, 10),
+        caps: 0,
+        layout: 0,
+    });
+    assert_eq!(h.supervisor_gone(&mut fake), Next::Exit);
+    let did = fake.take();
+    let (ups, rest) = did.split_at(did.len() - 2);
+    assert_eq!(rest, [Did::Lock, Did::Send(FromSession::LockDone)]);
+    assert_eq!(ups.len(), MODIFIERS.len() + BUTTONS.len());
+    assert!(ups.iter().all(|d| matches!(
+        d,
+        Did::Op(Op::Key { down: false, .. } | Op::Button { down: false, .. })
+    )));
 
     let mut h = helper(Desktop::User, &mut fake);
     ctl(&mut h, NOW, click(5, true), &mut fake);

@@ -55,6 +55,8 @@ struct Win {
     net_ok: bool,
     session_ok: bool,
     save_ok: bool,
+    off_ok: bool,
+    audit_ok: bool,
 }
 
 fn peer(id: &str, addr: [u8; 4]) -> Peer {
@@ -87,6 +89,8 @@ impl Win {
             net_ok: true,
             session_ok: true,
             save_ok: true,
+            off_ok: true,
+            audit_ok: true,
         }
     }
 
@@ -183,8 +187,11 @@ impl Host for Win {
     fn write_status(&mut self, json: &str) {
         self.did.push(Did::Status(json.to_string()));
     }
-    fn audit(&mut self, _unix_ms: u64, event: &Event) {
-        self.did.push(Did::Audit(event.clone()));
+    fn audit(&mut self, _unix_ms: u64, event: &Event) -> bool {
+        if self.audit_ok {
+            self.did.push(Did::Audit(event.clone()));
+        }
+        self.audit_ok
     }
     fn save_devices(&mut self, devices: &[DeviceRecord]) -> bool {
         self.did.push(Did::SaveDevices(devices.len()));
@@ -192,7 +199,7 @@ impl Host for Win {
     }
     fn save_off(&mut self, off: bool) -> bool {
         self.did.push(Did::SaveOff(off));
-        self.save_ok
+        self.off_ok
     }
 }
 
@@ -308,11 +315,14 @@ impl World {
     }
 
     fn with(devices: Vec<DeviceRecord>, off: bool, locked: bool) -> World {
+        World::on(Win::new(), devices, off, locked)
+    }
+
+    fn on(mut win: Win, devices: Vec<DeviceRecord>, off: bool, locked: bool) -> World {
         let t = Now {
             mono_ms: 10 * MINUTE,
             unix_ms: 1_796_600_000_000,
         };
-        let mut win = Win::new();
         let identity = IdentityKey::generate().unwrap();
         let public = identity.public();
         let sup = Supervisor::new(
@@ -1453,6 +1463,53 @@ fn a_new_screen_owner_gets_a_new_session_helper() {
     assert_eq!(w.sup.state(), State::Live);
 }
 
+/// 4.6: this is what lets the captain sign out and sign in again from the picture.
+#[test]
+fn a_helper_that_exits_while_no_session_owns_the_screen_waits_for_the_new_owner() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.sup.screen_owner(w.t, false, &mut w.win);
+    w.win.take();
+    w.sup.session_helper_exited(w.t, &mut w.win);
+    assert_eq!(w.sup.state(), State::Live);
+    assert_eq!(w.win.take(), []);
+    w.pass(&mut c, 20 * SECOND, false);
+    assert_eq!(w.sup.state(), State::Live);
+    w.win.take();
+    w.sup.screen_owner(w.t, true, &mut w.win);
+    assert_eq!(w.sup.state(), State::Live);
+    assert!(w.win.did.contains(&Did::StartSession));
+    assert!(
+        matches!(w.win.to_session()[0], ToSession::Start(ref s) if s.first_gen == 2),
+        "{:?}",
+        w.win.to_session()
+    );
+    assert!(w.win.audits().contains(&Event::HelperRestart {
+        session: w.sup.session_id(),
+        role: Role::Session,
+        started: true,
+    }));
+}
+
+#[test]
+fn a_helper_that_exits_with_no_owner_for_30_seconds_ends_the_session() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.sup.screen_owner(w.t, false, &mut w.win);
+    w.sup.session_helper_exited(w.t, &mut w.win);
+    w.pass(&mut c, 29 * SECOND, false);
+    assert_eq!(w.sup.state(), State::Live);
+    w.win.take();
+    w.later(SECOND);
+    assert!(w.win.audits().contains(&Event::Fault(FaultWord::Screen)));
+    assert!(
+        w.win
+            .to_session()
+            .contains(&ToSession::End(EndReason::Fault))
+    );
+    assert_eq!(w.sup.state(), State::Ending);
+}
+
 // ---- off and stop (4.2, 10.2) --------------------------------------------------------
 
 #[test]
@@ -1481,6 +1538,162 @@ fn off_during_a_session_ends_it_and_stays_off() {
     assert_eq!(w.sup.state(), State::Off);
     w.arm();
     assert_eq!(w.sup.state(), State::Off);
+}
+
+/// 4.1: `off` is claimed only once it is in the file that survives a restart.
+#[test]
+fn a_desk_off_that_cannot_be_stored_faults_and_is_not_claimed() {
+    let mut w = World::new();
+    w.arm();
+    w.win.off_ok = false;
+    let mut c = w.sign_off(1, IPAD, Intent::Off, 0xA1);
+    assert_eq!(w.auth_to(&mut c), []);
+    assert!(w.win.did.contains(&Did::SaveOff(true)));
+    assert!(w.win.did.contains(&Did::Net(ToNet::PeerDrop(1))));
+    assert!(
+        !w.win
+            .audits()
+            .iter()
+            .any(|e| matches!(e, Event::Off { .. }))
+    );
+    assert!(w.win.audits().contains(&Event::Fault(FaultWord::Settings)));
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+    assert!(w.win.did.contains(&Did::StopNet));
+    assert!(w.win.did.contains(&Did::RemoveFilters));
+}
+
+#[test]
+fn a_desk_off_that_cannot_be_stored_during_a_session_ends_it_and_faults() {
+    let mut w = World::new();
+    w.open();
+    w.win.off_ok = false;
+    let mut c = w.sign_off(2, IPAD, Intent::Off, 0xA1);
+    assert_eq!(w.auth_to(&mut c), []);
+    assert!(
+        w.win
+            .to_session()
+            .contains(&ToSession::End(EndReason::Fault))
+    );
+    w.sup.locked(w.t, true, &mut w.win);
+    assert_eq!(w.ended(), Some((EndReason::Fault, LockResult::Confirmed)));
+    assert_eq!(w.sup.state(), State::Idle);
+    w.later(SECOND);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+}
+
+#[test]
+fn a_passkey_counter_that_cannot_be_stored_refuses_the_sign_off_and_faults() {
+    let mut w = World::new();
+    w.arm();
+    w.win.save_ok = false;
+    let c = w.sign_off(1, IPAD, Intent::Open, 0xA1);
+    assert_eq!(
+        w.plain_to(c.conn),
+        [FromAgent::Refuse(RefuseReason::NotNow)]
+    );
+    assert!(!w.win.did.contains(&Did::StartSession));
+    assert_eq!(w.sup.state(), State::Armed);
+    w.later(SECOND);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+    assert!(w.win.did.contains(&Did::StopNet));
+}
+
+// ---- the audit log cannot be written (12.4) ------------------------------------------
+
+#[test]
+fn an_audit_log_that_cannot_be_written_at_start_faults_and_arming_is_refused() {
+    let mut win = Win::new();
+    win.audit_ok = false;
+    let mut w = World::on(win, vec![device("iPad", "ipad", 0xA1)], false, false);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+    w.win.take();
+    w.arm();
+    assert_eq!(w.sup.state(), State::Fault);
+    assert_eq!(w.console(Request::Enrol), Reply::Outcome(Outcome::Failed));
+    let did = w.win.take();
+    assert!(!did.iter().any(|d| matches!(
+        d,
+        Did::Filters(_) | Did::StartNet | Did::StartSession | Did::Net(_)
+    )));
+
+    // The log is back: the next arm writes the fault line it owed, then arms.
+    w.win.audit_ok = true;
+    w.arm();
+    assert_eq!(
+        w.win.audits(),
+        [
+            Event::Fault(FaultWord::Settings),
+            Event::Arm(ArmResult::Armed)
+        ]
+    );
+    assert_eq!(w.sup.state(), State::Armed);
+}
+
+#[test]
+fn an_idle_agent_whose_audit_write_fails_faults_and_refuses_enrolment() {
+    let mut w = World::new();
+    w.win.audit_ok = false;
+    w.sup.control(w.t, 201, &mut w.win);
+    w.later(SECOND);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+    w.win.take();
+    assert_eq!(w.console(Request::Enrol), Reply::Outcome(Outcome::Failed));
+    assert!(!w.win.did.contains(&Did::StartNet));
+}
+
+#[test]
+fn an_audit_write_that_fails_while_armed_closes_the_port_and_refuses_sign_off() {
+    let mut w = World::new();
+    w.arm();
+    let mut c = Client::new(1, Intent::Open);
+    w.peer_up(1, IPAD);
+    assert_eq!(w.hello(&mut c), None);
+    w.win.audit_ok = false;
+    w.assert(&mut c, 0xA1);
+    assert_eq!(w.plain_to(1), [FromAgent::Refuse(RefuseReason::NotNow)]);
+    assert!(!w.win.did.contains(&Did::StartSession));
+    w.win.take();
+    w.later(SECOND);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.did.contains(&Did::StopNet));
+    assert!(w.win.did.contains(&Did::RemoveFilters));
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+}
+
+#[test]
+fn an_audit_write_that_fails_while_live_ends_the_session_and_faults() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.win.audit_ok = false;
+    w.sup.control(w.t, 201, &mut w.win);
+    w.win.take();
+    w.later(SECOND);
+    assert_eq!(w.sup.state(), State::Ending);
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::End(EndReason::Fault)]);
+    let did = w.win.take();
+    let end = did
+        .iter()
+        .position(|d| *d == Did::Session(ToSession::End(EndReason::Fault)));
+    let stop = did.iter().position(|d| *d == Did::StopNet);
+    assert!(
+        end.unwrap() < stop.unwrap(),
+        "lock before the port: {did:?}"
+    );
+    w.sup.locked(w.t, true, &mut w.win);
+    assert!(w.win.did.contains(&Did::StopSession));
+    assert!(w.win.did.contains(&Did::RemoveFilters));
+    assert_eq!(w.sup.state(), State::Idle);
+    w.later(SECOND);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+    w.arm();
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(!w.win.did.contains(&Did::StartNet));
 }
 
 #[test]
@@ -1588,6 +1801,56 @@ fn an_unanswered_enrolment_ends_unenrolled() {
     w.later(10 * MINUTE);
     assert_eq!(w.sup.state(), State::Idle);
     assert!(w.win.did.contains(&Did::RemoveFilters));
+}
+
+/// 6.8: the captain's `yes` is for the one device the console showed.
+#[test]
+fn a_second_enrol_sign_off_is_refused_while_one_waits_for_the_console() {
+    let mut w = World::new();
+    w.console(Request::Enrol);
+    let mut first = Client::new(2, Intent::Enrol);
+    let mut second = Client::new(1, Intent::Enrol);
+    w.peer_up(2, PHONE);
+    w.peer_up(1, IPAD);
+    assert_eq!(w.hello(&mut first), None);
+    assert_eq!(w.hello(&mut second), None);
+    w.assert(&mut first, 0xA1);
+    assert!(matches!(w.auth_to(&mut first)[..], [AuthS2c::EnrolWait(_)]));
+    w.assert(&mut second, 0xA1);
+    assert_eq!(w.plain_to(1), [FromAgent::Refuse(RefuseReason::NotNow)]);
+    let Reply::Enrol(EnrolState::Pending(p)) = w.console(Request::EnrolPoll) else {
+        panic!()
+    };
+    assert_eq!(p.label, "phone");
+    assert_eq!(
+        w.console(Request::EnrolAnswer(true)),
+        Reply::Outcome(Outcome::Done)
+    );
+    assert_eq!(w.sup.devices().len(), 2);
+    assert_eq!(w.sup.devices()[1].stable_id, "phone");
+}
+
+#[test]
+fn a_connection_number_given_again_ends_the_enrolment_it_carried() {
+    let mut w = World::new();
+    w.console(Request::Enrol);
+    let mut c = Client::new(1, Intent::Enrol);
+    w.peer_up(1, PHONE);
+    w.hello(&mut c);
+    w.assert(&mut c, 0xA1);
+    assert!(matches!(w.auth_to(&mut c)[..], [AuthS2c::EnrolWait(_)]));
+    w.peer_up(1, IPAD);
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)]);
+    assert_eq!(w.sup.state(), State::Idle);
+    assert_eq!(
+        w.console(Request::EnrolPoll),
+        Reply::Enrol(EnrolState::Ended(false))
+    );
+    assert_eq!(
+        w.console(Request::EnrolAnswer(true)),
+        Reply::Outcome(Outcome::State)
+    );
+    assert_eq!(w.sup.devices().len(), 1);
 }
 
 #[test]
