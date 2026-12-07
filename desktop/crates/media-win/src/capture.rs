@@ -183,7 +183,11 @@ impl Capture for DesktopCapture {
             desktop_size: self.size,
             pointer: PointerUpdate::default(),
         };
-        let ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX - 1);
+        // Whole milliseconds, rounded up: a wait under one would return at once, before
+        // the time the caller waits for.
+        let ms = u32::try_from(wait.as_micros().div_ceil(1000))
+            .unwrap_or(u32::MAX)
+            .min(u32::MAX - 1);
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
         // SAFETY: both out-pointers are to locals that outlive the call; no frame is held

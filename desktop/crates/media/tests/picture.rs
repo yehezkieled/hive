@@ -834,3 +834,57 @@ fn the_pump_sleeps_until_a_requested_key_frame_is_allowed() {
     // The pump woke for it exactly when the gap was over.
     assert!(at.contains(&(start + 1010 * MS)), "{at:?}");
 }
+
+#[test]
+fn a_view_that_grows_past_the_decode_limit_waits_for_a_rung_that_fits() {
+    // At the start's rung (half size) the focus region is 960 x 720 and fits; the whole
+    // screen is 1720 x 720 and does not.
+    const LIMIT: u32 = 1_000_000;
+    let pixels = |(w, h): (u16, u16)| u32::from(w) * u32::from(h);
+    let t = Instant::now();
+    let mut p = Picture::new(
+        Config {
+            focus: Some(FOCUS),
+            max_decode_pixels: Some(LIMIT),
+            ..Config::default()
+        },
+        t,
+    );
+    let mut e = FakeEncoder::new();
+    p.set_view_mode(ViewMode::Focus);
+    p.on_capture(t, captured(Some(1)));
+    p.attach(t, None);
+    p.on_feedback(t, feedback(2_000));
+    p.poll(t, &mut e);
+    let out = drain(&mut p);
+    assert_eq!(screens(&out)[0].encoded, (960, 720));
+    assert_eq!(videos(&out), vec![(true, 1)]);
+
+    // The PC locks 100 ms in: the view is the whole screen, and its first picture comes
+    // before the ladder's next tick.
+    p.set_desktop(Desktop::Lock);
+    let now = t + 100 * MS;
+    p.on_capture(now, captured(Some(2)));
+    let mut out = Vec::new();
+    for ms in (100..500).step_by(50) {
+        p.poll(t + ms * MS, &mut e);
+        out.extend(drain(&mut p));
+    }
+    assert!(screens(&out).is_empty(), "{out:?}");
+    assert!(videos(&out).is_empty(), "{out:?}");
+    assert_eq!(
+        p.next_wake(),
+        Some(t + 500 * MS),
+        "nothing to wake for but the tick"
+    );
+
+    // The tick steps down to a rung that fits, says so, and the picture follows.
+    p.poll(t + 500 * MS, &mut e);
+    let out = drain(&mut p);
+    let s = screens(&out);
+    assert_eq!(s.len(), 1);
+    assert_eq!((s[0].desktop, s[0].rung), (Desktop::Lock, 4));
+    assert_eq!(videos(&out), vec![(true, 2)]);
+    assert!(e.requests.iter().all(|r| pixels(r.encoded) <= LIMIT));
+    assert_eq!(e.requests.last().map(|r| r.encoded), Some(s[0].encoded));
+}

@@ -293,7 +293,14 @@ impl Api {
         // SAFETY: `params` and `encoder` are locals; the device is a live D3D11 device,
         // which the session holds a reference to until destroyed.
         let status = unsafe { open(&mut params, &mut encoder) };
-        self.check(ptr::null_mut(), status, "nvEncOpenEncodeSessionEx")?;
+        if let Err(e) = self.check(ptr::null_mut(), status, "nvEncOpenEncodeSessionEx") {
+            // The header: "If the creation of encoder session fails, the client must call
+            // NvEncDestroyEncoder".
+            if !encoder.is_null() {
+                self.destroy(encoder);
+            }
+            return Err(e);
+        }
         if encoder.is_null() {
             return Err(EncodeError::Lost(
                 "nvEncOpenEncodeSessionEx gave no session".into(),
@@ -302,10 +309,12 @@ impl Api {
         Ok(encoder)
     }
 
-    /// Destroys a session opened by [`Api::open_session`].
+    /// Destroys a session [`Api::open_session`] opened, or the handle a failed open left.
     fn destroy(&self, encoder: *mut c_void) {
         if let Some(destroy) = self.fns.nvEncDestroyEncoder {
-            // SAFETY: `encoder` is a live session, destroyed once (callers drop it after).
+            // SAFETY: `encoder` is a handle nvEncOpenEncodeSessionEx wrote (a live session,
+            // or what a failed open left, which the header says to destroy), destroyed
+            // once (callers drop it after).
             unsafe { destroy(encoder) };
         }
     }

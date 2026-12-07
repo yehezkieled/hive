@@ -28,7 +28,8 @@ these and does not need to change them.
 | `softenc` | The software H.264 encoder (OpenH264, built from source) behind `media`'s encoder trait: the fallback when NVENC is missing | protocol.md 9 |
 
 When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
-an oversized picture. The test agent exposes this as `TestAgent::no_rung_fits` and logs
+an oversized picture. When the view grows past the limit between two ladder ticks,
+`media` sends neither `SCREEN` nor a frame until the next tick has picked a rung that fits. The test agent exposes this as `TestAgent::no_rung_fits` and logs
 the condition. Protocol v1 has no message to tell the client; that remains open.
 
 **Windows-only.** These build only for Windows; elsewhere they are empty. The session

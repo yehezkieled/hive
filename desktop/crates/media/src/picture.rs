@@ -460,10 +460,21 @@ impl<F> Picture<F> {
         }
     }
 
+    /// What `SCREEN` says now. `None` until the ladder decided, and while its rung makes
+    /// the view larger than the client decodes (the view grew since the tick): nothing is
+    /// announced or encoded at that size, and the next tick picks a rung that fits.
     fn screen(&self) -> Option<Screen> {
         let d = self.conn.as_ref()?.decision?;
         let (mode, view) = self.view?;
         let size = self.desktop_size?;
+        let encoded = d.rung.encoded_size((view.width, view.height));
+        if self
+            .config
+            .max_decode_pixels
+            .is_some_and(|max| u32::from(encoded.0) * u32::from(encoded.1) > max)
+        {
+            return None;
+        }
         let focus = self.config.focus.is_some_and(|f| fits(f, size));
         Some(Screen {
             gen_: self.gen_.get(),
@@ -472,7 +483,7 @@ impl<F> Picture<F> {
             view_mode: mode,
             desktop_size: size,
             view,
-            encoded: d.rung.encoded_size((view.width, view.height)),
+            encoded,
             rung: d.rung.number(),
             fps: d.fps,
             caps: (self.config.caps & !caps::FOCUS) | if focus { caps::FOCUS } else { 0 },
@@ -491,9 +502,10 @@ impl<F> Picture<F> {
 
     /// The frame slot: when the held frame can next be encoded and as what, if nothing
     /// else happens first. `None` while there is nothing to encode (no frame, a still
-    /// screen with no key frame due) or the send queue holds more than one frame's worth.
+    /// screen with no key frame due, no `SCREEN` to encode by) or the send queue holds
+    /// more than one frame's worth.
     fn slot(&self) -> Option<Slot> {
-        let screen = self.last_screen?;
+        let screen = self.screen()?;
         let c = self.conn.as_ref()?;
         let decision = c.decision?;
         let feedback = c.feedback?;
