@@ -280,6 +280,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-ladder"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-wire",
+]
+
+[[package]]
 name = "hive-desktop-seal"
 version = "0.1.0"
 dependencies = [

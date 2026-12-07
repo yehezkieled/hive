@@ -1,0 +1,13 @@
+[package]
+name = "hive-desktop-ladder"
+description = "The quality ladder of docs/desktop/ladder.md as a pure function: rung, frame rate and bitrate from the link estimate."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-wire.workspace = true
+
+[lints]
+workspace = true
