@@ -1,12 +1,13 @@
-//! The portable console: only a `yes` typed after the question counts, in time.
+//! The portable console: only the code of the question, typed after it and in time,
+//! counts.
 
-use std::io::{BufRead, Cursor, Read};
-use std::sync::mpsc;
+use std::io::{Cursor, Read, Write};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use hive_desktop_auth::devices::{Label, NodeId};
 use hive_desktop_auth::enrol::PasskeyKind;
-use hive_desktop_auth_console::{Confirm, Decision, LineConsole, Prompt};
+use hive_desktop_auth_console::{Confirm, ConfirmCode, Decision, LineConsole, Prompt};
 
 fn prompt() -> Prompt {
     Prompt {
@@ -19,89 +20,220 @@ fn prompt() -> Prompt {
     }
 }
 
-/// Input that hands over lines when the test says so, and ends when it is dropped.
-struct Typed(mpsc::Receiver<String>, Vec<u8>);
+/// Input that hands over what the test types when the test says so, and ends when the
+/// keyboard is dropped. Each time the console's reader has taken everything typed and
+/// waits for more, it says so on `waiting`.
+struct Typed {
+    keys: Receiver<String>,
+    waiting: Sender<()>,
+    held: Vec<u8>,
+}
 
 impl Read for Typed {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.1.is_empty() {
-            match self.0.recv() {
-                Ok(line) => self.1 = line.into_bytes(),
+        if self.held.is_empty() {
+            let _ = self.waiting.send(());
+            match self.keys.recv() {
+                Ok(text) => self.held = text.into_bytes(),
                 Err(_) => return Ok(0),
             }
         }
-        let n = buf.len().min(self.1.len());
-        buf[..n].copy_from_slice(&self.1[..n]);
-        self.1.drain(..n);
+        let n = buf.len().min(self.held.len());
+        buf[..n].copy_from_slice(&self.held[..n]);
+        self.held.drain(..n);
         Ok(n)
     }
 }
 
-fn typed() -> (mpsc::Sender<String>, impl BufRead + Send + 'static) {
-    let (send, recv) = mpsc::channel();
-    (send, std::io::BufReader::new(Typed(recv, Vec::new())))
+/// The captain's end of the console: its keyboard and what it has shown him.
+struct Captain {
+    keys: Sender<String>,
+    waiting: Receiver<()>,
+    shown: Receiver<Vec<u8>>,
+    seen: String,
 }
 
-const LONG: Duration = Duration::from_secs(5);
+/// The console's output, handed to the captain as it is written.
+struct Screen(Sender<Vec<u8>>);
+
+impl Write for Screen {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = self.0.send(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+const LONG: Duration = Duration::from_secs(30);
+
+impl Captain {
+    /// Types `text`, and returns once the console's reader has taken all of it.
+    fn types(&self, text: &str) {
+        self.keys.send(text.into()).unwrap();
+        self.waiting.recv_timeout(LONG).expect("the reader reads");
+    }
+
+    /// Reads the screen until the next question is open, and returns its code.
+    fn reads_the_code(&mut self) -> String {
+        let from = self.seen.len();
+        while !self.seen[from..].ends_with("> ") {
+            let more = self.shown.recv_timeout(LONG).expect("a question is shown");
+            self.seen.push_str(std::str::from_utf8(&more).unwrap());
+        }
+        let question = &self.seen[from..];
+        let code = question
+            .lines()
+            .find_map(|line| line.strip_prefix("Type "))
+            .and_then(|rest| rest.split(' ').next())
+            .expect("the question names its code");
+        assert_eq!(code.len(), ConfirmCode::LEN, "{question}");
+        code.to_string()
+    }
+}
+
+fn open() -> (LineConsole<Screen>, Captain) {
+    let (keys, typed) = mpsc::channel();
+    let (waiting_send, waiting) = mpsc::channel();
+    let (screen, shown) = mpsc::channel();
+    let input = std::io::BufReader::new(Typed {
+        keys: typed,
+        waiting: waiting_send,
+        held: Vec::new(),
+    });
+    let console = LineConsole::new(input, Screen(screen));
+    let captain = Captain {
+        keys,
+        waiting,
+        shown,
+        seen: String::new(),
+    };
+    // The reader is up and waiting for the first key.
+    captain
+        .waiting
+        .recv_timeout(LONG)
+        .expect("the reader starts");
+    (console, captain)
+}
+
+/// Asks once while the captain, on his own thread, does `answer` with the question's code.
+fn ask(
+    console: &mut LineConsole<Screen>,
+    captain: Captain,
+    within: Duration,
+    answer: impl FnOnce(&Captain, &str) + Send + 'static,
+) -> (Decision, Captain) {
+    let at_the_keys = std::thread::spawn(move || {
+        let mut captain = captain;
+        let code = captain.reads_the_code();
+        answer(&captain, &code);
+        captain
+    });
+    let decision = console.confirm(&prompt(), within);
+    (decision, at_the_keys.join().unwrap())
+}
 
 #[test]
-fn yes_after_the_question_enrols() {
-    let (keys, input) = typed();
-    let mut out = Vec::new();
-    {
-        let mut console = LineConsole::new(input, &mut out);
-        let asker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            keys.send("yes\r\n".into()).unwrap();
-            keys
+fn the_code_typed_after_the_question_enrols() {
+    for end in ["\n", "\r\n"] {
+        let (mut console, captain) = open();
+        let (decision, captain) = ask(&mut console, captain, LONG, move |captain, code| {
+            captain.types(&format!("{code}{end}"));
         });
-        assert_eq!(console.confirm(&prompt(), LONG), Decision::Yes);
-        drop(asker.join());
+        assert_eq!(decision, Decision::Yes, "{end:?}");
+        assert!(captain.seen.contains("4A4A-4A4A-4A4A-4A4A-4A4A"));
     }
-    let shown = String::from_utf8(out).unwrap();
-    assert!(shown.contains("4A4A-4A4A-4A4A-4A4A-4A4A"), "{shown}");
-    assert!(shown.contains("Type yes"), "{shown}");
 }
 
 #[test]
 fn anything_else_refuses() {
-    for line in ["no\n", "YES\n", "yes please\n", "\n"] {
-        let (keys, input) = typed();
-        let mut console = LineConsole::new(input, Vec::new());
-        let l = line.to_string();
-        let t = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            keys.send(l).unwrap();
-            keys
+    for line in [
+        "no\n",
+        "yes\n",
+        "yes\r\n",
+        "\n",
+        "{code} please\n",
+        " {code}\n",
+    ] {
+        let (mut console, captain) = open();
+        let (decision, _captain) = ask(&mut console, captain, LONG, move |captain, code| {
+            let line = line.replace("{code}", code);
+            captain.types(&line);
         });
-        assert_eq!(console.confirm(&prompt(), LONG), Decision::No, "{line:?}");
-        drop(t.join());
+        assert_eq!(decision, Decision::No, "{line:?}");
     }
+    // The code in another case is not the code.
+    let (mut console, captain) = open();
+    let (decision, _captain) = ask(&mut console, captain, LONG, |captain, code| {
+        captain.types(&format!("{}\n", code.to_lowercase()));
+    });
+    assert_eq!(decision, Decision::No);
 }
 
 #[test]
-fn typed_ahead_does_not_answer() {
-    let (keys, input) = typed();
-    let mut console = LineConsole::new(input, Vec::new());
-    keys.send("yes\n".into()).unwrap();
-    // Let the reader take the early line.
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(
-        console.confirm(&prompt(), Duration::from_millis(200)),
-        Decision::TimedOut
-    );
-    drop(keys);
+fn a_whole_line_typed_ahead_does_not_answer() {
+    let (mut console, captain) = open();
+    captain.types("yes\n");
+    // The early line is thrown away, not taken as a refusal: the question is still open
+    // for its code.
+    let (decision, _captain) = ask(&mut console, captain, LONG, |captain, code| {
+        captain.types(&format!("{code}\n"));
+    });
+    assert_eq!(decision, Decision::Yes);
+
+    let (mut console, captain) = open();
+    captain.types("yes\n");
+    let (decision, captain) = ask(&mut console, captain, Duration::from_millis(200), |_, _| {});
+    assert_eq!(decision, Decision::TimedOut);
+    drop(captain);
+}
+
+#[test]
+fn a_partial_line_typed_ahead_does_not_answer() {
+    // `yes` with no Enter before the question, Enter after it.
+    let (mut console, captain) = open();
+    captain.types("yes");
+    let (decision, _captain) = ask(&mut console, captain, LONG, |captain, _| {
+        captain.types("\n");
+    });
+    assert_eq!(decision, Decision::No);
+
+    // Keys before the question spoil even the right code typed after it.
+    let (mut console, captain) = open();
+    captain.types("ye");
+    let (decision, _captain) = ask(&mut console, captain, LONG, |captain, code| {
+        captain.types(&format!("{code}\n"));
+    });
+    assert_eq!(decision, Decision::No);
+}
+
+#[test]
+fn a_stale_code_does_not_answer_the_next_question() {
+    let (mut console, captain) = open();
+    let (first_code_send, first_code) = mpsc::channel();
+    let (decision, captain) = ask(&mut console, captain, LONG, move |captain, code| {
+        first_code_send.send(code.to_string()).unwrap();
+        captain.types("no\n");
+    });
+    assert_eq!(decision, Decision::No);
+    let stale = first_code.recv().unwrap();
+    let (decision, _captain) = ask(&mut console, captain, LONG, move |captain, code| {
+        assert_ne!(code, stale, "each question draws its own code");
+        captain.types(&format!("{stale}\n"));
+    });
+    assert_eq!(decision, Decision::No);
 }
 
 #[test]
 fn silence_times_out_and_closed_input_refuses() {
-    let (keys, input) = typed();
-    let mut console = LineConsole::new(input, Vec::new());
-    assert_eq!(
-        console.confirm(&prompt(), Duration::from_millis(100)),
-        Decision::TimedOut
-    );
-    drop(keys);
+    let (mut console, captain) = open();
+    let (decision, captain) = ask(&mut console, captain, Duration::from_millis(100), |_, _| {});
+    assert_eq!(decision, Decision::TimedOut);
+    assert!(!console.input_ended());
+    drop(captain);
+
     let mut console = LineConsole::new(Cursor::new(Vec::new()), Vec::new());
     assert_eq!(console.confirm(&prompt(), LONG), Decision::No);
 }

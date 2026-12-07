@@ -4,11 +4,12 @@
 //! `hive-desktop.exe enrol` runs in a console the captain raised at the PC. When a device
 //! has proved its passkey, the supervisor gives the console the [`Prompt`]: the device's
 //! Tailscale name, its owner, the passkey's fingerprint and whether it is new. The
-//! console shows it and waits up to 2 minutes for him to type `yes`. Nothing in WSL and
-//! nothing in his unraised Windows session can answer it.
+//! console shows it with a fresh [`ConfirmCode`] and waits up to 2 minutes for him to type
+//! that code back. Nothing in WSL and nothing in his unraised Windows session can answer
+//! it, and nothing typed before the code was shown can either.
 //!
-//! - [`LineConsole`] is the portable part: it shows the prompt, throws away anything typed
-//!   before it, and reads one line with a deadline. Tested on Linux.
+//! - [`LineConsole`] is the portable part: it shows the prompt and a fresh code, throws
+//!   away the lines typed before it, and reads one line with a deadline. Tested on Linux.
 //! - `RaisedConsole` (Windows only) wraps it with the checks only Windows can make: the
 //!   process is elevated, its input is a real console and not a pipe or a file, and the
 //!   console's input buffer is flushed before each question.
@@ -20,7 +21,7 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 
-pub use hive_desktop_auth::enrol::{Confirm, Decision, Prompt, is_yes};
+pub use hive_desktop_auth::enrol::{Confirm, ConfirmCode, Decision, Prompt};
 
 #[cfg(windows)]
 mod windows;
@@ -30,7 +31,9 @@ pub use windows::{NotRaised, RaisedConsole};
 /// A console that reads lines on its own thread, so a question can time out.
 ///
 /// The reader thread lives as long as the input does. A line typed while no question is
-/// open is thrown away when the next question opens, so typing ahead cannot answer it.
+/// open is thrown away when the next question opens, and each question is answered only
+/// by its own fresh [`ConfirmCode`], so typing ahead cannot answer it: not a whole line,
+/// and not the start of one that Enter ends after the question is shown.
 #[derive(Debug)]
 pub struct LineConsole<W: Write> {
     lines: Receiver<String>,
@@ -64,12 +67,17 @@ impl<W: Write> LineConsole<W> {
         while let Ok(_line) = self.lines.try_recv() {}
     }
 
-    /// Asks: shows the prompt and returns the answer to it.
+    /// Asks: shows the prompt with a fresh code and returns the answer to it.
     fn ask(&mut self, prompt: &Prompt, within: Duration) -> Decision {
         self.discard_typed_ahead();
+        let Ok(code) = ConfirmCode::draw() else {
+            // Without a fresh code there is nothing only this question's answer can hold.
+            return Decision::No;
+        };
         let shown = prompt
             .lines()
             .iter()
+            .chain([&code.instruction()])
             .try_for_each(|line| writeln!(self.out, "{line}"))
             .and_then(|()| write!(self.out, "> "))
             .and_then(|()| self.out.flush());
@@ -78,7 +86,7 @@ impl<W: Write> LineConsole<W> {
             return Decision::No;
         }
         let decision = match self.lines.recv_timeout(within) {
-            Ok(line) if is_yes(&line) => Decision::Yes,
+            Ok(line) if code.is_typed(&line) => Decision::Yes,
             Ok(_) | Err(RecvTimeoutError::Disconnected) => Decision::No,
             Err(RecvTimeoutError::Timeout) => Decision::TimedOut,
         };

@@ -28,19 +28,12 @@ use crate::passkey::Accepted;
 /// The first line of the file.
 pub const HEADER: &str = "hive-desktop devices 1";
 
-/// The most records the file holds. The protocol bounds passkeys (8 in all, since
-/// enrolment's `CHALLENGE` lists every one), not records; this bounds the file.
-pub const MAX_RECORDS: usize = 64;
-
-/// The longest node id accepted.
-pub const MAX_NODE_ID: usize = 64;
-
 /// Why the list refused a change, or a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListError {
     /// A label outside letters, digits, space, `.`, `_`, `-`, or longer than 32 bytes.
     Label,
-    /// A node id that is empty, too long, or not letters and digits.
+    /// A node id that is empty or not letters and digits.
     NodeId,
     /// A credential id that is empty or longer than 255 bytes.
     CredentialId,
@@ -50,8 +43,6 @@ pub enum ListError {
     Conflict,
     /// Enrolling it would make more than 8 passkeys in all.
     Full,
-    /// More than [`MAX_RECORDS`] records.
-    TooMany,
     /// `revoke` named no record.
     NoSuchRecord,
     /// The file is not exactly what this version writes; the text says where.
@@ -69,7 +60,6 @@ impl fmt::Display for ListError {
             ListError::PublicKey => f.write_str("not an uncompressed P-256 public key"),
             ListError::Conflict => f.write_str("that credential id is enrolled with another key"),
             ListError::Full => write!(f, "{MAX_CREDENTIALS} passkeys are enrolled already"),
-            ListError::TooMany => write!(f, "{MAX_RECORDS} records are enrolled already"),
             ListError::NoSuchRecord => f.write_str("no such device"),
             ListError::File(why) => write!(f, "the device list is not readable: {why}"),
         }
@@ -126,17 +116,16 @@ impl fmt::Display for Label {
 /// A Tailscale stable node id (`Node.StableID`), the device's name in the list.
 ///
 /// `[UNSURE]` of its exact alphabet on the Windows build (protocol.md section 15, point
-/// 6); Tailscale's own are letters and digits, and only those are accepted here.
+/// 6); Tailscale's own are letters and digits, and only those are accepted here. The
+/// protocol does not bound its length, so nothing here does: it must only be non-empty
+/// and free of the tab and the line end that separate the fields of the device file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(String);
 
 impl NodeId {
-    /// The node id, if it is 1 to 64 ASCII letters and digits.
+    /// The node id, if it is one or more ASCII letters and digits.
     pub fn new(id: &str) -> Result<NodeId, ListError> {
-        if !id.is_empty()
-            && id.len() <= MAX_NODE_ID
-            && id.bytes().all(|b| b.is_ascii_alphanumeric())
-        {
+        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             Ok(NodeId(id.to_string()))
         } else {
             Err(ListError::NodeId)
@@ -316,16 +305,13 @@ impl DeviceList {
         if new_passkey && self.accepted_all().len() >= MAX_CREDENTIALS {
             return Err(ListError::Full);
         }
-        if self.records.len() >= MAX_RECORDS {
-            return Err(ListError::TooMany);
-        }
         self.records.push(record);
         Ok(Added::New)
     }
 
     /// Whether a new passkey could be added now.
     pub fn has_room_for_passkey(&self) -> bool {
-        self.accepted_all().len() < MAX_CREDENTIALS && self.records.len() < MAX_RECORDS
+        self.accepted_all().len() < MAX_CREDENTIALS
     }
 
     /// `revoke <n>`: removes record `n`, counted from 1 as `devices` lists them. The

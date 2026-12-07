@@ -55,11 +55,17 @@ impl SoftPasskey {
     /// `navigator.credentials.get` with this challenge: the answer `ASSERT` and
     /// `TOUCH_ASSERT` carry.
     pub fn sign(&mut self, challenge: &[u8; 32]) -> Assertion {
+        let mut client_data_json = self.site.client_data_prefix(challenge);
+        client_data_json.push(b'}');
+        self.sign_client_data(client_data_json)
+    }
+
+    /// The answer over client data of the caller's choosing, as the passkey gives it
+    /// whatever the browser wrote: it signs the bytes and reads none of them.
+    pub fn sign_client_data(&mut self, client_data_json: Vec<u8>) -> Assertion {
         if self.counter != 0 {
             self.counter = self.counter.wrapping_add(1);
         }
-        let mut client_data_json = self.site.client_data_prefix(challenge);
-        client_data_json.push(b'}');
         let mut authenticator_data =
             hive_desktop_keys::sha256(self.site.rp_id().as_bytes()).to_vec();
         authenticator_data.push(self.flags);

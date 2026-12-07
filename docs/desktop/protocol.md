@@ -669,7 +669,9 @@ On the device, the Desktop tab offers **Set up this device** while the status is
    it as five groups of four hex digits.
 6. The console at the PC shows the device's Tailscale name, its owner, the same
    fingerprint, and whether the passkey is new or already enrolled for another device.
-   It waits up to 2 minutes for the captain to type `yes`.
+   With them it shows a short code, drawn fresh for this question, and waits up to 2
+   minutes for the captain to type that code back. Nothing typed before the code was
+   shown can answer.
 7. The supervisor stores the device and sends `ENROL_DONE(1)`, or `ENROL_DONE(0)` if he
    typed anything else or time ran out. Nothing in WSL and nothing in his unraised
    Windows session can answer the console.

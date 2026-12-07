@@ -33,7 +33,8 @@ the condition. Protocol v1 has no message to tell the client; that remains open.
 **Windows-only.** `auth-console`: the raised console that confirms an enrolment (protocol.md
 6.8 step 6). Its line reader with a deadline is portable and tested on Linux; the
 Windows part only refuses to ask unless the process is elevated and its input is a real
-console, and flushes the console's input before each question. Check it with
+console, and flushes the console's input before each question. Each question shows a fresh
+code and only that code typed back enrols, so nothing typed ahead can answer. Check it with
 `cargo clippy -p hive-desktop-auth-console --all-targets --target x86_64-pc-windows-msvc`.
 The rest of the Windows agent's crates come with lanes D (media) and E (session). The Windows program is cross-built on this host from WSL with
 [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.

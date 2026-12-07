@@ -14,16 +14,17 @@
 //!    no `ENROL_KEY` before it and is checked with the stored key, over `th`.
 //!
 //! Either way the keys are derived, `ENROL_WAIT` carries the passkey's fingerprint, and
-//! the console at the PC shows the [`Prompt`] and waits up to 2 minutes for the captain
-//! to type `yes` ([`Confirm`]). Only then is the device stored ([`Enrolment::decide`]) and
-//! `ENROL_DONE(1)` sent; anything else is `ENROL_DONE(0)`.
+//! the console at the PC shows the [`Prompt`] and a fresh [`ConfirmCode`], and waits up to
+//! 2 minutes for the captain to type that code back ([`Confirm`]). Only then is the device
+//! stored ([`Enrolment::decide`]) and `ENROL_DONE(1)` sent; anything else is
+//! `ENROL_DONE(0)`.
 //!
 //! Every refusal ends the enrolment; the client hears `REFUSE 3` and the audit log the
 //! [`Refused`] word.
 
 use std::time::{Duration, Instant};
 
-use hive_desktop_keys::{fingerprint, prove_challenge, public_key};
+use hive_desktop_keys::{fingerprint, prove_challenge, public_key, random};
 use hive_desktop_wire::limits::{FINGERPRINT_LEN, MAX_CREDENTIAL_ID, NONCE_LEN, POINT_LEN};
 use hive_desktop_wire::signoff::fingerprint_text;
 
@@ -51,7 +52,7 @@ pub enum PasskeyKind {
     Existing(Vec<Label>),
 }
 
-/// What the console at the PC shows before the captain types `yes` (step 6).
+/// What the console at the PC shows before the captain types the code (step 6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     /// The device's Tailscale name.
@@ -69,8 +70,8 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    /// The console's text. Every value from Tailscale is cut to printable ASCII, so
-    /// nothing reaches the console as a control sequence.
+    /// The console's text, before the [`ConfirmCode`]'s line. Every value from Tailscale
+    /// is cut to printable ASCII, so nothing reaches the console as a control sequence.
     pub fn lines(&self) -> Vec<String> {
         let passkey = match &self.passkey {
             PasskeyKind::New => "new".to_string(),
@@ -92,10 +93,6 @@ impl Prompt {
             format!("  Fingerprint:  {}", fingerprint_text(&self.fingerprint)),
             format!("  Label:        {}", self.label),
             "Check that the device shows the same fingerprint.".to_string(),
-            format!(
-                "Type yes and press Enter to enrol it. Anything else, or {} minutes, refuses.",
-                limits::CONSOLE_ANSWER.as_secs() / 60
-            ),
         ]
     }
 }
@@ -116,7 +113,7 @@ fn printable(text: &str) -> String {
 /// The captain's answer at the console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// He typed `yes`.
+    /// He typed the code the console showed.
     Yes,
     /// He typed anything else.
     No,
@@ -124,17 +121,68 @@ pub enum Decision {
     TimedOut,
 }
 
-/// Whether a line the captain typed is `yes`: exactly that, with only the line's end
-/// after it.
-pub fn is_yes(line: &str) -> bool {
-    let line = line.strip_suffix('\n').unwrap_or(line);
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    line == "yes"
+/// The characters of a [`ConfirmCode`]: digits and upper-case letters, without the ones
+/// that read alike (`0` and `O`, `1`, `I` and `L`, `U`).
+const CODE_ALPHABET: &[u8; 30] = b"23456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The code the console shows with one question and the captain types back to say yes.
+///
+/// It is drawn fresh for each question, so nothing typed before the question was shown
+/// can answer it: not a whole line, and not the start of one that a later Enter ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmCode(String);
+
+impl ConfirmCode {
+    /// How many characters a code has.
+    pub const LEN: usize = 6;
+
+    /// A fresh code, each character uniform over the alphabet.
+    pub fn draw() -> Result<ConfirmCode, hive_desktop_keys::Error> {
+        // Bytes past the last whole run of the alphabet are thrown away, so none of its
+        // characters is likelier than another.
+        let fair = CODE_ALPHABET.len() * (256 / CODE_ALPHABET.len());
+        let mut code = String::with_capacity(Self::LEN);
+        while code.len() < Self::LEN {
+            for byte in random::<16>()? {
+                let byte = usize::from(byte);
+                if byte < fair && code.len() < Self::LEN {
+                    code.push(char::from(CODE_ALPHABET[byte % CODE_ALPHABET.len()]));
+                }
+            }
+        }
+        Ok(ConfirmCode(code))
+    }
+
+    /// The code's text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The console's line that asks for the code, after [`Prompt::lines`].
+    pub fn instruction(&self) -> String {
+        format!(
+            "Type {} and press Enter to enrol this device. Anything else, or {} minutes, refuses.",
+            self.0,
+            limits::CONSOLE_ANSWER.as_secs() / 60
+        )
+    }
+
+    /// Whether a line the captain typed is this code: exactly it, with only the line's
+    /// end (`\n`, `\r\n` or `\r`) after it.
+    pub fn is_typed(&self, line: &str) -> bool {
+        let typed = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .or_else(|| line.strip_suffix('\r'))
+            .unwrap_or(line);
+        typed == self.0
+    }
 }
 
-/// The confirmation at the PC (step 6): shows the prompt and waits up to `within` for the
-/// captain to type `yes`. The Windows console is `hive-desktop-auth-console`; nothing in
-/// WSL and nothing in his unraised Windows session can answer it.
+/// The confirmation at the PC (step 6): shows the prompt with a fresh [`ConfirmCode`] and
+/// waits up to `within` for the captain to type the code back. The Windows console is
+/// `hive-desktop-auth-console`; nothing in WSL and nothing in his unraised Windows
+/// session can answer it.
 pub trait Confirm {
     /// Shows `prompt` and returns his answer, or [`Decision::TimedOut`] after `within`.
     fn confirm(&mut self, prompt: &Prompt, within: Duration) -> Decision;
@@ -336,7 +384,7 @@ impl Enrolment {
         Ok(prompt)
     }
 
-    /// The captain's answer at the console (step 7). On `yes` the device is stored and
+    /// The captain's answer at the console (step 7). On [`Decision::Yes`] the device is stored and
     /// the result is `ENROL_DONE(1)` (`true`); anything else stores nothing and is
     /// `ENROL_DONE(0)`. The device gets the prompt's label; `enrolled_at` is the date,
     /// Unix seconds. The caller saves the list.
@@ -375,15 +423,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn yes_is_exactly_yes() {
-        assert!(is_yes("yes"));
-        assert!(is_yes("yes\n"));
-        assert!(is_yes("yes\r\n"));
-        for no in [
-            "", "y", "Yes", "YES", " yes", "yes ", "yes\n\n", "yess", "no", "yes\tno",
-        ] {
-            assert!(!is_yes(no), "{no:?}");
+    fn only_the_code_itself_answers() {
+        let code = ConfirmCode("K7M2QX".to_string());
+        for yes in ["K7M2QX", "K7M2QX\n", "K7M2QX\r\n", "K7M2QX\r"] {
+            assert!(code.is_typed(yes), "{yes:?}");
         }
+        for no in [
+            "",
+            "\n",
+            "yes",
+            "yes\n",
+            "k7m2qx",
+            " K7M2QX",
+            "K7M2QX ",
+            "K7M2QX\n\n",
+            "K7M2QX\n\r",
+            "K7M2Q",
+            "K7M2QXX",
+            "yesK7M2QX",
+            "K7M2QY",
+        ] {
+            assert!(!code.is_typed(no), "{no:?}");
+        }
+        assert!(code.instruction().contains("Type K7M2QX and press Enter"));
+    }
+
+    #[test]
+    fn a_drawn_code_is_six_unambiguous_characters_and_fresh() {
+        let codes: Vec<ConfirmCode> = (0..64).map(|_| ConfirmCode::draw().unwrap()).collect();
+        for code in &codes {
+            assert_eq!(code.as_str().len(), ConfirmCode::LEN);
+            assert!(
+                code.as_str().bytes().all(|b| CODE_ALPHABET.contains(&b)),
+                "{code:?}"
+            );
+            assert!(code.is_typed(code.as_str()));
+        }
+        // 30^6 codes: 64 draws that all agree would mean the draw is not random.
+        assert!(codes.iter().any(|c| c != &codes[0]));
     }
 
     #[test]
