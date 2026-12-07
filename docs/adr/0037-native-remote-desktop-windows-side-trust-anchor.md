@@ -57,8 +57,10 @@ Machine page (tabs Health, Terminal, Desktop; the Desktop tab opens with six til
   is not built.
 - **Armed on demand, with a hard-off.** Between sessions only the idle supervisor runs:
   no helper, no port. A desk request can only ask it to arm, and arming alone opens
-  nothing. Turning the agent off for good needs a passkey touch and is undone only at
-  the PC.
+  nothing. Turning it off for good through the desk needs a passkey touch. From a
+  raised console at the PC, `hive-desktop.exe off` turns it off without one, so a lost
+  iPad cannot keep him from switching it off; that command can only turn it off.
+  Turning it on again is only possible from a raised console at the PC.
 - **What the keyboard sends is sealed past the network part.** After sign-off every
   message between the page and the agent is encrypted and authenticated between the
   page and the supervisor. The net helper, which parses what arrives from the network,

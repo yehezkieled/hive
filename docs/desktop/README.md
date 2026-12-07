@@ -49,7 +49,7 @@ Given with his go-ahead on the build plan, 7 Dec 2026.
 | # | He decided | Kept in |
 |---|---|---|
 | D1 | Build it as planned | This directory |
-| D2 | Armed on demand, with a passkey-guarded hard-off | protocol.md 4.1, 4.2, 6.4 |
+| D2 | Armed on demand, with a passkey-guarded hard-off | protocol.md 4.1, 4.2, 6.4, 10.2 |
 | D3 | Enrolled device plus passkey, checked on Windows; the PC locks at the end | protocol.md 6, 4.4 |
 | D4 | No emergency door | Nothing in the protocol serves a page or a login from the agent |
 | D5 | The Windows program is built on this host with `cargo-xwin`; a Windows runner in CI only tests | checkpoints.md 0.4 |

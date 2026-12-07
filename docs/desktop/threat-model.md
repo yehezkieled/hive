@@ -110,7 +110,7 @@ the arm code to the service, and read the status file and the audit log.
 | Pose as the agent on the desk link (it has the pairing key) | It can answer an offer with its own answer. The client then meets a "PC" that cannot sign with the agent identity key, says "This is not your PC's agent", and never asks for the passkey. Net effect: a refused session. |
 | Replay or reuse a passkey answer | Every answer signs a value that covers both sides' fresh keys and nonces, the agent's identity and the origin. It fits one connection once. |
 | Enrol its own device or passkey | Enrolment opens only from a raised console at the PC and ends with the captain typing `yes` in that console. |
-| Turn the agent off for good while he is abroad | Hard-off needs a passkey touch. Stopping the service (`sc.exe stop`) it can do; that is denial of service, and `sc.exe start` or a fleet-up run undoes it. |
+| Turn the agent off for good while he is abroad | A hard-off through the desk needs a passkey touch, and the console `off` needs a raised console, which this attacker does not have. Stopping the service (`sc.exe stop`) it can do; that is denial of service, and `sc.exe start` or a fleet-up run undoes it. |
 | Read the secrets | The identity private key and the enrolled list are readable only by SYSTEM and administrators. |
 | Change the program, the settings, the app list or the log | All are writable only by SYSTEM and administrators. |
 | Open the supervisor's command pipe | Administrators and SYSTEM only. |
