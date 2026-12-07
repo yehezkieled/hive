@@ -166,8 +166,10 @@ mod tests {
 
     const POINT: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
 
-    fn dir() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("hive-desktop-config-{}", std::process::id()));
+    /// A folder of key files for one test. Tests run side by side, so each has its own.
+    fn dir(test: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("hive-desktop-config-{}-{test}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("id.key"), format!("{}\n", "11".repeat(32))).unwrap();
         std::fs::write(d.join("pair.key"), "22".repeat(32)).unwrap();
@@ -181,7 +183,7 @@ mod tests {
                "desk":{{"address":"127.0.0.1:8480","pairing_key":"pair.key"}},
                "devices":[{{"label":"iPad","address":"100.64.0.2","credentials":[{{"id":"0a0b","public":"{POINT}"}}]}}]}}"#
         );
-        let c = parse(&text, &dir()).unwrap();
+        let c = parse(&text, &dir("good")).unwrap();
         assert_eq!(c.identity_key, [0x11; 32]);
         assert_eq!(c.desk.unwrap().pairing_key, [0x22; 32]);
         assert_eq!(c.devices[0].credentials[0].id, vec![0x0a, 0x0b]);
@@ -191,6 +193,7 @@ mod tests {
     #[test]
     fn bad_files_are_refused() {
         let base = r#""address":"100.64.0.1:48446","origin":"o","identity_key":"id.key""#;
+        let dir = dir("bad");
         for bad in [
             format!(r#"{{{base},"devices":[],"extra":1}}"#),
             format!(
@@ -208,7 +211,7 @@ mod tests {
                 r#"{{{base},"devices":[],"desk":{{"address":"100.64.0.1:8480","pairing_key":"pair.key"}}}}"#
             ),
         ] {
-            assert!(parse(&bad, &dir()).is_err(), "{bad}");
+            assert!(parse(&bad, &dir).is_err(), "{bad}");
         }
     }
 }
