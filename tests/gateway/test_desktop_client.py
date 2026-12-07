@@ -54,6 +54,14 @@ def test_a_come_back_sends_no_input_until_ready_is_opened() -> None:
     assert out["back"]["state"] == "Live"
 
 
+def test_the_bar_says_live_only_after_the_come_backs_ready() -> None:
+    """The 15 s refresh, or a SCREEN ahead of READY, drew "Live" over a come-back (6.4)."""
+    out = play("bar-before-ready")
+    assert out["refreshed"]["state"] == "Reconnecting"
+    assert out["screenFirst"]["state"] == "Reconnecting"
+    assert out["back"]["state"] == "Live"
+
+
 def test_a_come_back_tries_again_when_the_desk_closes_the_set_up_websocket() -> None:
     """One closed websocket ended the come-back at the tiles with "Nothing was opened"."""
     out = play("desk-fails-then-answers")

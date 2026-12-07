@@ -101,7 +101,7 @@
       lockEl.querySelector('button').hidden = inputOpen;
     }
   }
-  setInterval(function () { if (session && S) show('live'); }, 15000);
+  setInterval(function () { if (session && S && S.sealedReady && !S.closed) show('live'); }, 15000);
 
   function overlay(t, button) {
     msgText.textContent = t || '';
@@ -549,7 +549,7 @@
         $('dsk-sas').hidden = !(caps & 2);
         $('dsk-mode').hidden = !(caps & 1);
         if (!(caps & 1)) setMode('mouse');
-        show('live');
+        if (s.sealedReady) show('live');
         meter();
         return;
       }

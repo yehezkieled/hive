@@ -129,11 +129,17 @@ async function signOff(n) {
   return pc;
 }
 // The agent accepts the sign-off: READY on auth, then the first SCREEN on ctl.
-async function accept(pc) {
+async function ready(pc) {
   pc.ch.auth.onmessage({ data: (await P.seal(await agentKey('auth s2c'), 0, frame('READY'))).buffer });
   await settle();
+}
+async function screen(pc) {
   pc.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), 0, frame('SCREEN'))).buffer });
   await settle();
+}
+async function accept(pc) {
+  await ready(pc);
+  await screen(pc);
 }
 // What an owner's hands do in a second: a key, a mouse move, and the window losing focus.
 async function input() {
@@ -181,6 +187,14 @@ const page = () => ({
     await accept(back);
     await input();
     out.afterReady = sentInput(back);
+    out.back = page();
+  } else if (scenario === 'bar-before-ready') {
+    const back = await signOff(1);
+    await advance(15000);
+    out.refreshed = page();
+    await screen(back);
+    out.screenFirst = page();
+    await ready(back);
     out.back = page();
   } else if (scenario === 'desk-fails-then-answers') {
     sockets[1].onclose({ code: 1006 });
