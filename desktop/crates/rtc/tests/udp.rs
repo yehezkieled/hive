@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
+use hive_desktop_rtc::Channel;
 use hive_desktop_rtc::agent::{Agent, AgentConfig, AgentEvent};
 use hive_desktop_rtc::client::{Client, ClientEvent};
 use hive_desktop_rtc::sdp::AnswerScope;
 use hive_desktop_rtc::udp::Pump;
-use hive_desktop_rtc::Channel;
 
 #[test]
 fn over_real_udp_sockets_on_loopback() {
@@ -18,11 +18,16 @@ fn over_real_udp_sockets_on_loopback() {
     ));
     let (mut client, offer) = Client::new(Instant::now(), client_pump.local_addr()).unwrap();
     let (conn, answer) = agent.accept_offer(Instant::now(), &offer).unwrap();
-    assert!(client.accept_answer(&answer).is_err(), "loopback is not a tailnet address");
+    assert!(
+        client.accept_answer(&answer).is_err(),
+        "loopback is not a tailnet address"
+    );
     let (mut client, offer) = Client::new(Instant::now(), client_pump.local_addr()).unwrap();
     agent.drop_peer(conn);
     let (conn, answer) = agent.accept_offer(Instant::now(), &offer).unwrap();
-    client.accept_answer_in(&answer, AnswerScope::Loopback).unwrap();
+    client
+        .accept_answer_in(&answer, AnswerScope::Loopback)
+        .unwrap();
 
     let end = Instant::now() + Duration::from_secs(10);
     let mut sent = false;
@@ -34,16 +39,27 @@ fn over_real_udp_sockets_on_loopback() {
         client_pump.pump(&mut client, soon).unwrap();
         while let Some(e) = client.poll_event() {
             match e {
-                ClientEvent::ChannelOpen(Channel::Ctl) => sent = client.send(Channel::Ctl, b"hello"),
+                ClientEvent::ChannelOpen(Channel::Ctl) => {
+                    sent = client.send(Channel::Ctl, b"hello")
+                }
                 ClientEvent::Frame(f) => frame = Some(f),
                 _ => {}
             }
         }
         while let Some(e) = agent.poll_event() {
             match e {
-                AgentEvent::Data { channel: Channel::Ctl, data, .. } => got = Some(data),
-                AgentEvent::ChannelOpen { channel: Channel::Auth, .. } => {
-                    agent.write_video(Instant::now(), conn, 0, &[0, 0, 0, 1, 0x65, 9, 9, 9]).unwrap();
+                AgentEvent::Data {
+                    channel: Channel::Ctl,
+                    data,
+                    ..
+                } => got = Some(data),
+                AgentEvent::ChannelOpen {
+                    channel: Channel::Auth,
+                    ..
+                } => {
+                    agent
+                        .write_video(Instant::now(), conn, 0, &[0, 0, 0, 1, 0x65, 9, 9, 9])
+                        .unwrap();
                 }
                 _ => {}
             }
@@ -51,5 +67,8 @@ fn over_real_udp_sockets_on_loopback() {
     }
     assert!(sent);
     assert_eq!(got.as_deref(), Some(&b"hello"[..]));
-    assert_eq!(&frame.expect("a frame").data[..], &[0, 0, 0, 1, 0x65, 9, 9, 9]);
+    assert_eq!(
+        &frame.expect("a frame").data[..],
+        &[0, 0, 0, 1, 0x65, 9, 9, 9]
+    );
 }

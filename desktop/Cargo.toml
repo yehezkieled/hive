@@ -20,9 +20,9 @@ hive-desktop-keys = { path = "crates/keys" }
 hive-desktop-ladder = { path = "crates/ladder" }
 hive-desktop-rtc = { path = "crates/rtc" }
 hive-desktop-desklink = { path = "crates/desklink" }
-hive-desktop-netsim = { path = "crates/netsim" }
 hive-desktop-client = { path = "crates/client" }
 hive-desktop-test-agent = { path = "crates/test-agent" }
+hive-desktop-netsim = { path = "crates/netsim" }
 
 # Cryptography: RustCrypto only, the same versions str0m's rust-crypto backend uses.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
@@ -44,7 +44,6 @@ tungstenite = { version = "0.30.0", default-features = false, features = ["hands
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
 hex = "0.4.3"
-fastrand = "2.5.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -56,6 +55,11 @@ missing_docs = "warn"
 undocumented_unsafe_blocks = "deny"
 dbg_macro = "deny"
 todo = "deny"
+
+# The simulator pushes minutes of encrypted video through str0m in virtual time; debug
+# builds of the dependencies are too slow for that. Our own crates stay debug.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 debug = 1

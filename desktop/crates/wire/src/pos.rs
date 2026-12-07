@@ -8,7 +8,10 @@ use crate::msg::Rect;
 ///
 /// A view of zero width or height has no pixels; it maps to its own corner.
 pub fn to_pixel(x: u16, y: u16, view: Rect) -> (u32, u32) {
-    (axis(x, view.left, view.width), axis(y, view.top, view.height))
+    (
+        axis(x, view.left, view.width),
+        axis(y, view.top, view.height),
+    )
 }
 
 fn axis(position: u16, origin: u16, extent: u16) -> u32 {
@@ -24,14 +27,24 @@ mod tests {
 
     #[test]
     fn corners_land_on_the_views_own_corners() {
-        let view = Rect { left: 760, top: 0, width: 1920, height: 1440 };
+        let view = Rect {
+            left: 760,
+            top: 0,
+            width: 1920,
+            height: 1440,
+        };
         assert_eq!(to_pixel(0, 0, view), (760, 0));
         assert_eq!(to_pixel(65535, 65535, view), (760 + 1919, 1439));
     }
 
     #[test]
     fn an_empty_view_maps_to_its_corner() {
-        let view = Rect { left: 5, top: 6, width: 0, height: 0 };
+        let view = Rect {
+            left: 5,
+            top: 6,
+            width: 0,
+            height: 0,
+        };
         assert_eq!(to_pixel(65535, 65535, view), (5, 6));
     }
 }

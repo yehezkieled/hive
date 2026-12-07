@@ -25,13 +25,21 @@ fn the_transcript_and_its_hash_match() {
     let t = transcript();
     assert_eq!(t.bytes().to_vec(), bytes(&v["signoff"]["transcript"]));
     assert_eq!(t.hash(), array(&v["signoff"]["th"]));
-    assert_eq!(sha256(text(&v["config"]["origin"]).as_bytes()), array(&v["signoff"]["origin_hash"]));
+    assert_eq!(
+        sha256(text(&v["config"]["origin"]).as_bytes()),
+        array(&v["signoff"]["origin_hash"])
+    );
 }
 
 #[test]
 fn every_vector_key_is_what_its_private_half_says() {
     let v = load();
-    for name in ["agent_identity", "client_ephemeral", "server_ephemeral", "passkey"] {
+    for name in [
+        "agent_identity",
+        "client_ephemeral",
+        "server_ephemeral",
+        "passkey",
+    ] {
         let k = &v["keys"][name];
         let e = Ephemeral::from_bytes(&array(&k["private"])).unwrap();
         assert_eq!(e.public().to_vec(), bytes(&k["public"]), "{name}");
@@ -89,7 +97,10 @@ fn both_sides_derive_the_same_session_keys() {
 
     let keys = client.agree(&server_pub, &th).unwrap();
     let expected = Key::new(array(&v["signoff"]["keys"]["ptr c2s"]));
-    assert_eq!(seal_with_counter(&keys.ptr_c2s, 3, b"y"), seal_with_counter(&expected, 3, b"y"));
+    assert_eq!(
+        seal_with_counter(&keys.ptr_c2s, 3, b"y"),
+        seal_with_counter(&expected, 3, b"y")
+    );
 }
 
 #[test]
@@ -102,7 +113,10 @@ fn touch_and_prove_challenges_and_the_fingerprint_match() {
         array(&t["challenge"])
     );
     let e = &v["enrol"];
-    assert_eq!(prove_challenge(&th, &array(&e["prove_nonce"])), array(&e["prove_challenge"]));
+    assert_eq!(
+        prove_challenge(&th, &array(&e["prove_nonce"])),
+        array(&e["prove_challenge"])
+    );
     let fp = fingerprint(&array(&v["keys"]["passkey"]["public"]));
     assert_eq!(fp.to_vec(), bytes(&e["enrol_wait"])[1..].to_vec());
 }
@@ -110,8 +124,11 @@ fn touch_and_prove_challenges_and_the_fingerprint_match() {
 #[test]
 fn the_desk_link_proof_and_ack_match() {
     let l = &load()["link"];
-    let (key, desk, agent) =
-        (array(&l["pairing_key"]), array(&l["desk_nonce"]), array(&l["agent_nonce"]));
+    let (key, desk, agent) = (
+        array(&l["pairing_key"]),
+        array(&l["desk_nonce"]),
+        array(&l["agent_nonce"]),
+    );
     assert_eq!(link_proof(&key, &desk, &agent), array(&l["proof"]));
     assert_eq!(link_ack(&key, &desk, &agent), array(&l["ack"]));
     assert!(link_ack_ok(&key, &desk, &agent, &array(&l["ack"])));
@@ -140,7 +157,10 @@ fn fresh_keys_agree() {
     let a = Ephemeral::generate().unwrap();
     let b = Ephemeral::generate().unwrap();
     assert_ne!(a.public(), b.public());
-    assert_eq!(*a.shared_secret(&b.public()).unwrap(), *b.shared_secret(&a.public()).unwrap());
+    assert_eq!(
+        *a.shared_secret(&b.public()).unwrap(),
+        *b.shared_secret(&a.public()).unwrap()
+    );
     let id = IdentityKey::generate().unwrap();
     let again = IdentityKey::from_bytes(&id.to_bytes()).unwrap();
     assert_eq!(id.public(), again.public());

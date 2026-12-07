@@ -6,13 +6,13 @@
 //! (`protocol`). Encoders refuse to write such a message, so a correct sender never sends
 //! one.
 
+use crate::Error;
 use crate::bytes::{Reader, Writer, check_len};
 use crate::limits::{
     FINGERPRINT_LEN, MAX_APPS, MAX_CONTACT, MAX_CURSOR_SIDE, MAX_LABEL, MAX_TEXT, NONCE_LEN,
     SESSION_ID_LEN,
 };
 use crate::signoff::Assertion;
-use crate::Error;
 
 /// Message type bytes of section 8.
 pub mod types {
@@ -252,10 +252,12 @@ impl EndReason {
     /// The reason for its byte.
     pub fn from_u8(value: u8) -> Result<EndReason, Error> {
         use EndReason::*;
-        [Closed, Time, Idle, Silence, Replaced, Off, Fault, Stopping, Protocol, Device]
-            .into_iter()
-            .find(|r| *r as u8 == value)
-            .ok_or(Error::Range("end reason"))
+        [
+            Closed, Time, Idle, Silence, Replaced, Off, Fault, Stopping, Protocol, Device,
+        ]
+        .into_iter()
+        .find(|r| *r as u8 == value)
+        .ok_or(Error::Range("end reason"))
     }
 
     /// The fixed word the audit log uses.
@@ -374,17 +376,21 @@ impl AuthS2c {
                     .short(m.label.as_bytes())
                     .finish()
             }
-            AuthS2c::TouchChallenge { purpose, nonce } => {
-                Writer::new(TOUCH_CHALLENGE).u8(*purpose as u8).bytes(nonce).finish()
-            }
-            AuthS2c::TouchResult { purpose, ok, ends_ms, secure_until_ms } => {
-                Writer::new(TOUCH_RESULT)
-                    .u8(*purpose as u8)
-                    .flag(*ok)
-                    .u64(*ends_ms)
-                    .u64(*secure_until_ms)
-                    .finish()
-            }
+            AuthS2c::TouchChallenge { purpose, nonce } => Writer::new(TOUCH_CHALLENGE)
+                .u8(*purpose as u8)
+                .bytes(nonce)
+                .finish(),
+            AuthS2c::TouchResult {
+                purpose,
+                ok,
+                ends_ms,
+                secure_until_ms,
+            } => Writer::new(TOUCH_RESULT)
+                .u8(*purpose as u8)
+                .flag(*ok)
+                .u64(*ends_ms)
+                .u64(*secure_until_ms)
+                .finish(),
             AuthS2c::Notice(n) => {
                 let (kind, value) = match n {
                     Notice::EndsIn(s) => (1, *s),
@@ -616,14 +622,21 @@ pub enum CtlC2s {
 pub fn text_ok(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_TEXT
-        && text.chars().all(|c| c == '\n' || c == '\t' || (c >= ' ' && c != '\u{7f}'))
+        && text
+            .chars()
+            .all(|c| c == '\n' || c == '\t' || (c >= ' ' && c != '\u{7f}'))
 }
 
 impl CtlC2s {
     /// The message's bytes, or an error when a field is out of range.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         Ok(match self {
-            CtlC2s::Key { gen_, down, extended, scancode } => {
+            CtlC2s::Key {
+                gen_,
+                down,
+                extended,
+                scancode,
+            } => {
                 ranged(*scancode, 0x01, 0x7F, "scancode")?;
                 Writer::new(KEY)
                     .u16(*gen_)
@@ -631,17 +644,33 @@ impl CtlC2s {
                     .u8(*scancode)
                     .finish()
             }
-            CtlC2s::Button { gen_, button, down, x, y } => Writer::new(BUTTON)
+            CtlC2s::Button {
+                gen_,
+                button,
+                down,
+                x,
+                y,
+            } => Writer::new(BUTTON)
                 .u16(*gen_)
                 .u8(*button as u8)
                 .flag(*down)
                 .u16(*x)
                 .u16(*y)
                 .finish(),
-            CtlC2s::Wheel { gen_, dx, dy, x, y } => {
-                Writer::new(WHEEL).u16(*gen_).i16(*dx).i16(*dy).u16(*x).u16(*y).finish()
-            }
-            CtlC2s::Touch { gen_, phase, contact, x, y } => {
+            CtlC2s::Wheel { gen_, dx, dy, x, y } => Writer::new(WHEEL)
+                .u16(*gen_)
+                .i16(*dx)
+                .i16(*dy)
+                .u16(*x)
+                .u16(*y)
+                .finish(),
+            CtlC2s::Touch {
+                gen_,
+                phase,
+                contact,
+                x,
+                y,
+            } => {
                 ranged(*contact, 0, MAX_CONTACT, "contact")?;
                 Writer::new(TOUCH)
                     .u16(*gen_)
@@ -681,7 +710,12 @@ impl CtlC2s {
                     return Err(Error::Range("key flags"));
                 }
                 let scancode = ranged(r.u8()?, 0x01, 0x7F, "scancode")?;
-                CtlC2s::Key { gen_, down: flags & 1 != 0, extended: flags & 2 != 0, scancode }
+                CtlC2s::Key {
+                    gen_,
+                    down: flags & 1 != 0,
+                    extended: flags & 2 != 0,
+                    scancode,
+                }
             }
             BUTTON => CtlC2s::Button {
                 gen_: r.u16()?,
@@ -718,7 +752,10 @@ impl CtlC2s {
                 if !text_ok(text) {
                     return Err(Error::Range("text"));
                 }
-                CtlC2s::Text { gen_, text: text.to_owned() }
+                CtlC2s::Text {
+                    gen_,
+                    text: text.to_owned(),
+                }
             }
             RELEASE => CtlC2s::Release,
             other => return Err(Error::UnknownType(other)),
@@ -794,9 +831,19 @@ impl PtrC2s {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         Ok(match self {
             PtrC2s::Move { gen_, x, y } => Writer::new(MOVE).u16(*gen_).u16(*x).u16(*y).finish(),
-            PtrC2s::TouchMove { gen_, contact, x, y } => {
+            PtrC2s::TouchMove {
+                gen_,
+                contact,
+                x,
+                y,
+            } => {
                 ranged(*contact, 0, MAX_CONTACT, "contact")?;
-                Writer::new(TOUCH_MOVE).u16(*gen_).u8(*contact).u16(*x).u16(*y).finish()
+                Writer::new(TOUCH_MOVE)
+                    .u16(*gen_)
+                    .u8(*contact)
+                    .u16(*x)
+                    .u16(*y)
+                    .finish()
             }
         })
     }
@@ -805,7 +852,11 @@ impl PtrC2s {
     pub fn decode(message: &[u8]) -> Result<PtrC2s, Error> {
         let (kind, mut r) = start(message)?;
         let out = match kind {
-            MOVE => PtrC2s::Move { gen_: r.u16()?, x: r.u16()?, y: r.u16()? },
+            MOVE => PtrC2s::Move {
+                gen_: r.u16()?,
+                x: r.u16()?,
+                y: r.u16()?,
+            },
             TOUCH_MOVE => PtrC2s::TouchMove {
                 gen_: r.u16()?,
                 contact: ranged(r.u8()?, 0, MAX_CONTACT, "contact")?,
@@ -1039,7 +1090,12 @@ impl CtlS2c {
                 input_open: r.flag("input")?,
                 view_mode: ViewMode::from_u8(r.u8()?)?,
                 desktop_size: (r.u16()?, r.u16()?),
-                view: Rect { left: r.u16()?, top: r.u16()?, width: r.u16()?, height: r.u16()? },
+                view: Rect {
+                    left: r.u16()?,
+                    top: r.u16()?,
+                    width: r.u16()?,
+                    height: r.u16()?,
+                },
                 encoded: (r.u16()?, r.u16()?),
                 rung: ranged(r.u8()?, 1, 4, "rung")?,
                 fps: r.u8()?,
@@ -1056,12 +1112,24 @@ impl CtlS2c {
                 {
                     return Err(Error::Range("cursor size"));
                 }
-                let rgba = r.take(usize::from(width) * usize::from(height) * 4)?.to_vec();
-                let c = CursorShape { shape, hot_x, hot_y, width, height, rgba };
+                let rgba = r
+                    .take(usize::from(width) * usize::from(height) * 4)?
+                    .to_vec();
+                let c = CursorShape {
+                    shape,
+                    hot_x,
+                    hot_y,
+                    width,
+                    height,
+                    rgba,
+                };
                 check_cursor(&c)?;
                 CtlS2c::CursorShape(c)
             }
-            CURSOR_USE => CtlS2c::CursorUse { shape: r.u16()?, visible: r.flag("visible")? },
+            CURSOR_USE => CtlS2c::CursorUse {
+                shape: r.u16()?,
+                visible: r.flag("visible")?,
+            },
             TILE_RESULT => CtlS2c::TileResult {
                 tile: r.u8()?,
                 arg: r.u8()?,

@@ -51,7 +51,12 @@ pub struct AgentConfig {
 impl AgentConfig {
     /// Settings with the defaults: 2 Mbit/s to start, 30 s to connect.
     pub fn new(local: SocketAddr, allowlist: Vec<IpAddr>) -> AgentConfig {
-        AgentConfig { local, allowlist, start_kbps: 2_000, connect_timeout: Duration::from_secs(30) }
+        AgentConfig {
+            local,
+            allowlist,
+            start_kbps: 2_000,
+            connect_timeout: Duration::from_secs(30),
+        }
     }
 }
 
@@ -62,6 +67,8 @@ pub enum OfferRefused {
     Busy,
     /// The offer could not be used: `offer`.
     Offer(OfferError),
+    /// The agent is turned off: `off`.
+    Off,
 }
 
 impl OfferRefused {
@@ -70,6 +77,7 @@ impl OfferRefused {
         match self {
             OfferRefused::Busy => "busy",
             OfferRefused::Offer(_) => "offer",
+            OfferRefused::Off => "off",
         }
     }
 }
@@ -79,6 +87,7 @@ impl std::fmt::Display for OfferRefused {
         match self {
             OfferRefused::Busy => f.write_str("two connections already"),
             OfferRefused::Offer(e) => e.fmt(f),
+            OfferRefused::Off => f.write_str("the agent is turned off"),
         }
     }
 }
@@ -192,7 +201,9 @@ struct Conn {
 
 impl Conn {
     fn channel_of(&self, id: ChannelId) -> Option<Channel> {
-        Channel::ALL.into_iter().find(|c| self.channels[usize::from(c.id())] == Some(id))
+        Channel::ALL
+            .into_iter()
+            .find(|c| self.channels[usize::from(c.id())] == Some(id))
     }
 }
 
@@ -251,7 +262,8 @@ impl Agent {
             return Err(OfferRefused::Busy);
         }
         let choice = sdp::pick_h264(offer).map_err(OfferRefused::Offer)?;
-        let rejected = |e: &dyn std::fmt::Display| OfferRefused::Offer(OfferError::Rejected(e.to_string()));
+        let rejected =
+            |e: &dyn std::fmt::Display| OfferRefused::Offer(OfferError::Rejected(e.to_string()));
 
         let mut config = RtcConfig::new()
             .set_ice_lite(true)
@@ -271,13 +283,19 @@ impl Agent {
         let candidate = Candidate::host(self.config.local, "udp").map_err(|e| rejected(&e))?;
         rtc.add_local_candidate(candidate);
 
-        let offer = SdpOffer::from_sdp_string(&sdp::strip_candidates(offer)).map_err(|e| rejected(&e))?;
-        let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| rejected(&e))?;
+        let offer =
+            SdpOffer::from_sdp_string(&sdp::strip_candidates(offer)).map_err(|e| rejected(&e))?;
+        let answer = rtc
+            .sdp_api()
+            .accept_offer(offer)
+            .map_err(|e| rejected(&e))?;
         let answer = sdp::finish_answer(&answer.to_sdp_string())
             .ok_or_else(|| rejected(&"the answer did not carry exactly one candidate"))?;
         let mut channels = [None; 3];
         for channel in Channel::ALL {
-            let id = rtc.direct_api().create_data_channel(crate::channel_config(channel));
+            let id = rtc
+                .direct_api()
+                .create_data_channel(crate::channel_config(channel));
             channels[usize::from(channel.id())] = Some(id);
         }
 
@@ -292,7 +310,10 @@ impl Agent {
             answered: now,
             up: false,
             last_source: None,
-            feedback: Feedback { kbps: self.config.start_kbps, ..Feedback::default() },
+            feedback: Feedback {
+                kbps: self.config.start_kbps,
+                ..Feedback::default()
+            },
             waiting: VecDeque::new(),
             last_wire_ts: None,
             wake: now,
@@ -308,9 +329,16 @@ impl Agent {
     /// Sends one message on a channel. `false` if the connection or channel is not open or
     /// its buffer is full.
     pub fn send(&mut self, conn: ConnId, channel: Channel, data: &[u8]) -> bool {
-        let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else { return false };
-        let Some(id) = c.channels[usize::from(channel.id())] else { return false };
-        let sent = c.rtc.channel(id).is_some_and(|mut ch| ch.write(true, data).unwrap_or(false));
+        let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else {
+            return false;
+        };
+        let Some(id) = c.channels[usize::from(channel.id())] else {
+            return false;
+        };
+        let sent = c
+            .rtc
+            .channel(id)
+            .is_some_and(|mut ch| ch.write(true, data).unwrap_or(false));
         self.flush(conn);
         sent
     }
@@ -323,7 +351,11 @@ impl Agent {
         capture_us: u64,
         frame: &[u8],
     ) -> Result<(), VideoError> {
-        let c = self.conns.iter_mut().find(|c| c.id == conn).ok_or(VideoError::NoConnection)?;
+        let c = self
+            .conns
+            .iter_mut()
+            .find(|c| c.id == conn)
+            .ok_or(VideoError::NoConnection)?;
         let mid = c.mid.ok_or(VideoError::NotReady)?;
         let writer = c.rtc.writer(mid).ok_or(VideoError::NotReady)?;
         let pt: Pt = writer
@@ -362,7 +394,11 @@ impl Agent {
         f.queue_ms = c
             .waiting
             .front()
-            .map(|t| now.saturating_duration_since(*t).as_millis().min(u128::from(u16::MAX)) as u16)
+            .map(|t| {
+                now.saturating_duration_since(*t)
+                    .as_millis()
+                    .min(u128::from(u16::MAX)) as u16
+            })
             .unwrap_or(0);
         c.feedback.keyframe = false;
         Some(f)
@@ -392,7 +428,9 @@ impl Agent {
     }
 
     fn flush(&mut self, conn: ConnId) {
-        let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else { return };
+        let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else {
+            return;
+        };
         if !drain(c, &mut self.out, &mut self.events, &mut self.drops) {
             self.close(conn);
         }
@@ -449,12 +487,19 @@ fn drain(
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => c.mid = Some(m.mid),
                 Event::ChannelOpen(id, _) => {
                     if let Some(channel) = c.channel_of(id) {
-                        events.push_back(AgentEvent::ChannelOpen { conn: c.id, channel });
+                        events.push_back(AgentEvent::ChannelOpen {
+                            conn: c.id,
+                            channel,
+                        });
                     }
                 }
                 Event::ChannelData(d) => {
                     if let Some(channel) = c.channel_of(d.id) {
-                        events.push_back(AgentEvent::Data { conn: c.id, channel, data: d.data });
+                        events.push_back(AgentEvent::Data {
+                            conn: c.id,
+                            channel,
+                            data: d.data,
+                        });
                     }
                 }
                 Event::KeyframeRequest(_) => {
@@ -493,7 +538,15 @@ impl Endpoint for Agent {
             self.drops.unclaimed += 1;
             return;
         };
-        let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents });
+        let input = Input::Receive(
+            now,
+            Receive {
+                proto: Protocol::Udp,
+                source,
+                destination,
+                contents,
+            },
+        );
         let Some(i) = self.conns.iter().position(|c| c.rtc.accepts(&input)) else {
             self.drops.unclaimed += 1;
             return;
@@ -511,8 +564,11 @@ impl Endpoint for Agent {
     fn handle_timeout(&mut self, now: Instant) {
         let ids: Vec<ConnId> = self.conns.iter().map(|c| c.id).collect();
         for id in ids {
-            let Some(c) = self.conns.iter_mut().find(|c| c.id == id) else { continue };
-            let late = !c.up && now.saturating_duration_since(c.answered) >= self.config.connect_timeout;
+            let Some(c) = self.conns.iter_mut().find(|c| c.id == id) else {
+                continue;
+            };
+            let late =
+                !c.up && now.saturating_duration_since(c.answered) >= self.config.connect_timeout;
             if late || c.rtc.handle_input(Input::Timeout(now)).is_err() {
                 self.close(id);
                 continue;
@@ -529,7 +585,11 @@ impl Endpoint for Agent {
         self.conns
             .iter()
             .map(|c| {
-                if c.up { c.wake } else { c.wake.min(c.answered + self.config.connect_timeout) }
+                if c.up {
+                    c.wake
+                } else {
+                    c.wake.min(c.answered + self.config.connect_timeout)
+                }
             })
             .min()
     }

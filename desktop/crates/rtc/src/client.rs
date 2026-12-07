@@ -112,8 +112,12 @@ impl Client {
         scope: AnswerScope,
     ) -> Result<SocketAddrV4, AnswerError> {
         let addr = sdp::check_answer_in(answer, scope)?;
-        let pending = self.pending.take().ok_or(AnswerError::Rejected("no offer".into()))?;
-        let answer = SdpAnswer::from_sdp_string(answer).map_err(|e| AnswerError::Rejected(e.to_string()))?;
+        let pending = self
+            .pending
+            .take()
+            .ok_or(AnswerError::Rejected("no offer".into()))?;
+        let answer =
+            SdpAnswer::from_sdp_string(answer).map_err(|e| AnswerError::Rejected(e.to_string()))?;
         self.rtc
             .sdp_api()
             .accept_answer(pending, answer)
@@ -124,8 +128,13 @@ impl Client {
 
     /// Sends one message on a channel. `false` if it is not open or its buffer is full.
     pub fn send(&mut self, channel: Channel, data: &[u8]) -> bool {
-        let Some(id) = self.channels[usize::from(channel.id())] else { return false };
-        let sent = self.rtc.channel(id).is_some_and(|mut ch| ch.write(true, data).unwrap_or(false));
+        let Some(id) = self.channels[usize::from(channel.id())] else {
+            return false;
+        };
+        let sent = self
+            .rtc
+            .channel(id)
+            .is_some_and(|mut ch| ch.write(true, data).unwrap_or(false));
         self.drain();
         sent
     }
@@ -179,7 +188,8 @@ impl Client {
                     Event::Connected => self.events.push_back(ClientEvent::Connected),
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) => self.die(),
                     Event::ChannelOpen(id, label) => {
-                        if let Some(channel) = Channel::ALL.into_iter().find(|c| c.label() == label) {
+                        if let Some(channel) = Channel::ALL.into_iter().find(|c| c.label() == label)
+                        {
                             self.channels[usize::from(channel.id())] = Some(id);
                             self.events.push_back(ClientEvent::ChannelOpen(channel));
                         }
@@ -193,13 +203,14 @@ impl Client {
                         }
                     }
                     Event::MediaData(m) => {
-                        let playout_delay = match (m.ext_vals.play_delay_min, m.ext_vals.play_delay_max) {
-                            (Some(a), Some(b)) => Some((
-                                a.rebase(str0m::media::Frequency::HUNDREDTHS).numer(),
-                                b.rebase(str0m::media::Frequency::HUNDREDTHS).numer(),
-                            )),
-                            _ => None,
-                        };
+                        let playout_delay =
+                            match (m.ext_vals.play_delay_min, m.ext_vals.play_delay_max) {
+                                (Some(a), Some(b)) => Some((
+                                    a.rebase(str0m::media::Frequency::HUNDREDTHS).numer(),
+                                    b.rebase(str0m::media::Frequency::HUNDREDTHS).numer(),
+                                )),
+                                _ => None,
+                            };
                         self.events.push_back(ClientEvent::Frame(Frame {
                             keyframe: m.is_keyframe(),
                             contiguous: m.contiguous,
@@ -228,8 +239,18 @@ impl Endpoint for Client {
         if !self.alive {
             return;
         }
-        let Ok(contents) = data.try_into() else { return };
-        let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents });
+        let Ok(contents) = data.try_into() else {
+            return;
+        };
+        let input = Input::Receive(
+            now,
+            Receive {
+                proto: Protocol::Udp,
+                source,
+                destination,
+                contents,
+            },
+        );
         if self.rtc.accepts(&input) && self.rtc.handle_input(input).is_err() {
             self.die();
         }

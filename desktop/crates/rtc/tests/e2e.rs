@@ -25,7 +25,12 @@ struct Wire {
 
 impl Wire {
     fn new(now: Instant) -> Wire {
-        Wire { now, delay: Duration::from_millis(20), in_flight: Vec::new(), largest: 0 }
+        Wire {
+            now,
+            delay: Duration::from_millis(20),
+            in_flight: Vec::new(),
+            largest: 0,
+        }
     }
 
     /// Runs both ends for `span`, 1 ms at a time; `each` sees every client event.
@@ -50,7 +55,8 @@ impl Wire {
             }
             self.now += Duration::from_millis(1);
             let now = self.now;
-            let (due, later): (Vec<_>, Vec<_>) = self.in_flight.drain(..).partition(|(t, _)| *t <= now);
+            let (due, later): (Vec<_>, Vec<_>) =
+                self.in_flight.drain(..).partition(|(t, _)| *t <= now);
             self.in_flight = later;
             for (_, d) in due {
                 if d.destination == addr(AGENT) {
@@ -88,11 +94,21 @@ fn the_answer_follows_section_5_4() {
     let mut agent = agent(now);
     let (_, client, answer) = connect(&mut agent, now, PHONE);
     drop(client);
-    let candidates: Vec<&str> = answer.lines().filter(|l| l.starts_with("a=candidate:")).collect();
+    let candidates: Vec<&str> = answer
+        .lines()
+        .filter(|l| l.starts_with("a=candidate:"))
+        .collect();
     assert_eq!(candidates.len(), 1, "{answer}");
-    assert!(candidates[0].contains("100.64.0.1 48446 typ host"), "{}", candidates[0]);
+    assert!(
+        candidates[0].contains("100.64.0.1 48446 typ host"),
+        "{}",
+        candidates[0]
+    );
     let lines: Vec<&str> = answer.lines().collect();
-    let at = lines.iter().position(|l| l.starts_with("a=candidate:")).unwrap();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("a=candidate:"))
+        .unwrap();
     assert_eq!(lines[at + 1], "a=end-of-candidates");
     assert!(lines.contains(&"a=ice-lite"));
     assert!(lines.contains(&"a=sendonly"));
@@ -116,18 +132,33 @@ fn signs_on_opens_three_channels_and_carries_data_and_video() {
     let (conn, mut client, _) = connect(&mut agent, t0, PHONE);
 
     let mut client_events = Vec::new();
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(1500), |_, _, _, e| {
-        client_events.push(e)
-    });
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, e| client_events.push(e),
+    );
     let mut agent_events = Vec::new();
     while let Some(e) = agent.poll_event() {
         agent_events.push(e);
     }
     assert!(client_events.contains(&ClientEvent::Connected));
-    assert!(agent_events.contains(&AgentEvent::PeerUp { conn, remote: addr(PHONE) }), "{agent_events:?}");
+    assert!(
+        agent_events.contains(&AgentEvent::PeerUp {
+            conn,
+            remote: addr(PHONE)
+        }),
+        "{agent_events:?}"
+    );
     for channel in Channel::ALL {
-        assert!(client_events.contains(&ClientEvent::ChannelOpen(channel)), "{channel:?}");
-        assert!(agent_events.contains(&AgentEvent::ChannelOpen { conn, channel }), "{channel:?}");
+        assert!(
+            client_events.contains(&ClientEvent::ChannelOpen(channel)),
+            "{channel:?}"
+        );
+        assert!(
+            agent_events.contains(&AgentEvent::ChannelOpen { conn, channel }),
+            "{channel:?}"
+        );
     }
 
     // Data both ways, on each channel the protocol uses in that direction.
@@ -146,39 +177,63 @@ fn signs_on_opens_three_channels_and_carries_data_and_video() {
         if wire.now >= next && sent < 30 {
             let mut frame = vec![0, 0, 0, 1, if sent == 0 { 0x65 } else { 0x41 }];
             frame.extend(std::iter::repeat_n(sent as u8, 4000));
-            agent.write_video(wire.now, conn, u64::from(sent) * 33_333, &frame).unwrap();
+            agent
+                .write_video(wire.now, conn, u64::from(sent) * 33_333, &frame)
+                .unwrap();
             sent += 1;
             next += Duration::from_millis(33);
         }
-        wire.run(&mut agent, &mut [&mut client], Duration::from_millis(1), |_, _, _, e| match e {
-            ClientEvent::Frame(f) => frames.push(f),
-            ClientEvent::Data(c, d) => got_data.push((c, d)),
-            _ => {}
-        });
+        wire.run(
+            &mut agent,
+            &mut [&mut client],
+            Duration::from_millis(1),
+            |_, _, _, e| match e {
+                ClientEvent::Frame(f) => frames.push(f),
+                ClientEvent::Data(c, d) => got_data.push((c, d)),
+                _ => {}
+            },
+        );
     }
     assert_eq!(frames.len(), 30);
     assert!(frames[0].keyframe);
     assert!(frames.iter().all(|f| f.contiguous));
-    assert!(frames.iter().all(|f| f.data.len() == 4005), "frames arrive whole");
+    assert!(
+        frames.iter().all(|f| f.data.len() == 4005),
+        "frames arrive whole"
+    );
     assert_eq!(frames[0].playout_delay, Some((0, 0)), "play at once");
     assert!(got_data.contains(&(Channel::Ctl, b"screen".to_vec())));
     assert!(got_data.contains(&(Channel::Auth, b"ready".to_vec())));
 
     let mut data = Vec::new();
     while let Some(e) = agent.poll_event() {
-        if let AgentEvent::Data { channel, data: d, .. } = e {
+        if let AgentEvent::Data {
+            channel, data: d, ..
+        } = e
+        {
             data.push((channel, d));
         }
     }
     for channel in Channel::ALL {
-        assert!(data.contains(&(channel, vec![channel.id() as u8; 40])), "{channel:?}");
+        assert!(
+            data.contains(&(channel, vec![channel.id() as u8; 40])),
+            "{channel:?}"
+        );
     }
 
-    assert!(wire.largest <= MAX_DATAGRAM, "a datagram of {} bytes", wire.largest);
+    assert!(
+        wire.largest <= MAX_DATAGRAM,
+        "a datagram of {} bytes",
+        wire.largest
+    );
     assert_eq!(agent.drops().oversize, 0);
     let f = agent.feedback(wire.now, conn).unwrap();
     assert!(f.kbps > 0);
-    assert!(f.rtt_ms >= 30 && f.rtt_ms <= 60, "round trip {} ms over a 40 ms wire", f.rtt_ms);
+    assert!(
+        f.rtt_ms >= 30 && f.rtt_ms <= 60,
+        "round trip {} ms over a 40 ms wire",
+        f.rtt_ms
+    );
     assert_eq!(f.queue_ms, 0, "nothing waiting once the frames are out");
 }
 
@@ -188,19 +243,39 @@ fn a_key_frame_request_reaches_the_agent() {
     let mut agent = agent(t0);
     let mut wire = Wire::new(t0);
     let (conn, mut client, _) = connect(&mut agent, t0, PHONE);
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(1500), |_, _, _, _| {});
-    agent.write_video(wire.now, conn, 0, &[0, 0, 0, 1, 0x65, 1, 2, 3]).unwrap();
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(200), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
+    agent
+        .write_video(wire.now, conn, 0, &[0, 0, 0, 1, 0x65, 1, 2, 3])
+        .unwrap();
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(200),
+        |_, _, _, _| {},
+    );
     while agent.poll_event().is_some() {}
     assert!(client.request_keyframe());
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(200), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(200),
+        |_, _, _, _| {},
+    );
     let mut asked = false;
     while let Some(e) = agent.poll_event() {
         asked |= e == AgentEvent::KeyframeRequest { conn };
     }
     assert!(asked);
     assert!(agent.feedback(wire.now, conn).unwrap().keyframe);
-    assert!(!agent.feedback(wire.now, conn).unwrap().keyframe, "read once");
+    assert!(
+        !agent.feedback(wire.now, conn).unwrap().keyframe,
+        "read once"
+    );
 }
 
 #[test]
@@ -209,14 +284,26 @@ fn the_queue_measures_picture_waiting() {
     let mut agent = agent(t0);
     let mut wire = Wire::new(t0);
     let (conn, mut client, _) = connect(&mut agent, t0, PHONE);
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(1500), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
     // 2 MB at a 2 Mbit/s start takes seconds to pace out: the queue grows.
     for i in 0..10u64 {
         let mut frame = vec![0, 0, 0, 1, 0x41];
         frame.extend(std::iter::repeat_n(7u8, 200_000));
-        agent.write_video(wire.now, conn, i * 33_333, &frame).unwrap();
+        agent
+            .write_video(wire.now, conn, i * 33_333, &frame)
+            .unwrap();
     }
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(400), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(400),
+        |_, _, _, _| {},
+    );
     let q = agent.feedback(wire.now, conn).unwrap().queue_ms;
     assert!(q >= 300, "queue {q} ms");
 }
@@ -228,14 +315,31 @@ fn the_allowlist_drops_strangers_unread() {
     let mut wire = Wire::new(t0);
     let stranger = "100.64.0.9:50000";
     let (_, mut client, _) = connect(&mut agent, t0, stranger);
-    wire.run(&mut agent, &mut [&mut client], Duration::from_millis(1500), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
     assert!(agent.drops().not_allowed > 0);
-    assert!(!std::iter::from_fn(|| agent.poll_event()).any(|e| matches!(e, AgentEvent::PeerUp { .. })));
+    assert!(
+        !std::iter::from_fn(|| agent.poll_event()).any(|e| matches!(e, AgentEvent::PeerUp { .. }))
+    );
 
     // Garbage from an allowed address is not claimed and harms nothing.
-    agent.receive(wire.now, addr(PHONE), addr(AGENT), &[0xde, 0xad, 0xbe, 0xef]);
+    agent.receive(
+        wire.now,
+        addr(PHONE),
+        addr(AGENT),
+        &[0xde, 0xad, 0xbe, 0xef],
+    );
     assert!(agent.drops().unclaimed > 0);
-    agent.receive(wire.now, addr(PHONE), addr(AGENT), &vec![0x80; MAX_DATAGRAM + 1]);
+    agent.receive(
+        wire.now,
+        addr(PHONE),
+        addr(AGENT),
+        &vec![0x80; MAX_DATAGRAM + 1],
+    );
     assert_eq!(agent.drops().oversize, 1);
 }
 
@@ -250,14 +354,27 @@ fn two_connections_and_no_third() {
     let (a, mut first, _) = connect(&mut agent, t0, PHONE);
     let (b, mut second, _) = connect(&mut agent, t0, "100.64.0.3:50000");
     let (_, offer) = Client::new(t0, addr("100.64.0.3:50001")).unwrap();
-    assert_eq!(agent.accept_offer(t0, &offer).unwrap_err(), OfferRefused::Busy);
+    assert_eq!(
+        agent.accept_offer(t0, &offer).unwrap_err(),
+        OfferRefused::Busy
+    );
     assert_eq!(OfferRefused::Busy.word(), "busy");
 
     // Both connect on the one port; each one's data stays its own.
-    wire.run(&mut agent, &mut [&mut first, &mut second], Duration::from_millis(1500), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut first, &mut second],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
     assert!(first.send(Channel::Ctl, b"one"));
     assert!(second.send(Channel::Ctl, b"two"));
-    wire.run(&mut agent, &mut [&mut first, &mut second], Duration::from_millis(200), |_, _, _, _| {});
+    wire.run(
+        &mut agent,
+        &mut [&mut first, &mut second],
+        Duration::from_millis(200),
+        |_, _, _, _| {},
+    );
     let mut data = Vec::new();
     let mut up = Vec::new();
     while let Some(e) = agent.poll_event() {
@@ -298,15 +415,27 @@ fn the_client_refuses_bad_answers() {
     let (_, answer) = agent.accept_offer(t0, &offer).unwrap();
     assert!(sdp::check_answer(&answer).is_ok());
 
-    let candidate = answer.lines().find(|l| l.starts_with("a=candidate:")).unwrap();
+    let candidate = answer
+        .lines()
+        .find(|l| l.starts_with("a=candidate:"))
+        .unwrap();
     let two = answer.replace(candidate, &format!("{candidate}\r\n{candidate}"));
     assert_eq!(sdp::check_answer(&two), Err(AnswerError::CandidateCount(2)));
     let none = answer.replace(&format!("{candidate}\r\n"), "");
-    assert_eq!(sdp::check_answer(&none), Err(AnswerError::CandidateCount(0)));
+    assert_eq!(
+        sdp::check_answer(&none),
+        Err(AnswerError::CandidateCount(0))
+    );
     let lan = answer.replace("100.64.0.1", "192.168.1.5");
-    assert!(matches!(sdp::check_answer(&lan), Err(AnswerError::NotTailnet(_))));
+    assert!(matches!(
+        sdp::check_answer(&lan),
+        Err(AnswerError::NotTailnet(_))
+    ));
     let edge = answer.replace("100.64.0.1", "100.128.0.1");
-    assert!(matches!(sdp::check_answer(&edge), Err(AnswerError::NotTailnet(_))));
+    assert!(matches!(
+        sdp::check_answer(&edge),
+        Err(AnswerError::NotTailnet(_))
+    ));
     let tcp = answer.replace(" udp ", " tcp ");
     assert_eq!(sdp::check_answer(&tcp), Err(AnswerError::Candidate));
 

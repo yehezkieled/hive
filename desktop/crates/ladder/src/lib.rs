@@ -214,8 +214,8 @@ pub struct Decision {
 }
 
 fn band(tuning: &Tuning, rung: Rung, view: (u16, u16)) -> (f64, f64) {
-    let f = f64::from(u32::from(view.0) * u32::from(view.1))
-        / f64::from(tuning.whole_screen_pixels);
+    let f =
+        f64::from(u32::from(view.0) * u32::from(view.1)) / f64::from(tuning.whole_screen_pixels);
     let (lo, hi) = rung.whole_screen_band();
     (f64::from(lo) * f, f64::from(hi) * f)
 }
@@ -291,7 +291,11 @@ impl Ladder {
     /// The best rung allowed: Standard on a shared relay, and never a picture larger than
     /// the client decodes.
     pub fn ceiling(path: Path, view: (u16, u16), max_decode_pixels: Option<u32>) -> Rung {
-        let path_ceiling = if path == Path::Relay { Rung::Standard } else { Rung::Sharp };
+        let path_ceiling = if path == Path::Relay {
+            Rung::Standard
+        } else {
+            Rung::Sharp
+        };
         Rung::ALL
             .into_iter()
             .filter(|r| *r >= path_ceiling)
@@ -319,7 +323,11 @@ impl Ladder {
         let now = input.now_ms;
         let before = (self.rung, self.fps);
         let starting = now < t.start_ms;
-        let dwell = if starting { t.start_dwell_ticks } else { t.dwell_ticks };
+        let dwell = if starting {
+            t.start_dwell_ticks
+        } else {
+            t.dwell_ticks
+        };
         let hold = if starting { 0 } else { self.hold_ms };
 
         let (lo_e, hi_e) = t.estimate_bounds_kbps;
@@ -331,12 +339,22 @@ impl Ladder {
         let lo = |r: Rung| band(r).0;
         let (lo2, hi2) = band(Rung::Standard);
         let standard_mid = (lo2 + hi2) / 2.0;
-        let held = self.last_down_ms.is_none_or(|d| now.saturating_sub(d) >= hold);
+        let held = self
+            .last_down_ms
+            .is_none_or(|d| now.saturating_sub(d) >= hold);
 
         // Conditions, each counted over consecutive ticks.
         let at_standard_60 = self.rung == Rung::Standard && self.fps == 60;
-        self.standard_low = if at_standard_60 && a < standard_mid { self.standard_low + 1 } else { 0 };
-        self.below_lo = if a < lo(self.rung) { self.below_lo + 1 } else { 0 };
+        self.standard_low = if at_standard_60 && a < standard_mid {
+            self.standard_low + 1
+        } else {
+            0
+        };
+        self.below_lo = if a < lo(self.rung) {
+            self.below_lo + 1
+        } else {
+            0
+        };
         let at_standard_30 = self.rung == Rung::Standard && self.fps == 30;
         self.standard_good = if at_standard_30 && !relay && a >= t.up_margin * standard_mid {
             self.standard_good + 1
@@ -371,7 +389,10 @@ impl Ladder {
             down = false;
         }
         if down {
-            if self.last_up_ms.is_some_and(|u| now.saturating_sub(u) <= t.flicker_window_ms) {
+            if self
+                .last_up_ms
+                .is_some_and(|u| now.saturating_sub(u) <= t.flicker_window_ms)
+            {
                 self.hold_ms = (self.hold_ms * 2).min(t.hold_max_ms);
             }
             self.last_down_ms = Some(now);
@@ -396,7 +417,10 @@ impl Ladder {
             self.set(Rung::Standard, 30);
         }
 
-        if self.last_down_ms.is_none_or(|d| now.saturating_sub(d) >= t.quiet_reset_ms) {
+        if self
+            .last_down_ms
+            .is_none_or(|d| now.saturating_sub(d) >= t.quiet_reset_ms)
+        {
             self.hold_ms = t.hold_start_ms;
         }
 

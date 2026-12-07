@@ -26,7 +26,11 @@ fn every_sealed_vector_seals_and_opens() {
         let frame = bytes(&v["frame"]);
         let plaintext = bytes(&v["plaintext"]);
         let counter = uint(&v["counter"]);
-        assert_eq!(seal_with_counter(&k, counter, &plaintext), Ok(frame.clone()), "{v}");
+        assert_eq!(
+            seal_with_counter(&k, counter, &plaintext),
+            Ok(frame.clone()),
+            "{v}"
+        );
         assert_eq!(open(&k, &frame), Ok((counter, plaintext)), "{v}");
     }
 }
@@ -42,8 +46,14 @@ fn a_sender_counts_from_zero_and_matches_the_vectors() {
         .map(|v| bytes(&v["frame"]))
         .collect::<Vec<_>>();
     let mut sender = Sender::new(key("ctl c2s"));
-    assert_eq!(sender.seal(&[0x30, 0x00, 0x07, 0x01, 0x1e]), Ok(first_ctl[0].clone()));
-    assert_eq!(sender.seal(&[0x30, 0x00, 0x07, 0x00, 0x1e]), Ok(first_ctl[1].clone()));
+    assert_eq!(
+        sender.seal(&[0x30, 0x00, 0x07, 0x01, 0x1e]),
+        Ok(first_ctl[0].clone())
+    );
+    assert_eq!(
+        sender.seal(&[0x30, 0x00, 0x07, 0x00, 0x1e]),
+        Ok(first_ctl[1].clone())
+    );
 }
 
 #[test]
@@ -64,7 +74,10 @@ fn ordered_channels_accept_only_the_next_counter() {
     bent[9] ^= 1;
     assert_eq!(rx.accept(&bent), Err(OpenError::Seal));
     // The wrong key does not open, so a frame cannot move to another channel.
-    assert_eq!(Ordered::new(key("ctl c2s")).accept(&f0), Err(OpenError::Seal));
+    assert_eq!(
+        Ordered::new(key("ctl c2s")).accept(&f0),
+        Err(OpenError::Seal)
+    );
 }
 
 #[test]
@@ -90,7 +103,10 @@ fn sizes_are_bounded() {
     let k = key("ctl s2c");
     assert_eq!(seal_with_counter(&k, 0, &[]), Err(SealError::Size));
     assert!(seal_with_counter(&k, 0, &vec![0; MAX_MESSAGE]).is_ok());
-    assert_eq!(seal_with_counter(&k, 0, &vec![0; MAX_MESSAGE + 1]), Err(SealError::Size));
+    assert_eq!(
+        seal_with_counter(&k, 0, &vec![0; MAX_MESSAGE + 1]),
+        Err(SealError::Size)
+    );
     assert_eq!(open(&k, &[0; MIN_FRAME - 1]), Err(OpenError::Size));
     assert_eq!(open(&k, &vec![0; MAX_FRAME + 1]), Err(OpenError::Size));
     assert_eq!(MAX_FRAME, 16_640);
@@ -102,7 +118,10 @@ fn both_ends_talk_through_their_channel_sets() {
     let mut client = ClientChannels::new(keys());
     for channel in Channel::ALL {
         let frame = client.seal(channel, &[0x10]).unwrap();
-        assert_eq!(agent.open(channel, &frame), Ok(Inbound::Message(vec![0x10])));
+        assert_eq!(
+            agent.open(channel, &frame),
+            Ok(Inbound::Message(vec![0x10]))
+        );
     }
     for channel in [Channel::Auth, Channel::Ctl] {
         let frame = agent.seal(channel, &[0x24, 0x01]).unwrap();

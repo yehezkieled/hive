@@ -113,7 +113,10 @@ struct Format {
 
 impl Format {
     fn param(&self, key: &str) -> Option<&str> {
-        self.fmtp.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+        self.fmtp
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -154,17 +157,23 @@ pub fn pick_h264(offer: &str) -> Result<H264Choice, OfferError> {
             continue;
         }
         if let Some(rest) = line.strip_prefix("a=rtpmap:") {
-            let Some((pt, codec)) = rest.split_once(' ') else { continue };
+            let Some((pt, codec)) = rest.split_once(' ') else {
+                continue;
+            };
             let Ok(pt) = pt.parse::<u8>() else { continue };
             let name = codec.split('/').next().unwrap_or("").to_ascii_lowercase();
             formats.entry(pt).or_default().codec = Some(name);
         } else if let Some(rest) = line.strip_prefix("a=fmtp:") {
-            let Some((pt, params)) = rest.split_once(' ') else { continue };
+            let Some((pt, params)) = rest.split_once(' ') else {
+                continue;
+            };
             let Ok(pt) = pt.parse::<u8>() else { continue };
             let entry = formats.entry(pt).or_default();
             for kv in params.split(';') {
                 if let Some((k, v)) = kv.trim().split_once('=') {
-                    entry.fmtp.push((k.trim().to_string(), v.trim().to_string()));
+                    entry
+                        .fmtp
+                        .push((k.trim().to_string(), v.trim().to_string()));
                 }
             }
         }
@@ -185,12 +194,23 @@ pub fn pick_h264(offer: &str) -> Result<H264Choice, OfferError> {
         if f.codec.as_deref() != Some("h264") || f.param("packetization-mode") != Some("1") {
             continue;
         }
-        let Some(plid) = f.param("profile-level-id") else { continue };
-        let Ok(plid) = u32::from_str_radix(plid, 16) else { continue };
-        let Some(profile) = Profile::of(plid) else { continue };
+        let Some(plid) = f.param("profile-level-id") else {
+            continue;
+        };
+        let Ok(plid) = u32::from_str_radix(plid, 16) else {
+            continue;
+        };
+        let Some(profile) = Profile::of(plid) else {
+            continue;
+        };
         let Some(rtx) = rtx_for(pt) else { continue };
         if best.is_none_or(|b| profile < b.profile) {
-            best = Some(H264Choice { pt, rtx, profile_level_id: plid, profile });
+            best = Some(H264Choice {
+                pt,
+                rtx,
+                profile_level_id: plid,
+                profile,
+            });
         }
     }
     best.ok_or(OfferError::NoH264)
@@ -213,7 +233,9 @@ pub fn strip_candidates(offer: &str) -> String {
 /// The answer as sent: `a=end-of-candidates` right after its one candidate. Returns `None`
 /// if str0m wrote other than exactly one candidate, which would be a bug here.
 pub fn finish_answer(answer: &str) -> Option<String> {
-    let count = lines(answer).filter(|l| l.starts_with("a=candidate:")).count();
+    let count = lines(answer)
+        .filter(|l| l.starts_with("a=candidate:"))
+        .count();
     if count != 1 {
         return None;
     }
@@ -258,8 +280,9 @@ pub fn check_answer_in(answer: &str, scope: AnswerScope) -> Result<SocketAddrV4,
     if answer.len() > MAX_SDP {
         return Err(AnswerError::TooLarge);
     }
-    let candidates: Vec<&str> =
-        lines(answer).filter_map(|l| l.strip_prefix("a=candidate:")).collect();
+    let candidates: Vec<&str> = lines(answer)
+        .filter_map(|l| l.strip_prefix("a=candidate:"))
+        .collect();
     let [candidate] = candidates[..] else {
         return Err(AnswerError::CandidateCount(candidates.len()));
     };
@@ -300,7 +323,10 @@ mod tests {
     }
 
     fn video(pts: &str, formats: &[String]) -> String {
-        format!("m=video 9 UDP/TLS/RTP/SAVPF {pts}\r\na=recvonly\r\n{}", formats.concat())
+        format!(
+            "m=video 9 UDP/TLS/RTP/SAVPF {pts}\r\na=recvonly\r\n{}",
+            formats.concat()
+        )
     }
 
     #[test]
@@ -323,7 +349,8 @@ mod tests {
     fn the_first_of_a_profile_wins_and_mode_0_and_no_rtx_do_not_count() {
         let formats = [
             h264(96, 97, "640c1f", 0),
-            "a=rtpmap:98 H264/90000\r\na=fmtp:98 packetization-mode=1;profile-level-id=64001f\r\n".to_string(),
+            "a=rtpmap:98 H264/90000\r\na=fmtp:98 packetization-mode=1;profile-level-id=64001f\r\n"
+                .to_string(),
             h264(100, 101, "64001f", 1),
             h264(110, 111, "640034", 1),
         ];
@@ -339,9 +366,15 @@ mod tests {
         assert_eq!(Profile::of(0x4d801f), Some(Profile::ConstrainedBaseline));
         assert_eq!(Profile::of(0x42c01f), Some(Profile::ConstrainedBaseline));
         let only_baseline = [h264(102, 103, "42001f", 1)];
-        assert_eq!(pick_h264(&offer(&video("102 103", &only_baseline))), Err(OfferError::NoH264));
+        assert_eq!(
+            pick_h264(&offer(&video("102 103", &only_baseline))),
+            Err(OfferError::NoH264)
+        );
         let vp8 = ["a=rtpmap:96 VP8/90000\r\n".to_string()];
-        assert_eq!(pick_h264(&offer(&video("96", &vp8))), Err(OfferError::NoH264));
+        assert_eq!(
+            pick_h264(&offer(&video("96", &vp8))),
+            Err(OfferError::NoH264)
+        );
     }
 
     #[test]

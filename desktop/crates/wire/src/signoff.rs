@@ -7,8 +7,8 @@
 
 use crate::bytes::{Reader, Writer, check_len};
 use crate::limits::{
-    FINGERPRINT_LEN, MAX_AUTHENTICATOR_DATA, MAX_CLIENT_DATA, MAX_CREDENTIAL_ID,
-    MAX_CREDENTIALS, MAX_SIGNATURE, NONCE_LEN, POINT_LEN, RAW_SIGNATURE_LEN,
+    FINGERPRINT_LEN, MAX_AUTHENTICATOR_DATA, MAX_CLIENT_DATA, MAX_CREDENTIAL_ID, MAX_CREDENTIALS,
+    MAX_SIGNATURE, NONCE_LEN, POINT_LEN, RAW_SIGNATURE_LEN,
 };
 use crate::{Error, VERSION};
 
@@ -127,7 +127,11 @@ impl Hello {
         let client_nonce = r.array()?;
         let client_eph = r.array()?;
         r.end()?;
-        Ok(Hello { intent, client_nonce, client_eph })
+        Ok(Hello {
+            intent,
+            client_nonce,
+            client_eph,
+        })
     }
 }
 
@@ -185,7 +189,12 @@ impl Challenge {
             .map(|_| r.short(MAX_CREDENTIAL_ID).map(<[u8]>::to_vec))
             .collect::<Result<Vec<_>, _>>()?;
         r.end()?;
-        Ok(Challenge { server_nonce, server_eph, identity_sig, credentials })
+        Ok(Challenge {
+            server_nonce,
+            server_eph,
+            identity_sig,
+            credentials,
+        })
     }
 }
 
@@ -270,7 +279,10 @@ impl EnrolKey {
         let credential_id = r.short(MAX_CREDENTIAL_ID)?.to_vec();
         let public_point = r.array()?;
         r.end()?;
-        Ok(EnrolKey { credential_id, public_point })
+        Ok(EnrolKey {
+            credential_id,
+            public_point,
+        })
     }
 }
 

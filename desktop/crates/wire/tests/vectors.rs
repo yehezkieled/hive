@@ -105,7 +105,10 @@ fn from_fields(name: &str, f: &Value) -> Any {
             x: u16_(&f["x"]),
             y: u16_(&f["y"]),
         }),
-        "TILE" => Any::CtlC2s(CtlC2s::Tile { tile: u8_(&f["tile"]), arg: u8_(&f["arg"]) }),
+        "TILE" => Any::CtlC2s(CtlC2s::Tile {
+            tile: u8_(&f["tile"]),
+            arg: u8_(&f["arg"]),
+        }),
         "VIEW" => Any::CtlC2s(CtlC2s::View(if uint(&f["mode"]) == 0 {
             ViewMode::Whole
         } else {
@@ -166,7 +169,9 @@ fn from_fields(name: &str, f: &Value) -> Any {
             2 => Notice::IdleIn(uint(&f["value"])),
             _ => Notice::PathChanged(Path::from_u8(u8_(&f["value"])).expect("path")),
         })),
-        "END" => Any::AuthS2c(AuthS2c::End(EndReason::from_u8(u8_(&f["reason"])).expect("reason"))),
+        "END" => Any::AuthS2c(AuthS2c::End(
+            EndReason::from_u8(u8_(&f["reason"])).expect("reason"),
+        )),
         "OFF_DONE" => Any::AuthS2c(AuthS2c::OffDone),
         "ENROL_DONE" => Any::AuthS2c(AuthS2c::EnrolDone(bool_(&f["ok"]))),
         "SCREEN" => {
@@ -179,7 +184,11 @@ fn from_fields(name: &str, f: &Value) -> Any {
                     _ => Desktop::Secure,
                 },
                 input_open: bool_(&f["input_open"]),
-                view_mode: if uint(&f["mode"]) == 0 { ViewMode::Whole } else { ViewMode::Focus },
+                view_mode: if uint(&f["mode"]) == 0 {
+                    ViewMode::Whole
+                } else {
+                    ViewMode::Focus
+                },
                 desktop_size: pair(&f["source"]),
                 view: Rect {
                     left: u16_(&view[0]),
@@ -231,7 +240,11 @@ fn from_fields(name: &str, f: &Value) -> Any {
 }
 
 fn purpose(v: &Value) -> Purpose {
-    if uint(v) == 1 { Purpose::Secure } else { Purpose::Extend }
+    if uint(v) == 1 {
+        Purpose::Secure
+    } else {
+        Purpose::Extend
+    }
 }
 
 #[test]
@@ -244,7 +257,11 @@ fn every_sealed_message_vector_round_trips() {
         let expected = bytes(&m["bytes"]);
         let built = from_fields(name, &m["fields"]);
         assert_eq!(built.encode(), expected, "{name}: encoding");
-        assert_eq!(Any::decode(text(&m["channel"]), &expected), built, "{name}: decoding");
+        assert_eq!(
+            Any::decode(text(&m["channel"]), &expected),
+            built,
+            "{name}: decoding"
+        );
     }
 }
 
@@ -263,9 +280,15 @@ fn signoff_messages_match() {
 
     let challenge = Challenge::decode(&bytes(&s["challenge"])).expect("challenge decodes");
     assert_eq!(challenge.server_nonce, array(&s["server_nonce"]));
-    assert_eq!(challenge.server_eph, array(&v["keys"]["server_ephemeral"]["public"]));
+    assert_eq!(
+        challenge.server_eph,
+        array(&v["keys"]["server_ephemeral"]["public"])
+    );
     assert_eq!(challenge.identity_sig, array(&s["identity_sig"]));
-    assert_eq!(challenge.credentials, vec![bytes(&s["assertion"]["credential_id"])]);
+    assert_eq!(
+        challenge.credentials,
+        vec![bytes(&s["assertion"]["credential_id"])]
+    );
     assert_eq!(challenge.encode(), Ok(bytes(&s["challenge"])));
 
     let a = assertion(&s["assertion"]);
@@ -291,7 +314,9 @@ fn touch_and_enrolment_messages_match() {
     assert_eq!(FromAgent::decode(&bytes(&e["enrol_prove"])), Ok(prove));
 
     let wait = AuthS2c::decode(&bytes(&e["enrol_wait"])).expect("enrol wait decodes");
-    let AuthS2c::EnrolWait(fp) = wait else { panic!("not ENROL_WAIT: {wait:?}") };
+    let AuthS2c::EnrolWait(fp) = wait else {
+        panic!("not ENROL_WAIT: {wait:?}")
+    };
     assert_eq!(fingerprint_text(&fp), text(&e["fingerprint"]));
 }
 
@@ -306,7 +331,11 @@ fn positions_match() {
             height: u16_(&view[3]),
         };
         let pixel = to_pixel(u16_(&p["x"]), u16_(&p["y"]), rect);
-        assert_eq!(pixel, (uint(&p["pixel"][0]) as u32, uint(&p["pixel"][1]) as u32), "{p}");
+        assert_eq!(
+            pixel,
+            (uint(&p["pixel"][0]) as u32, uint(&p["pixel"][1]) as u32),
+            "{p}"
+        );
     }
 }
 
@@ -319,7 +348,11 @@ fn every_assertion_signature_converts_to_the_fixed_form() {
         bytes(&v["enrol"]["assertion"]["signature"]),
     ];
     sigs.extend(
-        v["refused_assertions"].as_array().expect("refused").iter().map(|r| bytes(&r["signature"])),
+        v["refused_assertions"]
+            .as_array()
+            .expect("refused")
+            .iter()
+            .map(|r| bytes(&r["signature"])),
     );
     for sig in sigs {
         let raw = der::to_raw(&sig).expect("vector signature is strict DER");
@@ -327,7 +360,11 @@ fn every_assertion_signature_converts_to_the_fixed_form() {
         let mut rebuilt = Vec::new();
         for half in [&raw[..32], &raw[32..]] {
             let trimmed: Vec<u8> = half.iter().copied().skip_while(|&b| b == 0).collect();
-            let mut int = if trimmed[0] & 0x80 != 0 { vec![0] } else { vec![] };
+            let mut int = if trimmed[0] & 0x80 != 0 {
+                vec![0]
+            } else {
+                vec![]
+            };
             int.extend(trimmed);
             rebuilt.push(0x02);
             rebuilt.push(int.len() as u8);
@@ -372,9 +409,18 @@ fn sealed_messages_break_on_any_rule() {
     assert_eq!(CtlC2s::decode(&[0x37, 0]), Err(Error::TrailingBytes));
     assert_eq!(CtlC2s::decode(&[0x30, 0, 7, 1]), Err(Error::Truncated));
     // Fields out of range.
-    assert_eq!(CtlC2s::decode(&[0x30, 0, 7, 1, 0x80]), Err(Error::Range("scancode")));
-    assert_eq!(CtlC2s::decode(&[0x30, 0, 7, 1, 0x00]), Err(Error::Range("scancode")));
-    assert_eq!(CtlC2s::decode(&[0x30, 0, 7, 4, 0x1e]), Err(Error::Range("key flags")));
+    assert_eq!(
+        CtlC2s::decode(&[0x30, 0, 7, 1, 0x80]),
+        Err(Error::Range("scancode"))
+    );
+    assert_eq!(
+        CtlC2s::decode(&[0x30, 0, 7, 1, 0x00]),
+        Err(Error::Range("scancode"))
+    );
+    assert_eq!(
+        CtlC2s::decode(&[0x30, 0, 7, 4, 0x1e]),
+        Err(Error::Range("key flags"))
+    );
     assert_eq!(
         CtlC2s::decode(&[0x31, 0, 7, 5, 1, 0, 0, 0, 0]),
         Err(Error::Range("button"))
@@ -402,25 +448,60 @@ fn sealed_messages_break_on_any_rule() {
         CtlC2s::decode(&[0x36, 0, 7, 0, 1, 0x7f]),
         Err(Error::Range("text"))
     );
-    assert_eq!(CtlC2s::decode(&[0x36, 0, 7, 0, 1, 0xff]), Err(Error::Range("text")));
-    assert_eq!(CtlC2s::decode(&[0x36, 0, 7, 0, 3, b'a']), Err(Error::Truncated));
+    assert_eq!(
+        CtlC2s::decode(&[0x36, 0, 7, 0, 1, 0xff]),
+        Err(Error::Range("text"))
+    );
+    assert_eq!(
+        CtlC2s::decode(&[0x36, 0, 7, 0, 3, b'a']),
+        Err(Error::Truncated)
+    );
     assert_eq!(CtlC2s::decode(&[0x36, 0, 7, 0, 0]), Err(Error::Length));
     assert!(CtlC2s::decode(&[0x36, 0, 7, 0, 2, b'\t', b'\n']).is_ok());
     // Encoders refuse what decoders refuse.
     assert!(CtlC2s::Tile { tile: 7, arg: 0 }.encode().is_err());
-    assert!(CtlC2s::Text { gen_: 1, text: "\u{7}".into() }.encode().is_err());
-    assert!(CtlC2s::Text { gen_: 1, text: "x".repeat(4097) }.encode().is_err());
+    assert!(
+        CtlC2s::Text {
+            gen_: 1,
+            text: "\u{7}".into()
+        }
+        .encode()
+        .is_err()
+    );
+    assert!(
+        CtlC2s::Text {
+            gen_: 1,
+            text: "x".repeat(4097)
+        }
+        .encode()
+        .is_err()
+    );
 }
 
 #[test]
 fn lets_go_messages_are_the_ones_section_8_6_names() {
-    let up = CtlC2s::Key { gen_: 1, down: false, extended: false, scancode: 0x1e };
-    let down = CtlC2s::Key { gen_: 1, down: true, extended: false, scancode: 0x1e };
+    let up = CtlC2s::Key {
+        gen_: 1,
+        down: false,
+        extended: false,
+        scancode: 0x1e,
+    };
+    let down = CtlC2s::Key {
+        gen_: 1,
+        down: true,
+        extended: false,
+        scancode: 0x1e,
+    };
     assert!(up.lets_go());
     assert!(!down.lets_go());
     assert!(CtlC2s::Release.lets_go());
-    let cancel =
-        CtlC2s::Touch { gen_: 1, phase: TouchPhase::Cancelled, contact: 0, x: 0, y: 0 };
+    let cancel = CtlC2s::Touch {
+        gen_: 1,
+        phase: TouchPhase::Cancelled,
+        contact: 0,
+        x: 0,
+        y: 0,
+    };
     assert!(cancel.lets_go());
     assert!(!CtlC2s::Tile { tile: 1, arg: 0 }.lets_go());
 }

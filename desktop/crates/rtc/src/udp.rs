@@ -21,7 +21,11 @@ impl Pump {
         let local = socket.local_addr()?;
         // One byte more than allowed, so an oversize datagram is seen and dropped rather
         // than cut to size.
-        Ok(Pump { socket, local, buf: vec![0; MAX_DATAGRAM + 1] })
+        Ok(Pump {
+            socket,
+            local,
+            buf: vec![0; MAX_DATAGRAM + 1],
+        })
     }
 
     /// The bound address (with the port the system chose, if it was 0).
@@ -35,13 +39,19 @@ impl Pump {
         self.send_all(endpoint)?;
         let now = Instant::now();
         let deadline = endpoint.poll_timeout().map_or(until, |t| t.min(until));
-        let wait = deadline.saturating_duration_since(now).max(Duration::from_millis(1));
+        let wait = deadline
+            .saturating_duration_since(now)
+            .max(Duration::from_millis(1));
         self.socket.set_read_timeout(Some(wait))?;
         match self.socket.recv_from(&mut self.buf) {
             Ok((n, source)) => {
                 endpoint.receive(Instant::now(), source, self.local, &self.buf[..n]);
             }
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
             // A previous send's ICMP "port unreachable" surfaces here on some systems.
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
             Err(e) => return Err(e),
@@ -55,7 +65,11 @@ impl Pump {
             match self.socket.send_to(&d.contents, d.destination) {
                 Ok(_) => {}
                 // An unreachable peer is the connection's problem, not the socket's.
-                Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
+                    ) => {}
                 Err(e) => return Err(e),
             }
         }

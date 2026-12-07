@@ -129,7 +129,10 @@ pub fn seal_with_counter(key: &Key, counter: u64, message: &[u8]) -> Result<Vec<
     if message.is_empty() || message.len() > MAX_MESSAGE {
         return Err(SealError::Size);
     }
-    let sealed = key.cipher().encrypt(&nonce(counter), message).map_err(|_| SealError::Size)?;
+    let sealed = key
+        .cipher()
+        .encrypt(&nonce(counter), message)
+        .map_err(|_| SealError::Size)?;
     let mut frame = Vec::with_capacity(COUNTER_LEN + sealed.len());
     frame.extend_from_slice(&counter.to_be_bytes());
     frame.extend_from_slice(&sealed);
@@ -145,7 +148,10 @@ pub fn open(key: &Key, frame: &[u8]) -> Result<(u64, Vec<u8>), OpenError> {
     let mut counter = [0u8; COUNTER_LEN];
     counter.copy_from_slice(head);
     let counter = u64::from_be_bytes(counter);
-    let message = key.cipher().decrypt(&nonce(counter), body).map_err(|_| OpenError::Seal)?;
+    let message = key
+        .cipher()
+        .decrypt(&nonce(counter), body)
+        .map_err(|_| OpenError::Seal)?;
     Ok((counter, message))
 }
 
@@ -172,7 +178,9 @@ impl Sender {
 
 impl std::fmt::Debug for Sender {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Sender").field("next", &self.next).finish_non_exhaustive()
+        f.debug_struct("Sender")
+            .field("next", &self.next)
+            .finish_non_exhaustive()
     }
 }
 
@@ -201,7 +209,9 @@ impl Ordered {
 
 impl std::fmt::Debug for Ordered {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Ordered").field("next", &self.next).finish_non_exhaustive()
+        f.debug_struct("Ordered")
+            .field("next", &self.next)
+            .finish_non_exhaustive()
     }
 }
 
@@ -227,7 +237,11 @@ pub struct Latest {
 impl Latest {
     /// A receiver that has accepted nothing yet.
     pub fn new(key: Key) -> Latest {
-        Latest { key, last: None, failures: 0 }
+        Latest {
+            key,
+            last: None,
+            failures: 0,
+        }
     }
 
     /// Opens a frame. The caller ends the session when [`Latest::exhausted`] becomes true.

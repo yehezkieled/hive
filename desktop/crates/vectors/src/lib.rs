@@ -34,7 +34,9 @@ pub fn load() -> Value {
 ///
 /// When the value is not a hex string.
 pub fn bytes(value: &Value) -> Vec<u8> {
-    let text = value.as_str().unwrap_or_else(|| panic!("not a string: {value}"));
+    let text = value
+        .as_str()
+        .unwrap_or_else(|| panic!("not a string: {value}"));
     hex::decode(text).unwrap_or_else(|e| panic!("not hex: {text}: {e}"))
 }
 
@@ -56,7 +58,9 @@ pub fn array<const N: usize>(value: &Value) -> [u8; N] {
 ///
 /// When the value is not an unsigned integer.
 pub fn uint(value: &Value) -> u64 {
-    value.as_u64().unwrap_or_else(|| panic!("not an unsigned integer: {value}"))
+    value
+        .as_u64()
+        .unwrap_or_else(|| panic!("not an unsigned integer: {value}"))
 }
 
 /// A string field.
@@ -65,5 +69,7 @@ pub fn uint(value: &Value) -> u64 {
 ///
 /// When the value is not a string.
 pub fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or_else(|| panic!("not a string: {value}"))
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("not a string: {value}"))
 }

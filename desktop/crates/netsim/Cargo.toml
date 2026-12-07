@@ -1,0 +1,20 @@
+[package]
+name = "hive-desktop-netsim"
+description = "The network simulator of ladder.md section 7: two endpoints joined by emulated links (str0m-netem plus blackouts), in virtual time, with the three profiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-rtc.workspace = true
+hive-desktop-wire.workspace = true
+str0m-netem.workspace = true
+
+[dev-dependencies]
+hive-desktop-client = { workspace = true, features = ["insecure-dev"] }
+hive-desktop-keys.workspace = true
+hive-desktop-test-agent = { workspace = true, default-features = false, features = ["insecure-dev"] }
+
+[lints]
+workspace = true

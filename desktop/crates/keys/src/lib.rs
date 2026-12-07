@@ -15,9 +15,9 @@
 #![forbid(unsafe_code)]
 
 use hive_desktop_seal::{Key, SessionKeys};
+use hive_desktop_wire::VERSION;
 use hive_desktop_wire::limits::{FINGERPRINT_LEN, NONCE_LEN, POINT_LEN, RAW_SIGNATURE_LEN};
 use hive_desktop_wire::signoff::Intent;
-use hive_desktop_wire::VERSION;
 use hmac::{Hmac, KeyInit, Mac};
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
@@ -177,7 +177,9 @@ impl Ephemeral {
 
     /// A key pair from fixed bytes: for test vectors only.
     pub fn from_bytes(bytes: &[u8; 32]) -> Result<Ephemeral, Error> {
-        SecretKey::from_slice(bytes).map(|secret| Ephemeral { secret }).map_err(|_| Error::Scalar)
+        SecretKey::from_slice(bytes)
+            .map(|secret| Ephemeral { secret })
+            .map_err(|_| Error::Scalar)
     }
 
     /// The public half, uncompressed.
@@ -188,8 +190,7 @@ impl Ephemeral {
     /// The ECDH shared secret with the other side's public key: the X coordinate.
     pub fn shared_secret(&self, peer: &[u8; POINT_LEN]) -> Result<Zeroizing<[u8; 32]>, Error> {
         let peer = public_key(peer)?;
-        let shared =
-            p256::ecdh::diffie_hellman(self.secret.to_nonzero_scalar(), peer.as_affine());
+        let shared = p256::ecdh::diffie_hellman(self.secret.to_nonzero_scalar(), peer.as_affine());
         let mut out = Zeroizing::new([0u8; 32]);
         out.copy_from_slice(shared.raw_secret_bytes());
         Ok(out)
@@ -216,7 +217,8 @@ pub fn derive_key(shared: &[u8; 32], th: &[u8; 32], name: &str) -> Key {
     info.extend_from_slice(name.as_bytes());
     let mut okm = Zeroizing::new([0u8; 32]);
     // 32 bytes is far below HKDF-SHA-256's limit of 8160, so expand cannot fail.
-    hk.expand(&info, okm.as_mut_slice()).unwrap_or_else(|_| unreachable!("32 <= 8160"));
+    hk.expand(&info, okm.as_mut_slice())
+        .unwrap_or_else(|_| unreachable!("32 <= 8160"));
     Key::new(*okm)
 }
 
@@ -243,12 +245,16 @@ impl IdentityKey {
     /// A new random identity.
     pub fn generate() -> Result<IdentityKey, Error> {
         let e = Ephemeral::generate()?;
-        Ok(IdentityKey { key: SigningKey::from(e.secret) })
+        Ok(IdentityKey {
+            key: SigningKey::from(e.secret),
+        })
     }
 
     /// The identity from its 32 private bytes.
     pub fn from_bytes(bytes: &[u8; 32]) -> Result<IdentityKey, Error> {
-        SigningKey::from_slice(bytes).map(|key| IdentityKey { key }).map_err(|_| Error::Scalar)
+        SigningKey::from_slice(bytes)
+            .map(|key| IdentityKey { key })
+            .map_err(|_| Error::Scalar)
     }
 
     /// The 32 private bytes, for writing the key file.
@@ -285,9 +291,15 @@ pub fn verify_identity(
     transcript: &Transcript,
     signature: &[u8; RAW_SIGNATURE_LEN],
 ) -> bool {
-    let Ok(key) = public_key(agent_identity) else { return false };
-    let Ok(signature) = Signature::from_slice(signature) else { return false };
-    VerifyingKey::from(key).verify(transcript.bytes(), &signature).is_ok()
+    let Ok(key) = public_key(agent_identity) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(signature) else {
+        return false;
+    };
+    VerifyingKey::from(key)
+        .verify(transcript.bytes(), &signature)
+        .is_ok()
 }
 
 // ---- later touches and enrolment (6.7, 6.8) ----------------------------------------------
@@ -333,7 +345,11 @@ fn hmac(key: &[u8; 32], parts: [&[u8]; 3]) -> [u8; 32] {
 
 /// The agent's proof to the desk:
 /// `HMAC-SHA-256(pairing_key, "hive-desktop/1 link" 00 || desk_nonce || agent_nonce)`.
-pub fn link_proof(pairing_key: &[u8; 32], desk_nonce: &[u8; 32], agent_nonce: &[u8; 32]) -> [u8; 32] {
+pub fn link_proof(
+    pairing_key: &[u8; 32],
+    desk_nonce: &[u8; 32],
+    agent_nonce: &[u8; 32],
+) -> [u8; 32] {
     hmac(pairing_key, [labels::LINK, desk_nonce, agent_nonce])
 }
 
@@ -350,5 +366,7 @@ pub fn link_ack_ok(
     agent_nonce: &[u8; 32],
     ack: &[u8; 32],
 ) -> bool {
-    link_ack(pairing_key, desk_nonce, agent_nonce).ct_eq(ack).into()
+    link_ack(pairing_key, desk_nonce, agent_nonce)
+        .ct_eq(ack)
+        .into()
 }

@@ -40,12 +40,20 @@ fn rung_changes(decisions: &[Decision]) -> Vec<(usize, Rung, u8)> {
 // 1. A steady link in the middle of each rung's band holds that rung.
 #[test]
 fn t1_a_steady_link_in_a_band_holds_its_rung() {
-    for (rung, fps) in [(Rung::Sharp, 60), (Rung::Standard, 30), (Rung::Light, 30), (Rung::Survival, 15)]
-    {
+    for (rung, fps) in [
+        (Rung::Sharp, 60),
+        (Rung::Standard, 30),
+        (Rung::Light, 30),
+        (Rung::Survival, 15),
+    ] {
         let (lo, hi) = rung.whole_screen_band();
         let mid = f64::from(lo + hi) / 2.0;
         // Standard's middle is its 30/60 threshold; sit just under it to hold 30.
-        let a = if rung == Rung::Standard { mid * 0.95 } else { mid };
+        let a = if rung == Rung::Standard {
+            mid * 0.95
+        } else {
+            mid
+        };
         let mut ladder = Ladder::new(Tuning::default());
         let d = run(&mut ladder, 600, |t| input(t, e_for(a)));
         // After settling (30 s), the rung never moves.
@@ -65,7 +73,11 @@ fn t2_a_collapse_reaches_survival_in_two_ticks() {
     assert_eq!(d.last().unwrap().rung, Rung::Sharp);
     let after = run(&mut ladder, 4, |t| input(60_000 + t, 1_000));
     assert_eq!(after[0].rung, Rung::Sharp, "one short tick is not enough");
-    assert_eq!(after[1].rung, Rung::Survival, "the second goes straight to 4");
+    assert_eq!(
+        after[1].rung,
+        Rung::Survival,
+        "the second goes straight to 4"
+    );
     let visited: Vec<Rung> = after.iter().map(|x| x.rung).collect();
     assert!(!visited.contains(&Rung::Standard) && !visited.contains(&Rung::Light));
 }
@@ -94,19 +106,32 @@ fn t3_a_recovering_link_climbs_one_step_at_a_time() {
     // Each step waits a full dwell of 10 ticks after the one before.
     let mut last = 0;
     for (i, _, _) in &steps {
-        assert!(*i >= last + 9, "step at tick {i} came {} ticks after the last", i - last);
+        assert!(
+            *i >= last + 9,
+            "step at tick {i} came {} ticks after the last",
+            i - last
+        );
         last = *i;
     }
     // And none happens within the hold (20 s) of the last step down.
     let last_down_ms = ladder_last_down(&low);
     for (i, _, _) in &steps {
         let at = 30_000 + *i as u64 * TICK;
-        assert!(at - last_down_ms >= 20_000, "step at {at} ms is inside the hold");
+        assert!(
+            at - last_down_ms >= 20_000,
+            "step at {at} ms is inside the hold"
+        );
     }
 }
 
 fn ladder_last_down(decisions: &[Decision]) -> u64 {
-    decisions.iter().enumerate().filter(|(_, d)| d.changed).map(|(i, _)| i as u64 * TICK).last().unwrap()
+    decisions
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, d)| d.changed)
+        .map(|(i, _)| i as u64 * TICK)
+        .unwrap()
 }
 
 // 4. A link that sits just under a rung's lower bound does not flicker: the growing
@@ -139,8 +164,14 @@ fn t4_a_marginal_link_does_not_flicker() {
         .collect();
     // The waits between ups grow: hold 20, 40, 80, 160, 160 s plus the dwell.
     let gaps: Vec<u64> = ups.windows(2).map(|w| w[1] - w[0]).collect();
-    assert!(gaps.windows(2).all(|g| g[1] >= g[0]), "gaps {gaps:?} should not shrink");
-    assert!(gaps.iter().any(|g| *g >= 160_000), "the hold reaches its cap: {gaps:?}");
+    assert!(
+        gaps.windows(2).all(|g| g[1] >= g[0]),
+        "gaps {gaps:?} should not shrink"
+    );
+    assert!(
+        gaps.iter().any(|g| *g >= 160_000),
+        "the hold reaches its cap: {gaps:?}"
+    );
     // With a fixed 20 s hold there would be about 13 ups in 5 minutes.
     assert!(ups.len() <= 6, "{} ups in 5 minutes: {ups:?}", ups.len());
 }
@@ -152,11 +183,24 @@ fn t5_the_start() {
     assert_eq!(ladder.rung(), Rung::Light);
     let d = run(&mut ladder, 10, |t| input(t, 50_000));
     assert_eq!((d[0].rung, d[0].fps), (Rung::Light, 30));
-    let first_sharp = d.iter().position(|x| x.rung == Rung::Sharp).expect("reaches Sharp");
-    assert!(first_sharp as u64 * TICK <= 3_000, "Sharp at {} ms", first_sharp as u64 * TICK);
+    let first_sharp = d
+        .iter()
+        .position(|x| x.rung == Rung::Sharp)
+        .expect("reaches Sharp");
+    assert!(
+        first_sharp as u64 * TICK <= 3_000,
+        "Sharp at {} ms",
+        first_sharp as u64 * TICK
+    );
     // Coming back starts one rung below the one it had.
-    assert_eq!(Ladder::resume(Tuning::default(), Rung::Sharp).rung(), Rung::Standard);
-    assert_eq!(Ladder::resume(Tuning::default(), Rung::Survival).rung(), Rung::Survival);
+    assert_eq!(
+        Ladder::resume(Tuning::default(), Rung::Sharp).rung(),
+        Rung::Standard
+    );
+    assert_eq!(
+        Ladder::resume(Tuning::default(), Rung::Survival).rung(),
+        Rung::Survival
+    );
 }
 
 // 6. A shared relay never goes above rung 2 or 30 frames/s, including when the path
@@ -166,17 +210,33 @@ fn t5_the_start() {
 #[test]
 fn t6_a_shared_relay_caps_at_standard_30() {
     let mut ladder = Ladder::new(Tuning::default());
-    let relay = |t, e| Input { path: Path::Relay, ..input(t, e) };
+    let relay = |t, e| Input {
+        path: Path::Relay,
+        ..input(t, e)
+    };
     let d = run(&mut ladder, 120, |t| relay(t, 50_000));
-    assert!(d.iter().all(|x| x.rung >= Rung::Standard && x.fps <= 30), "relay from the start");
-    assert!(d.iter().all(|x| x.desired_kbps == 10_000), "probe towards Standard's top");
+    assert!(
+        d.iter().all(|x| x.rung >= Rung::Standard && x.fps <= 30),
+        "relay from the start"
+    );
+    assert!(
+        d.iter().all(|x| x.desired_kbps == 10_000),
+        "probe towards Standard's top"
+    );
 
     // Direct, at Sharp, then the path becomes a relay.
     let mut ladder = Ladder::new(Tuning::default());
     let d = run(&mut ladder, 60, |t| input(t, 50_000));
-    assert_eq!((d.last().unwrap().rung, d.last().unwrap().fps), (Rung::Sharp, 60));
+    assert_eq!(
+        (d.last().unwrap().rung, d.last().unwrap().fps),
+        (Rung::Sharp, 60)
+    );
     let d = run(&mut ladder, 120, |t| relay(30_000 + t, 50_000));
-    assert_eq!((d[0].rung, d[0].fps), (Rung::Standard, 30), "clamped on the first tick");
+    assert_eq!(
+        (d[0].rung, d[0].fps),
+        (Rung::Standard, 30),
+        "clamped on the first tick"
+    );
     assert!(d.iter().all(|x| x.rung == Rung::Standard && x.fps == 30));
 
     // Lower bounds still take it down to 3 and 4.
@@ -207,7 +267,10 @@ fn t7_the_focus_region_scales_the_bands() {
     // A = 9 Mbit/s climbs to Sharp on the focus region (1.2 x lo = 8.0) but only to
     // Standard on the whole screen (lo 12).
     let mut on_focus = Ladder::new(Tuning::default());
-    let d = run(&mut on_focus, 200, |t| Input { view: focus, ..input(t, e_for(9_000.0)) });
+    let d = run(&mut on_focus, 200, |t| Input {
+        view: focus,
+        ..input(t, e_for(9_000.0))
+    });
     assert_eq!(d.last().unwrap().rung, Rung::Sharp);
     assert!(d.last().unwrap().target_kbps <= hi.floor() as u32);
     let mut whole = Ladder::new(Tuning::default());
@@ -224,7 +287,11 @@ fn t8_below_survival_the_frame_rate_falls_to_the_floor() {
         let d = ladder.tick(&input(10_000, e_for(a)));
         assert_eq!(d.rung, Rung::Survival);
         assert_eq!(d.fps, fps, "A = {a}");
-        assert!(f64::from(d.target_kbps) <= a + 1.0, "bitrate {} > A {a}", d.target_kbps);
+        assert!(
+            f64::from(d.target_kbps) <= a + 1.0,
+            "bitrate {} > A {a}",
+            d.target_kbps
+        );
     }
 }
 
@@ -234,7 +301,11 @@ fn t8_below_survival_the_frame_rate_falls_to_the_floor() {
 fn t9_wild_estimates_are_clamped() {
     let mut ladder = Ladder::new(Tuning::default());
     let d = ladder.tick(&input(0, 0));
-    assert!(d.target_kbps <= 85, "0 is read as 100 kbit/s: {}", d.target_kbps);
+    assert!(
+        d.target_kbps <= 85,
+        "0 is read as 100 kbit/s: {}",
+        d.target_kbps
+    );
     let mut ladder = Ladder::new(Tuning::default());
     let d = ladder.tick(&input(0, u32::MAX));
     assert!(d.target_kbps <= 85_000);
@@ -242,7 +313,16 @@ fn t9_wild_estimates_are_clamped() {
     // Flipping between nothing and everything on every tick never holds a condition for
     // two ticks in a row, so nothing moves.
     let mut ladder = Ladder::new(Tuning::default());
-    let d = run(&mut ladder, 600, |t| input(t, if (t / TICK) % 2 == 0 { 0 } else { u32::MAX }));
+    let d = run(&mut ladder, 600, |t| {
+        input(
+            t,
+            if (t / TICK).is_multiple_of(2) {
+                0
+            } else {
+                u32::MAX
+            },
+        )
+    });
     assert!(d.iter().all(|x| !x.changed), "{:?}", rung_changes(&d));
 
     // Random values: every step still obeys dwell (after the start) and hold.
@@ -271,12 +351,26 @@ fn t10_a_full_queue_steps_down_at_once() {
     let mut ladder = Ladder::new(Tuning::default());
     // Reach Standard at 60 on a link between Standard's midpoint and Sharp.
     let d = run(&mut ladder, 100, |t| input(t, e_for(11_000.0)));
-    assert_eq!((d.last().unwrap().rung, d.last().unwrap().fps), (Rung::Standard, 60));
-    let queued = |t| Input { queue_ms: 400, ..input(t, e_for(11_000.0)) };
+    assert_eq!(
+        (d.last().unwrap().rung, d.last().unwrap().fps),
+        (Rung::Standard, 60)
+    );
+    let queued = |t| Input {
+        queue_ms: 400,
+        ..input(t, e_for(11_000.0))
+    };
     let d = ladder.tick(&queued(50_000));
-    assert_eq!((d.rung, d.fps), (Rung::Standard, 30), "the frame rate goes first");
+    assert_eq!(
+        (d.rung, d.fps),
+        (Rung::Standard, 30),
+        "the frame rate goes first"
+    );
     let d = ladder.tick(&queued(50_500));
-    assert_eq!((d.rung, d.fps), (Rung::Light, 30), "then the picture shrinks");
+    assert_eq!(
+        (d.rung, d.fps),
+        (Rung::Light, 30),
+        "then the picture shrinks"
+    );
     assert!(d.size_changed);
     let d = ladder.tick(&queued(51_000));
     assert_eq!(d.rung, Rung::Survival);
@@ -287,11 +381,17 @@ fn t10_a_full_queue_steps_down_at_once() {
     let mut ladder = Ladder::new(Tuning::default());
     let d = run(&mut ladder, 60, |t| input(t, 50_000));
     assert_eq!(d.last().unwrap().rung, Rung::Sharp);
-    let d = ladder.tick(&Input { queue_ms: 251, ..input(30_000, 50_000) });
+    let d = ladder.tick(&Input {
+        queue_ms: 251,
+        ..input(30_000, 50_000)
+    });
     assert_eq!((d.rung, d.fps), (Rung::Standard, 30));
     // Exactly 250 ms is not over the limit.
     let mut ladder = Ladder::new(Tuning::default());
-    let d = ladder.tick(&Input { queue_ms: 250, ..input(0, 3_000) });
+    let d = ladder.tick(&Input {
+        queue_ms: 250,
+        ..input(0, 3_000)
+    });
     assert!(!d.changed);
 }
 
@@ -306,9 +406,16 @@ fn sizes_are_even_and_the_decode_limit_is_a_ceiling() {
     let max = Some(2580 * 1080);
     assert_eq!(Ladder::ceiling(Path::Direct, WHOLE, max), Rung::Standard);
     let mut ladder = Ladder::new(Tuning::default());
-    let d = run(&mut ladder, 200, |t| Input { max_decode_pixels: max, ..input(t, 50_000) });
+    let d = run(&mut ladder, 200, |t| Input {
+        max_decode_pixels: max,
+        ..input(t, 50_000)
+    });
     assert!(d.iter().all(|x| x.rung >= Rung::Standard));
-    assert_eq!(d.last().unwrap().fps, 60, "Standard at 60 is allowed off a relay");
+    assert_eq!(
+        d.last().unwrap().fps,
+        60,
+        "Standard at 60 is allowed off a relay"
+    );
 }
 
 #[test]
