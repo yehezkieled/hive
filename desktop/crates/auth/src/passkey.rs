@@ -156,11 +156,6 @@ impl Site {
         Site::new(origin, host)
     }
 
-    /// The origin, as the page's `location.origin` gives it.
-    pub fn origin(&self) -> &str {
-        &self.origin
-    }
-
     /// The host name: the passkey's RP ID.
     pub fn rp_id(&self) -> &str {
         &self.rp_id

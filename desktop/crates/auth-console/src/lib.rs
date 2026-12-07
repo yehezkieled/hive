@@ -68,7 +68,7 @@ impl<W: Write> LineConsole<W> {
     }
 
     /// Throws away every line typed so far.
-    pub fn discard_typed_ahead(&mut self) {
+    fn discard_typed_ahead(&mut self) {
         while let Ok(_line) = self.lines.try_recv() {}
     }
 

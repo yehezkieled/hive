@@ -147,11 +147,6 @@ impl TouchFailures {
         self.0 = self.0.saturating_add(1);
         self.0 >= limits::FAILED_TOUCHES
     }
-
-    /// How many have failed.
-    pub fn count(self) -> u8 {
-        self.0
-    }
 }
 
 #[cfg(test)]
@@ -254,6 +249,6 @@ mod tests {
         assert!(!f.fail());
         assert!(!f.fail());
         assert!(f.fail());
-        assert_eq!(f.count(), 3);
+        assert!(f.fail(), "and every one after it");
     }
 }

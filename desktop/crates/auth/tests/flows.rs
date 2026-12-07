@@ -188,7 +188,6 @@ fn only_yes_stores_the_device() {
         let prompt = e
             .on_answer(t0, &site(), &mut devices, &prove(&mut pk))
             .unwrap();
-        assert!(e.is_confirming());
         let mut console = Scripted {
             answer,
             shown: Vec::new(),

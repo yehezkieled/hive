@@ -279,11 +279,6 @@ impl Enrolment {
         }
     }
 
-    /// The device being enrolled.
-    pub fn candidate(&self) -> &Candidate {
-        &self.candidate
-    }
-
     /// `ENROL_KEY`: a new passkey. Returns the prove nonce for `ENROL_PROVE`, which the
     /// caller makes fresh and random (`prove_nonce`).
     pub fn on_enrol_key(
@@ -415,11 +410,6 @@ impl Enrolment {
             enrolled: enrolled_at,
         })?;
         Ok(matches!(added, Added::New | Added::Already))
-    }
-
-    /// Whether the exchange is waiting for the console.
-    pub fn is_confirming(&self) -> bool {
-        matches!(self.step, Step::Confirming(_))
     }
 }
 
