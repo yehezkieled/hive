@@ -359,17 +359,21 @@ was `armed`, `enrol`, `live` or `ending`.
 **`status.json`**, at most 1024 bytes, replaced in one step on every change:
 
 ```json
-{"v":1,"state":"live","since":1796600000,"session":"<32 hex>","device":"iPad Pro",
- "path":"direct","ends":1796603600,"fault":"","version":"0.1.0"}
+{"v":1,"state":"live","since":1796600000,"ends":1796603600,"fault":"",
+ "version":"0.1.0"}
 ```
 
 | Key | Values |
 |---|---|
+| `v` | `1` |
 | `state` | `off`, `idle`, `armed`, `enrol`, `live`, `ending`, `fault` |
 | `since` | When the state began, Unix seconds |
-| `session`, `device`, `path`, `ends` | Present in `live` and `ending`. `path` is `direct`, `relayed`, `peer-relay` or `unknown`. `device` is the enrolled device's label. |
+| `ends` | Present in `live` and `ending`; the session end time, Unix seconds |
 | `fault` | A fixed word from [section 12.3](#123-fault-words), or empty |
 | `version` | The agent's version |
+
+The file says nothing about which device is connected, which session it is or which
+path it takes; those details are in the audit log.
 
 The desk treats a missing file, a file it cannot parse, an unknown key or an unknown
 value as **Unknown**, never as fine. Together with an unraised `sc.exe query HiveDesktop`
@@ -381,9 +385,10 @@ status behind.
 The desk puts it into the Desktop page so the client can check the agent's signature at
 sign-off.
 
-The desk sends a push alert when `state` becomes `live` with a session id it has not
-alerted for ("Desktop opened from *device*") and when that session leaves `live`
-("Desktop closed").
+The desk sends a push alert when `state` becomes `live` with a `since` it has not alerted
+for, and when that state leaves `live`. The desk takes the device's label for the alert
+text, and the session id and path where it shows them, from the audit log's
+`session-start` and `session-resume` lines, which it can read as the captain's account.
 
 ## 6. Sign-off
 
@@ -977,10 +982,11 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 | `C:\ProgramData\HiveDesktop\secret\` | The agent identity private key | SYSTEM | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account |
 | `C:\ProgramData\HiveDesktop\public\` | `status.json`, `identity.pub` | SYSTEM, administrators | Everyone |
-| `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | Everyone |
+| `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account or any other account |
 
-The audit log is readable so the Desktop tab can show its last lines; it never holds a
-keystroke, clipboard text or anything from the screen ([section 12](#12-audit)).
+The audit log is readable by the captain's account so the desk, which runs as him, can
+show its last lines; it never holds a keystroke, clipboard text or anything from the
+screen ([section 12](#12-audit)).
 
 ### 10.4 Pipes
 
@@ -1249,5 +1255,5 @@ names the two largest and points here for the rest.
 | 3 | "The agent asks Tailscale on Windows who owns it" (9.3) | The supervisor builds the allowlist from Tailscale; OS filters enforce it bidirectionally, the net helper drops disallowed source addresses as a second layer, and the supervisor checks the address hint with its own allowlist and Tailscale | The operating system blocks unallowed peers before the helper; a helper-reported address is never authorization evidence. |
 | 4 | Passkey check with `p256`, `sha2`, `ciborium` (5.1) | No CBOR: the public key comes from `getPublicKey()` and is proved by an assertion; the client data is checked without a JSON parser | Fewer parsers in a SYSTEM process. |
 | 5 | Sessions are "extended by one touch" (D6) | One **passkey** touch | The plan says "tap" for the screen and "touch" for the passkey throughout. A tap would let anyone holding the unlocked iPad extend. |
-| 6 | The agent's log is "administrators-only", and "the Desktop tab shows the agent's last entries" (9.7) | Only SYSTEM and administrators can write the log; every account on the PC can read it | The desk runs as the captain and has to read the log to show it. The log holds the events of [section 12](#12-audit) and never a keystroke, text or picture. |
+| 6 | The agent's log is "administrators-only", and "the Desktop tab shows the agent's last entries" (9.7) | Only SYSTEM and administrators can write the log; SYSTEM, administrators and the captain's account can read it | The desk runs as the captain and has to read the log to show it; no other account can read it. The log holds the events of [section 12](#12-audit) and never a keystroke, text or picture. |
 | 7 | The net helper passes "small fixed-size input messages" to the session helper, which "checks again" (3.2, 9.5) | The supervisor opens every sealed message and passes input on to the session helper | One holder of the session keys. A session helper that has to be started again (sign-out, a crash) does not break the connection, and no counter is ever used twice with one key. |

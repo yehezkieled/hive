@@ -74,7 +74,9 @@ In short:
 3. Packets from devices that are not enrolled are dropped before they are read.
 4. The passkey check needs no CBOR and no JSON parser.
 5. "Extended by one touch" means a passkey touch, not a tap.
-6. The agent's log can be read, but not written, by every account on the PC.
+6. The plan's administrators-only log is readable by SYSTEM, administrators and the
+   captain's account so the desk can show it; only SYSTEM and administrators can write
+   it. No other account can read it.
 7. Input reaches the session helper from the supervisor, not from the net helper.
 
 ## The vectors
