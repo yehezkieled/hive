@@ -1,0 +1,634 @@
+{
+  "about": "Test vectors for docs/desktop/protocol.md, version 1. Built by tests/desktop_protocol/make_vectors.py; do not edit by hand. All binary values are hex. The keys are test keys derived from the seeds shown: never use them.",
+  "version": 1,
+  "config": {
+    "origin": "https://desk.example.ts.net:8446",
+    "rp_id": "desk.example.ts.net"
+  },
+  "keys": {
+    "agent_identity": {
+      "seed": "hive-desktop test key: agent identity",
+      "private": "6de187ce6fa8ab11dbf93f3fd05ffc6f21231047b494affc49f3cec265dfe3c6",
+      "public": "04c4d210c8d99f5818a056867af8408736874e070903b4753d875a001c9f7bf00cfd3625235a439826dba7fb0e357bd55afd45c9ef9fbaaff079af208db3be3a7e"
+    },
+    "client_ephemeral": {
+      "seed": "hive-desktop test key: client ephemeral",
+      "private": "adf43f4907e8d78f5fdb7a09211dbf3fe70898ab124bd974ce1bbfde4b4ab381",
+      "public": "04a2a36b989801a8953fbfee7712083c82e1734f45db73fac46665306df3e373acb7fa5b9dbf4db0296c7fa18eff8c8f1cd2c4d0d81f3760c0e10c5663002f8c50"
+    },
+    "server_ephemeral": {
+      "seed": "hive-desktop test key: server eph",
+      "private": "9bd196e75a98d7787a539e161c2fa99543fdc0ebfe1f5712ea3d58eaf085c943",
+      "public": "04ad689996c6b2e197859ee08d13e8206286f33d7640f690d438ae86c78aec6c027f6ba64375a64a3531d7acfe86c55e8d6353e5fe94fab2500f1872fa48442b5d"
+    },
+    "passkey": {
+      "seed": "hive-desktop test key: passkey",
+      "private": "fa183d2d63d6558ed813c29da105505669f018c75eeea5d1b70b207f97ec3bea",
+      "public": "04c5024463a6de1990cd9cde1fd3bad592eb805d3bc9d98cff0d474339073d9c50f100173f8bcd2adef23a97205d821b5570b466992347c429bd87a4d1162324f4"
+    }
+  },
+  "signoff": {
+    "intent": 1,
+    "client_nonce": "cb164e23a4241905e0974f3d08ab33bfe96864a3ac9c673f9827fb79d1beaa04",
+    "server_nonce": "cc486286882eed286442044f620f9c4f79c5d143028f74828eafc145aa976e6e",
+    "origin_hash": "828ccc555f9f496eaa760ed22841eed1aa920f97c67bd3f5a844118273e930e8",
+    "transcript": "686976652d6465736b746f702f31207369676e6f6666000101cb164e23a4241905e0974f3d08ab33bfe96864a3ac9c673f9827fb79d1beaa0404a2a36b989801a8953fbfee7712083c82e1734f45db73fac46665306df3e373acb7fa5b9dbf4db0296c7fa18eff8c8f1cd2c4d0d81f3760c0e10c5663002f8c50cc486286882eed286442044f620f9c4f79c5d143028f74828eafc145aa976e6e04ad689996c6b2e197859ee08d13e8206286f33d7640f690d438ae86c78aec6c027f6ba64375a64a3531d7acfe86c55e8d6353e5fe94fab2500f1872fa48442b5d04c4d210c8d99f5818a056867af8408736874e070903b4753d875a001c9f7bf00cfd3625235a439826dba7fb0e357bd55afd45c9ef9fbaaff079af208db3be3a7e828ccc555f9f496eaa760ed22841eed1aa920f97c67bd3f5a844118273e930e8",
+    "th": "c62608e6f6c8679874d2eea0608ec780f20b0a17e63deb928d1bff51b59bbd67",
+    "identity_sig": "a1a3daf262adc14470df0ed1da196fabbd5c5470bd03f8241d1a3014d7d1ca51e1a849005528451963be8ba2ff69909546979fe47d63b10ab28804d478d61493",
+    "webauthn_challenge": "xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc",
+    "hello": "010101cb164e23a4241905e0974f3d08ab33bfe96864a3ac9c673f9827fb79d1beaa0404a2a36b989801a8953fbfee7712083c82e1734f45db73fac46665306df3e373acb7fa5b9dbf4db0296c7fa18eff8c8f1cd2c4d0d81f3760c0e10c5663002f8c50",
+    "challenge": "0201cc486286882eed286442044f620f9c4f79c5d143028f74828eafc145aa976e6e04ad689996c6b2e197859ee08d13e8206286f33d7640f690d438ae86c78aec6c027f6ba64375a64a3531d7acfe86c55e8d6353e5fe94fab2500f1872fa48442b5da1a3daf262adc14470df0ed1da196fabbd5c5470bd03f8241d1a3014d7d1ca51e1a849005528451963be8ba2ff69909546979fe47d63b10ab28804d478d614930114e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+    "assertion": {
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30440220163a51ec79d10212aa1283858f245ac54346f7675a4de4ce9a9a5e6f8933ddd5022041e1a01b35b63fcf828e185eb6a6e3e97ed52cbcb0ff261128d46b0e5261d2e0"
+    },
+    "assert": "0314e0fa8f8d8400e195456d3546a5b33ddeb04d72b600252b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d0000000000917b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2278695949357662495a35683030753667594937486750494c4368666d506575536a52765f55625762765763222c226f726967696e223a2268747470733a2f2f6465736b2e6578616d706c652e74732e6e65743a38343436222c2263726f73734f726967696e223a66616c73657d4630440220163a51ec79d10212aa1283858f245ac54346f7675a4de4ce9a9a5e6f8933ddd5022041e1a01b35b63fcf828e185eb6a6e3e97ed52cbcb0ff261128d46b0e5261d2e0",
+    "shared_secret": "942d8cd49f9c133529f9b174c8d5bad0de378a80da96e5356dbe7468896ccb89",
+    "keys": {
+      "auth c2s": "d3d63b55c17ed5508cd5f68eb955f6817fea79eb00150b83bdbad94828de7a5c",
+      "auth s2c": "4c49544f6c33a6a87818c530a257a1e0c055611951a67ffeae057155db18ea20",
+      "ctl c2s": "fdd6d660d9222b6bec6723c1a91548a584ef008df8687392916a58e7376a3ca5",
+      "ctl s2c": "7c85c5132ec79bdf891f07b8f34bdeecdb5a7c67b1180cc8f0aa8661196f283b",
+      "ptr c2s": "df66eaaf0618f7f98f29068980e412d5c35bd22d2984b455d0c9cc5bff9d94e8"
+    }
+  },
+  "refused_assertions": [
+    {
+      "name": "wrong challenge",
+      "why": "client-data",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"A73LytPCmGeOCb7BXkd2TDZDdXC84lFEUTUU3WjwL9o\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "3044022077d05f5a37d39d21c37e1fccd16152568717b93d822ffdb26c6e645d932257080220074a90e52cc9843614cf7ae6560226731016728eac55d9fe56f3f25f8e1d602e"
+    },
+    {
+      "name": "wrong origin",
+      "why": "client-data",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:9999\",\"crossOrigin\":false}",
+      "signature": "3045022100dd99cba44fe28d6a70673c5caa5ca8d6699c4126c18b1e941a47ffca8b214f2c022013ab870d3b02c07fe7609665ab8122a886da323934f36bd3f4547c7deaf16d07"
+    },
+    {
+      "name": "registration, not sign-in",
+      "why": "client-data",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.create\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30450221009e156ef163aafbb7137f5d028babb1743570eb0a29a6851179e2aec9a1a7ab58022065e651e8c738da59c042cead94602bbaad29c0f29aff03953205272f9c9850c8"
+    },
+    {
+      "name": "cross-origin frame",
+      "why": "client-data",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":true}",
+      "signature": "30440220024a626e390cd581a1e09861e10a7cbab72b6d0648940ce6590217c73a3b52f402202251a46e0a8d52b896def70958f96e911c65d48716c4c55caf45ad19ceefaec7"
+    },
+    {
+      "name": "prefix that stops mid-word",
+      "why": "client-data",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":falsex\"}",
+      "signature": "304502204042828895f3c4dfd28b04bbee6e34734d0cc76503d205c1de7ddb4c04f8c461022100b29657a96809dd3ad478e991bad9520797c5691f4840e41d579ffcf39a47048d"
+    },
+    {
+      "name": "another site's passkey",
+      "why": "rp-id",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "9c180de0cd699ee78897c47cfdb3e7ee1d75906e31b7746a4747dea5369098371d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30450221008669215723b95447d33a93fdb1324d048d8068572476efeb70a4bd009dbd7bd002207fc7915475e07773ef712c836a6e4e5c549b2b8344d2f6de80b10e5151491472"
+    },
+    {
+      "name": "user not present",
+      "why": "not-present",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d0400000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "3045022100a4d8c791b9b4600291fc87e2794baee22944fef0d311b05e3b64bfb698979adb022030f492a753dd3c9b0472cc45fdd72d9154cf843ffbe691bb80867cb651fd7078"
+    },
+    {
+      "name": "no Face ID, Touch ID or passcode",
+      "why": "not-verified",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d0100000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "304402207539eec598a52e37c17457a452650f52d612a56d9bdb024dbf46e469ea5646ac02204747963c729ffa5ef38c3b7cff28ca7675e6f92d8f4f05a362ba73de967ee0dc"
+    },
+    {
+      "name": "backed up but not backup-eligible",
+      "why": "backup-flags",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1500000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30450221008a9c749fb19b2a0f178a7d1692a10b9907fc6370a5d08b5293da8fd83b6881fb02201bc229b0dd45ebcfe79140781c63bcb6596740c2763fec600d5d687a6150e53f"
+    },
+    {
+      "name": "signed by another key",
+      "why": "signature",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "3045022100ac0d7e758f686d6337b181e6a5e2fda07b206919c48882c20338b7bc447ff526022057c5eb28bfeca779ce131ab69db261a47a487297665d29665bc9eb64a6af829d"
+    },
+    {
+      "name": "authenticator data cut short",
+      "why": "authenticator-data",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "000000000000000000000000000000000000000000000000000000000000000000000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30440220685bfa1a27f5d3ae2c64670485031c8a1d6c594efc43971ebd27d4854e20ddca0220726c4168b20ab2542203866c97f7cc4ddbcfc375be41a2e877ce81862cb64407"
+    },
+    {
+      "name": "counter did not move forward",
+      "why": "counter",
+      "stored_sign_count": 5,
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000005",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"xiYI5vbIZ5h00u6gYI7HgPILChfmPeuSjRv_UbWbvWc\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "304602210086919bdfcb9983ebccfbd4ab43f04433ebadace770c04bd7abf0d402edea9bf002210082a7e096d8ddef927aad3ae35d85dac139c832b298ae1b2fa798cfb34537a8e8"
+    }
+  ],
+  "touch": {
+    "purpose": 2,
+    "touch_nonce": "9a0b920162efb67e7be7de7661b497cec9529ae08c37a71673243ebac7840c56",
+    "challenge": "8583b98209b65bef87613dbaffa020b60cda235ad0045c9d25475d4fe46a4571",
+    "assertion": {
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"hYO5ggm2W--HYT26_6AgtgzaI1rQBFydJUddT-RqRXE\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "3045022100aa7741aa778096e93d60633d473d529aee0676fe337769ca73235a4b386aa80402205c3f748b48c26557d5c0521b6402328214e5718d80f25451c0c17f285ee8e832"
+    },
+    "touch_assert": "1214e0fa8f8d8400e195456d3546a5b33ddeb04d72b600252b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d0000000000917b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2268594f3567676d32572d2d48595432365f36416774677a6149317251424679644a556464542d5271525845222c226f726967696e223a2268747470733a2f2f6465736b2e6578616d706c652e74732e6e65743a38343436222c2263726f73734f726967696e223a66616c73657d473045022100aa7741aa778096e93d60633d473d529aee0676fe337769ca73235a4b386aa80402205c3f748b48c26557d5c0521b6402328214e5718d80f25451c0c17f285ee8e832"
+  },
+  "enrol": {
+    "note": "th is reused from the sign-off above only to keep the file short",
+    "enrol_key": "0514e0fa8f8d8400e195456d3546a5b33ddeb04d72b604c5024463a6de1990cd9cde1fd3bad592eb805d3bc9d98cff0d474339073d9c50f100173f8bcd2adef23a97205d821b5570b466992347c429bd87a4d1162324f4",
+    "prove_nonce": "731e38bfe98c92137fbb67da3c211ea0a69fbc6a6ca284f8a451b2a9f1b65e42",
+    "enrol_prove": "06731e38bfe98c92137fbb67da3c211ea0a69fbc6a6ca284f8a451b2a9f1b65e42",
+    "prove_challenge": "91addf0430410b9f108899875984380f22a5219b821ed34d5d617b8dbdc5205b",
+    "assertion": {
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"ka3fBDBBC58QiJmHWYQ4DyKlIZuCHtNNXWF7jb3FIFs\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "3046022100f59255695a6651a7b4d3d4ed46c019be53f404bca8105390eee1f6778b07d83f022100f39392dcbc1966b19bd35f44179449e5f3271c783a297b60807e560172b03e44"
+    },
+    "fingerprint": "4A90-4520-EAAF-0554-2AE9",
+    "enrol_wait": "264a904520eaaf05542ae9"
+  },
+  "sealed": [
+    {
+      "key": "auth c2s",
+      "counter": 0,
+      "plaintext": "10",
+      "frame": "000000000000000058583eed9026f79bf803da78d77f2a7a95"
+    },
+    {
+      "key": "auth s2c",
+      "counter": 0,
+      "plaintext": "2403",
+      "frame": "00000000000000001ab8b81e410736b64e38733396b6a901d75c"
+    },
+    {
+      "key": "ctl c2s",
+      "counter": 0,
+      "plaintext": "300007011e",
+      "frame": "000000000000000056bb77a80d712819c857a5dcbf635d6d80ac988b9d"
+    },
+    {
+      "key": "ctl c2s",
+      "counter": 1,
+      "plaintext": "300007001e",
+      "frame": "00000000000000015887d74a0e0c1f194d553342303203fc3acc2550d3"
+    },
+    {
+      "key": "ctl s2c",
+      "counter": 41,
+      "plaintext": "52000301",
+      "frame": "0000000000000029f3798335595f229b26fc91c385f4c35d52935129"
+    },
+    {
+      "key": "ptr c2s",
+      "counter": 300,
+      "plaintext": "400007ffff0000",
+      "frame": "000000000000012c4f69fad962a5d895241f26fb43c8f23d80cfe269371c0a"
+    }
+  ],
+  "messages": [
+    {
+      "name": "KEY",
+      "channel": "ctl c2s",
+      "fields": {
+        "gen": 7,
+        "scancode": 30,
+        "down": true,
+        "extended": false
+      },
+      "bytes": "300007011e"
+    },
+    {
+      "name": "KEY",
+      "channel": "ctl c2s",
+      "fields": {
+        "gen": 7,
+        "scancode": 75,
+        "down": false,
+        "extended": true
+      },
+      "bytes": "300007024b"
+    },
+    {
+      "name": "BUTTON",
+      "channel": "ctl c2s",
+      "fields": {
+        "gen": 7,
+        "button": 0,
+        "down": true,
+        "x": 32768,
+        "y": 16384
+      },
+      "bytes": "310007000180004000"
+    },
+    {
+      "name": "WHEEL",
+      "channel": "ctl c2s",
+      "fields": {
+        "gen": 7,
+        "dx": 0,
+        "dy": -120,
+        "x": 100,
+        "y": 65535
+      },
+      "bytes": "3200070000ff880064ffff"
+    },
+    {
+      "name": "TOUCH",
+      "channel": "ctl c2s",
+      "fields": {
+        "gen": 7,
+        "phase": 0,
+        "contact": 1,
+        "x": 0,
+        "y": 65535
+      },
+      "bytes": "33000700010000ffff"
+    },
+    {
+      "name": "TILE",
+      "channel": "ctl c2s",
+      "fields": {
+        "tile": 5,
+        "arg": 2
+      },
+      "bytes": "340502"
+    },
+    {
+      "name": "VIEW",
+      "channel": "ctl c2s",
+      "fields": {
+        "mode": 1
+      },
+      "bytes": "3501"
+    },
+    {
+      "name": "TEXT",
+      "channel": "ctl c2s",
+      "fields": {
+        "gen": 7,
+        "text": "héllo\n"
+      },
+      "bytes": "360007000768c3a96c6c6f0a"
+    },
+    {
+      "name": "RELEASE",
+      "channel": "ctl c2s",
+      "fields": {},
+      "bytes": "37"
+    },
+    {
+      "name": "MOVE",
+      "channel": "ptr c2s",
+      "fields": {
+        "gen": 7,
+        "x": 65535,
+        "y": 0
+      },
+      "bytes": "400007ffff0000"
+    },
+    {
+      "name": "TOUCH_MOVE",
+      "channel": "ptr c2s",
+      "fields": {
+        "gen": 7,
+        "contact": 1,
+        "x": 1,
+        "y": 2
+      },
+      "bytes": "4100070100010002"
+    },
+    {
+      "name": "KEEPALIVE",
+      "channel": "auth c2s",
+      "fields": {},
+      "bytes": "10"
+    },
+    {
+      "name": "TOUCH_REQ",
+      "channel": "auth c2s",
+      "fields": {
+        "purpose": 1
+      },
+      "bytes": "1101"
+    },
+    {
+      "name": "CLOSE",
+      "channel": "auth c2s",
+      "fields": {},
+      "bytes": "13"
+    },
+    {
+      "name": "SAS",
+      "channel": "auth c2s",
+      "fields": {},
+      "bytes": "15"
+    },
+    {
+      "name": "LINK_REPORT",
+      "channel": "auth c2s",
+      "fields": {
+        "seconds": 30,
+        "rtt_p50": 148,
+        "rtt_p95": 212,
+        "loss_permille": 12,
+        "kbps": 6200,
+        "fps": 30,
+        "rung": 2
+      },
+      "bytes": "141e009400d4000c000018381e02"
+    },
+    {
+      "name": "READY",
+      "channel": "auth s2c",
+      "fields": {
+        "session_id": "930dd1735fe22afb068e337a3c668e6d",
+        "state": 1,
+        "now_ms": 1796600000000,
+        "ends_ms": 1796603600000,
+        "secure_until_ms": 1796600300000,
+        "idle_s": 900,
+        "silence_s": 60,
+        "path": 1,
+        "label": "iPad Pro"
+      },
+      "bytes": "20930dd1735fe22afb068e337a3c668e6d01000001a24db46e00000001a24deb5c80000001a24db901e00384003c0108695061642050726f"
+    },
+    {
+      "name": "TOUCH_CHALLENGE",
+      "channel": "auth s2c",
+      "fields": {
+        "purpose": 2,
+        "touch_nonce": "9a0b920162efb67e7be7de7661b497cec9529ae08c37a71673243ebac7840c56"
+      },
+      "bytes": "21029a0b920162efb67e7be7de7661b497cec9529ae08c37a71673243ebac7840c56"
+    },
+    {
+      "name": "TOUCH_RESULT",
+      "channel": "auth s2c",
+      "fields": {
+        "purpose": 2,
+        "ok": true,
+        "ends_ms": 1796607200000,
+        "secure_until_ms": 1796603900000
+      },
+      "bytes": "220201000001a24e224b00000001a24deff060"
+    },
+    {
+      "name": "NOTICE",
+      "channel": "auth s2c",
+      "fields": {
+        "kind": 1,
+        "value": 300
+      },
+      "bytes": "2301000000000000012c"
+    },
+    {
+      "name": "END",
+      "channel": "auth s2c",
+      "fields": {
+        "reason": 3
+      },
+      "bytes": "2403"
+    },
+    {
+      "name": "OFF_DONE",
+      "channel": "auth s2c",
+      "fields": {},
+      "bytes": "25"
+    },
+    {
+      "name": "ENROL_DONE",
+      "channel": "auth s2c",
+      "fields": {
+        "ok": true
+      },
+      "bytes": "2701"
+    },
+    {
+      "name": "SCREEN",
+      "channel": "ctl s2c",
+      "fields": {
+        "gen": 7,
+        "desktop": 0,
+        "input_open": true,
+        "mode": 1,
+        "source": [
+          3440,
+          1440
+        ],
+        "view": [
+          760,
+          0,
+          1920,
+          1440
+        ],
+        "encoded": [
+          1440,
+          1080
+        ],
+        "rung": 2,
+        "fps": 30,
+        "caps": 13,
+        "layout": 67699721
+      },
+      "bytes": "5000070001010d7005a002f80000078005a005a00438021e000d04090409"
+    },
+    {
+      "name": "CURSOR_SHAPE",
+      "channel": "ctl s2c",
+      "fields": {
+        "shape": 3,
+        "hot_x": 0,
+        "hot_y": 1,
+        "width": 2,
+        "height": 2,
+        "rgba": "000102030405060708090a0b0c0d0e0f"
+      },
+      "bytes": "51000300010202000102030405060708090a0b0c0d0e0f"
+    },
+    {
+      "name": "CURSOR_USE",
+      "channel": "ctl s2c",
+      "fields": {
+        "shape": 3,
+        "visible": true
+      },
+      "bytes": "52000301"
+    },
+    {
+      "name": "TILE_RESULT",
+      "channel": "ctl s2c",
+      "fields": {
+        "tile": 5,
+        "arg": 2,
+        "result": 0
+      },
+      "bytes": "53050200"
+    },
+    {
+      "name": "APPS",
+      "channel": "ctl s2c",
+      "fields": {
+        "labels": [
+          "Notepad",
+          "Visual Studio Code"
+        ]
+      },
+      "bytes": "5402074e6f74657061641256697375616c2053747564696f20436f6465"
+    }
+  ],
+  "positions": [
+    {
+      "x": 0,
+      "y": 0,
+      "view": [
+        0,
+        0,
+        3440,
+        1440
+      ],
+      "pixel": [
+        0,
+        0
+      ]
+    },
+    {
+      "x": 65535,
+      "y": 65535,
+      "view": [
+        0,
+        0,
+        3440,
+        1440
+      ],
+      "pixel": [
+        3439,
+        1439
+      ]
+    },
+    {
+      "x": 32768,
+      "y": 32768,
+      "view": [
+        0,
+        0,
+        3440,
+        1440
+      ],
+      "pixel": [
+        1720,
+        720
+      ]
+    },
+    {
+      "x": 1,
+      "y": 65534,
+      "view": [
+        0,
+        0,
+        3440,
+        1440
+      ],
+      "pixel": [
+        0,
+        1439
+      ]
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "view": [
+        760,
+        0,
+        1920,
+        1440
+      ],
+      "pixel": [
+        760,
+        0
+      ]
+    },
+    {
+      "x": 65535,
+      "y": 65535,
+      "view": [
+        760,
+        0,
+        1920,
+        1440
+      ],
+      "pixel": [
+        2679,
+        1439
+      ]
+    },
+    {
+      "x": 32768,
+      "y": 32768,
+      "view": [
+        760,
+        0,
+        1920,
+        1440
+      ],
+      "pixel": [
+        1720,
+        720
+      ]
+    },
+    {
+      "x": 1,
+      "y": 65534,
+      "view": [
+        760,
+        0,
+        1920,
+        1440
+      ],
+      "pixel": [
+        760,
+        1439
+      ]
+    }
+  ],
+  "link": {
+    "pairing_key": "b43d2b029ecda2ff9f854076e099cec94bdf2ef88ed8e7563ad4cca9183ed80e",
+    "desk_nonce": "59ec7d81c8a04d8acbd8f2658d99ce1862ef9f3f2e63e289a724d1d78c1a5d83",
+    "agent_nonce": "93e3f868c06fe9f4469e46d4d97f47d62d03b67879042d83cafdba4a90b354d7",
+    "proof": "beac0507ec2c343a7f60994d1520051cf152f6953ebf70cf735a3ab07e146728",
+    "ack": "99d346fb76b5013fbe13da4b2a01cc61a1af4c6325027843c147fa0f513d1f7a"
+  }
+}
