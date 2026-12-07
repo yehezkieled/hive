@@ -62,8 +62,10 @@ then run `rustfmt` on the output and put the header's notice back on top.
 6.8 step 6). Its line reader with a deadline is portable and tested on Linux; the
 Windows part only refuses to ask unless the process is elevated and its input is a real
 console, and flushes the console's input before each question. Each question shows a fresh
-code and only that code typed back enrols, so nothing typed ahead can answer. Check it with
-`cargo clippy -p hive-desktop-auth-console --all-targets --target x86_64-pc-windows-msvc`.
+code and only that code typed back answers yes, so nothing typed ahead can answer. The
+console says "Enrolled." only when its caller reports that the device is stored. CI does
+not build the Windows part; check it with
+`cargo clippy -p hive-desktop-auth-console --all-targets --target x86_64-pc-windows-msvc -- -D warnings`.
 
 The Windows program is cross-built on this host from WSL with
 [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.
