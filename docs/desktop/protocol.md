@@ -107,12 +107,12 @@ The supervisor is always in exactly one state. It publishes the state in the sta
 | State | Running | Port | Leaves by |
 |---|---|---|---|
 | `off` | Supervisor only | Closed; filters removed | `hive-desktop.exe on`, raised, at the PC. Nothing else. |
-| `idle` | Supervisor only | Closed; filters removed | Arm; enrolment started at the PC; `off` |
-| `armed` | Supervisor, net helper | Open only under OS filters | A sign-off succeeds (`live` or `off`); 120 s pass (`idle`) |
-| `enrol` | Supervisor, net helper | Open only under OS filters for the enrolment allowlist | The enrolment command at the PC ends, or 10 minutes pass (`idle`) |
+| `idle` | Supervisor only | Closed; filters removed | Arm; enrolment at the PC; raised-console `off` |
+| `armed` | Supervisor, net helper | Open only under OS filters | Sign-off succeeds (`live` or `off`); 120 s pass (`idle`); raised-console `off` |
+| `enrol` | Supervisor, net helper | Open only under OS filters for the enrolment allowlist | Enrolment ends or 10 minutes pass (`idle`); raised-console `off` |
 | `live` | All three | Open only under OS filters | Any end reason of [section 4.4](#44-how-a-session-ends) (`ending`) |
 | `ending` | Being stopped | Closing; filters removed | Done (`idle`, or `off` for reason 6) |
-| `fault` | Supervisor only | Closed; filters removed | The fault clears on a later arm, or a service restart |
+| `fault` | Supervisor only | Closed; filters removed | Fault clears on a later arm, service restarts, or raised-console `off` |
 
 `off` is kept in a file and survives a restart of the service and of the PC.
 
@@ -136,6 +136,12 @@ service, next to start, stop and query.
   captain can arm. What arming gives is a port reachable only from allowlisted devices
   under operating-system filters ([section 6.9](#69-the-device-check)); it speaks only
   the sign-off.
+- From a raised console at the PC, `hive-desktop.exe off` uses the administrators-only
+  pipe to end a live session with reason 6, stop the helpers, remove the filters and set
+  the `off` marker. It needs no passkey. This command carries no other request: it cannot
+  arm, start a session, enrol a device or turn the agent on. A remote or desk hard-off
+  still requires the passkey check in [section 6.4](#64-steps). Only the raised-console
+  `hive-desktop.exe on` can return `off` to `idle`, and it does not arm.
 
 Why a control code and not a standing link from the agent to the desk: between sessions
 only the supervisor runs, with no socket and no parser of any kind
@@ -166,7 +172,7 @@ All timers are the supervisor's. Values are in [section 11](#11-limits-and-timer
 | 3 | `idle` | 15 minutes without input |
 | 4 | `silence` | 60 s without a valid `auth` message |
 | 5 | `replaced` | Sent to the old connection when a new sign-off takes the session over; the session itself goes on |
-| 6 | `off` | A sign-off with intent `off`, or `hive-desktop.exe off` at the PC |
+| 6 | `off` | A passkey-checked sign-off with intent `off`, or raised-console `off` at the PC |
 | 7 | `fault` | A helper stopped or failed and could not be restarted |
 | 8 | `stopping` | The service is stopping or Windows is shutting down |
 | 9 | `protocol` | A sealed frame did not open, or a message broke a rule of this document |
@@ -539,9 +545,10 @@ to the supervisor, which checks every bound again and, on `ASSERT`:
 11. For intent `open`: in `armed`, starts the session helper and a new session; in
     `live`, sends `END 5` to the old connection and hands the session to this one. Sends
     `READY`.
-    For intent `off`: stores `off`, sends `OFF_DONE`, ends any session (reason 6), and
-    stops the net helper and removes the operating-system filters even if no session
-    was live.
+    For intent `off`, after the successful passkey check in step 9: stores `off`, sends
+    `OFF_DONE`, ends any session (reason 6), and stops the net helper and removes the
+    operating-system filters even if no session was live. The raised-console `off` path
+    is separate and does not use this sign-off flow.
 
 The client treats the session as open only after it has opened `READY`, which proves the
 agent derived the same keys.
@@ -953,7 +960,8 @@ changes by a pull request to this document.
 | `hive-desktop.exe enrol` | Raised console | Opens enrolment ([6.8](#68-enrolment)) |
 | `hive-desktop.exe devices` | Raised console | Lists enrolled devices |
 | `hive-desktop.exe revoke <n>` | Raised console | Removes device *n* and ends its session |
-| `hive-desktop.exe off` / `on` | Raised console | Turns the agent off or on |
+| `hive-desktop.exe off` | Raised console at the PC | Ends any session with reason 6, stops helpers, removes filters and stores `off`; no passkey required. It cannot arm, start a session, enrol or turn the agent on. |
+| `hive-desktop.exe on` | Raised console at the PC | Returns `off` to `idle`; does not arm |
 
 The raised commands talk to the supervisor over a named pipe that only administrators
 and SYSTEM can open. The roles themselves (`service`, `session-helper`, `net-helper`)
@@ -1143,7 +1151,10 @@ a UTC time, an event word, then `key=value` pairs from fixed sets.
 | `link-report` | `session`, `path`, and the client's figures |
 | `session-end` | `session`, `reason`, `lock` (`confirmed`, `unconfirmed`) |
 | `enrol` | `result`, `device`, `fingerprint`, `passkey` (`new`, `existing`) |
-| `revoke`, `off`, `on` | `device` where it applies |
+| `revoke` | `device` |
+| `off` | `source` (`desk`), `device` |
+| `console-off` | `source` (`raised-console`) |
+| `on` | `source` (`raised-console`) |
 | `helper-restart` | `session`, `role` (`session`, `net`), `result` (`started`, `gave-up`) |
 | `fault` | `word` |
 

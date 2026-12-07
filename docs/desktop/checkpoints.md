@@ -292,9 +292,16 @@ Captain.
 2. Tapping a tile is refused, and the page says the agent is turned off and can be
    turned on only at the PC.
 3. Worker sends the arm code: ignored and logged.
-4. At the PC, raised: `hive-desktop.exe on`. Tiles work again.
+4. At the PC, raised: `hive-desktop.exe on`. The agent returns to `idle`, with no port
+   open and no session started.
+5. From an unraised console, `hive-desktop.exe off` is refused and the agent stays idle.
+6. Start a Desktop session. While it is live, from a raised console run
+   `hive-desktop.exe off`. The session ends and the PC locks; the port closes and the
+   agent is `off`. The audit log records `console-off` from `raised-console`.
+7. Worker sends the arm code again: ignored and logged. At the PC, raised:
+   `hive-desktop.exe on`. The agent returns to `idle` without arming.
 
-**Pass when** all four hold. **Proves** S13.
+**Pass when** all seven hold. **Proves** S13.
 
 ### 2.9 After a restart
 
