@@ -42,7 +42,8 @@ def play(scenario: str) -> dict[str, Any]:
     out: dict[str, Any] = json.loads(done.stdout)
     assert out["open"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
     assert out["openInput"] > 0
-    assert out["lost"] == {"gate": False, "note": "", "state": "Reconnecting", "sockets": 2}
+    if "lost" in out:
+        assert out["lost"] == {"gate": False, "note": "", "state": "Reconnecting", "sockets": 2}
     return out
 
 
@@ -90,3 +91,31 @@ def test_close_while_coming_back_says_the_desktop_is_still_open_on_the_pc() -> N
         "state": "Not open",
         "sockets": 2,
     }
+
+
+def test_a_finger_lifted_while_coming_back_does_not_turn_later_taps_into_right_clicks() -> None:
+    """The lifted finger stayed on the books, so every later tap was a two-finger right click."""
+    out = play("finger-lifts-while-coming-back")
+    assert out["tap"] == [["BUTTON", 0, 1], ["BUTTON", 0, 0]]
+
+
+def test_a_link_test_cut_short_by_a_lost_connection_can_be_run_again() -> None:
+    """The button stayed disabled and its note stayed up for the rest of the page's life."""
+    out = play("link-test-cut-short")
+    measuring = {"disabled": True, "note": "Measuring the link for 30 s…"}
+    assert out["testing"] == measuring
+    assert out["after"] == {"disabled": False, "note": ""}
+    assert out["again"] == measuring
+
+
+def test_touch_moves_keep_to_120_a_second_and_end_on_each_fingers_last_position() -> None:
+    """protocol.md 8.4: twenty moves of two fingers in one instant went out as twenty frames."""
+    out = play("touch-moves-are-paced")
+    assert out["atOnce"] == 1
+    assert out["within8ms"] == 1
+    moves = out["moves"]
+    assert [m[0] for m in moves] == ["TOUCH_MOVE"] * 3
+    last = {m[1]: m[2:] for m in moves}
+    assert sorted(last) == [0, 1]
+    assert last[0][0] > moves[0][2]
+    assert last[1][1] < 65535 * 900 // 1440

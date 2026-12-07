@@ -219,6 +219,16 @@
     video.srcObject = null;
     held = {};
     mouseDown = 0;
+    if (gesture) clearTimeout(gesture.hold);
+    touches = {};
+    contacts = [];
+    gesture = null;
+    last = null;
+    if (test) {
+      test = null;
+      $('dsk-test').disabled = false;
+      note('');
+    }
   }
 
   function connect() {
@@ -692,14 +702,26 @@
     cur.style.transform = 'translate(' + (pointer.x - r.left - sh.hx) + 'px,' + (pointer.y - r.top - sh.hy) + 'px)';
   }
 
-  // MOVE at most 120 a second; the last position always goes out.
-  var moveAt = 0, moveT = 0, moveLast = null;
-  function move(p) {
-    moveLast = p;
-    var now = performance.now();
-    if (now - moveAt >= 8.4) { moveAt = now; ptr(P.enc.move(gen, p.x, p.y)); moveLast = null; return; }
+  // MOVE and TOUCH_MOVE together at most 120 a second; the last position of the mouse and of
+  // each contact always goes out, in the order they first waited.
+  var moveAt = 0, moveT = 0, moveLast = {}, moveQ = [];
+  function move(p, contact) {
+    var k = contact === undefined ? 'm' : contact;
+    if (!(k in moveLast)) moveQ.push(k);
+    moveLast[k] = p;
+    pump();
+  }
+  function pump() {
     clearTimeout(moveT);
-    moveT = setTimeout(function () { if (moveLast && ready()) { moveAt = performance.now(); ptr(P.enc.move(gen, moveLast.x, moveLast.y)); moveLast = null; } }, 9);
+    if (!ready()) { moveLast = {}; moveQ = []; return; }
+    if (!moveQ.length) return;
+    var wait = 8.4 - (performance.now() - moveAt);
+    if (wait > 0) { moveT = setTimeout(pump, Math.ceil(wait)); return; }
+    var k = moveQ.shift(), p = moveLast[k];
+    delete moveLast[k];
+    moveAt = performance.now();
+    ptr(k === 'm' ? P.enc.move(gen, p.x, p.y) : P.enc.touchMove(gen, k, p.x, p.y));
+    pump();
   }
   function click(p, button) {
     ctl(P.enc.button(gen, button, true, p.x, p.y));
@@ -768,11 +790,10 @@
     var t = touches[e.pointerId];
     if (!t) return;
     t.x = e.clientX; t.y = e.clientY;
-    if (mode === 'touch') { if (t.contact !== undefined && inputOpen) ptr(P.enc.touchMove(gen, t.contact, p.x, p.y)); return; }
+    if (mode === 'touch') { if (t.contact !== undefined && inputOpen) move(p, t.contact); return; }
     touchMouseMove(e, p);
   });
   function pointerEnd(e, cancelled) {
-    if (!S) return;
     var p = posOf(e.clientX, e.clientY);
     if (e.pointerType !== 'touch') {
       mouseButtons(cancelled ? 0 : e.buttons, p);

@@ -15,6 +15,7 @@ const realNow = Date.now;
 let clock = 0, timerId = 0;
 const timers = new Map();
 Date.now = () => realNow() + clock;
+performance.now = () => 1000 + clock;
 globalThis.setTimeout = (fn, ms) => { timers.set(++timerId, { fn, at: clock + (ms || 0) }); return timerId; };
 globalThis.setInterval = (fn, ms) => { timers.set(++timerId, { fn, at: clock + ms, every: ms }); return timerId; };
 globalThis.clearTimeout = globalThis.clearInterval = (id) => { timers.delete(id); };
@@ -148,6 +149,14 @@ async function input() {
   win.fire('blur');
   await settle();
 }
+// What the page sealed on one channel, opened as the agent would.
+async function opened(pc, name) {
+  const key = await crypto.subtle.importKey('raw', P.unhex(V.signoff.keys[name + ' c2s']), 'AES-GCM', false, ['decrypt']);
+  const out = [];
+  for (const f of pc.ch[name].sent) out.push((await P.openFrame(key, f)).plaintext);
+  return out;
+}
+const finger = (type, id, x, y) => byId('dsk-wrap').fire(type, { pointerType: 'touch', pointerId: id, clientX: x, clientY: y });
 const sentInput = (pc) => pc.ch.ctl.sent.length + pc.ch.ptr.sent.length;
 const page = () => ({
   gate: !byId('dsk-gate').hidden,
@@ -175,8 +184,35 @@ const page = () => ({
   await input();
   out.openInput = sentInput(first);
 
+  if (scenario === 'touch-moves-are-paced') {
+    byId('dsk-mode').fire('click');
+    finger('pointerdown', 1, 100, 100);
+    finger('pointerdown', 2, 900, 900);
+    await advance(100);
+    const before = first.ch.ptr.sent.length;
+    for (let i = 1; i <= 10; i++) {
+      finger('pointermove', 1, 100 + 10 * i, 100);
+      finger('pointermove', 2, 900, 900 - 10 * i);
+    }
+    await settle();
+    out.atOnce = first.ch.ptr.sent.length - before;
+    await advance(8);
+    out.within8ms = first.ch.ptr.sent.length - before;
+    await advance(100);
+    out.moves = (await opened(first, 'ptr')).slice(before).map((b) => [b[0] === P.T.TOUCH_MOVE ? 'TOUCH_MOVE' : b[0], b[3], b[4] * 256 + b[5], b[6] * 256 + b[7]]);
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
+  if (scenario === 'finger-lifts-while-coming-back') finger('pointerdown', 1, 100, 100);
+  if (scenario === 'link-test-cut-short') {
+    byId('dsk-test').fire('click');
+    await settle();
+    out.testing = { disabled: !!byId('dsk-test').disabled, note: byId('dsk-note').textContent };
+  }
+
   first.connectionState = 'failed';
   first.onconnectionstatechange();
+  if (scenario === 'finger-lifts-while-coming-back') finger('pointerup', 1, 100, 100);
   await advance(1200);
   out.lost = page();
 
@@ -188,6 +224,19 @@ const page = () => ({
     await input();
     out.afterReady = sentInput(back);
     out.back = page();
+  } else if (scenario === 'finger-lifts-while-coming-back') {
+    const back = await signOff(1);
+    await accept(back);
+    finger('pointerdown', 2, 500, 500);
+    finger('pointerup', 2, 500, 500);
+    await settle();
+    out.tap = (await opened(back, 'ctl')).map((b) => [b[0] === P.T.BUTTON ? 'BUTTON' : b[0], b[3], b[4]]);
+  } else if (scenario === 'link-test-cut-short') {
+    await accept(await signOff(1));
+    out.after = { disabled: !!byId('dsk-test').disabled, note: byId('dsk-note').textContent };
+    byId('dsk-test').fire('click');
+    await settle();
+    out.again = { disabled: !!byId('dsk-test').disabled, note: byId('dsk-note').textContent };
   } else if (scenario === 'bar-before-ready') {
     const back = await signOff(1);
     await advance(15000);
