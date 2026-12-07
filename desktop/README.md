@@ -36,7 +36,7 @@ lane (E) adds its crates here.
 
 | Crate | What it is | Contract |
 |---|---|---|
-| `media-win` | `media`'s traits on Windows: desktop duplication with the pointer, crop, scale and BT.709 NV12 on the card's video processor, NVENC (loaded by full path from the system folder), and the choice between NVENC and `softenc` | protocol.md 9; threat-model.md S24 |
+| `media-win` | `media`'s traits on Windows: desktop duplication with the pointer, crop, scale and BT.709 NV12 on the card's video processor, NVENC (loaded by full path from the system folder), and the choice between NVENC and `softenc`, made when the picture is opened: NVENC is used only after it has encoded a probe picture; falling back after that is the session lane's | protocol.md 9; threat-model.md S24 |
 
 `media-win`'s NVENC bindings (`src/nvenc/sys.rs`) are generated from `nvEncodeAPI.h` of
 FFmpeg's [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers), tag

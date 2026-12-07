@@ -80,8 +80,8 @@ fn live(config: Config, t: Instant) -> (Picture<Bgra>, FakeEncoder) {
     let mut p = Picture::new(config, t);
     let mut e = FakeEncoder::new();
     p.on_capture(t, captured(Some(1)));
-    p.on_feedback(t, feedback(2_000));
     p.attach(t, None);
+    p.on_feedback(t, feedback(2_000));
     p.poll(t, &mut e);
     let out = drain(&mut p);
     assert_eq!(videos(&out), vec![(true, 1)]);
@@ -108,7 +108,12 @@ fn screen_comes_first_then_the_pointer_then_a_key_frame() {
     p.poll(t, &mut e);
     assert!(drain(&mut p).is_empty());
 
+    // FEEDBACK from before the connection says nothing about it: the first of its own
+    // starts the picture.
     p.attach(t, None);
+    p.poll(t, &mut e);
+    assert!(drain(&mut p).is_empty());
+    p.on_feedback(t, feedback(2_000));
     p.poll(t, &mut e);
     let out = drain(&mut p);
     let Out::Bitrate { .. } = out[0] else {
@@ -412,8 +417,8 @@ fn no_rung_fits_stops_the_picture_and_says_so_once() {
     );
     let mut e = FakeEncoder::new();
     p.on_capture(t, captured(Some(1)));
-    p.on_feedback(t, feedback(2_000));
     p.attach(t, None);
+    p.on_feedback(t, feedback(2_000));
     for ms in (0..2000).step_by(250) {
         p.poll(t + ms * MS, &mut e);
     }
@@ -469,6 +474,12 @@ fn detach_stops_the_picture_and_a_new_connection_starts_again() {
 
     let later = t + 5000 * MS;
     p.attach(later, Some(Rung::Sharp));
+    p.poll(later, &mut e);
+    assert!(
+        drain(&mut p).is_empty(),
+        "the old connection's FEEDBACK is not the new one's"
+    );
+    p.on_feedback(later, feedback(2_000));
     p.poll(later, &mut e);
     let out = drain(&mut p);
     let s = screens(&out)[0];
@@ -552,8 +563,8 @@ fn the_pump_waits_no_longer_than_the_picture_needs() {
         let c = clock.clone();
         move || c.now()
     };
-    pump.picture.on_feedback(start, feedback(2_000));
     pump.picture.attach(start, None);
+    pump.picture.on_feedback(start, feedback(2_000));
     let mut out = Vec::new();
     let mut lost = 0;
     while clock.now() < start + 2 * Duration::from_secs(1) {
@@ -577,4 +588,249 @@ fn the_pump_waits_no_longer_than_the_picture_needs() {
         .filter(|o| matches!(o, Out::Bitrate { .. }))
         .count();
     assert!((3..=6).contains(&ticks), "{ticks}");
+}
+
+#[test]
+fn a_dead_connections_full_queue_does_not_hold_back_the_next_one() {
+    let t = Instant::now();
+    let (mut p, mut e) = live(Config::default(), t);
+    p.on_feedback(
+        t,
+        Feedback {
+            queue_ms: 900,
+            ..feedback(300)
+        },
+    );
+    p.detach();
+    let later = t + 5000 * MS;
+    p.attach(later, None);
+    p.on_feedback(later, feedback(2_000));
+    p.poll(later, &mut e);
+    let out = drain(&mut p);
+    assert_eq!(screens(&out)[0].rung, 3, "the start, not the dead link's");
+    assert_eq!(videos(&out), vec![(true, 1)]);
+}
+
+#[test]
+fn after_a_pause_the_next_frame_waits_a_whole_interval() {
+    let t = Instant::now();
+    let (mut p, mut e) = live(Config::default(), t);
+    // 30 frames/s. The screen is still until 400 ms, then changes every 5 ms.
+    let mut sent = Vec::new();
+    for i in 0..=8u8 {
+        let now = t + (400 + u32::from(i) * 5) * MS;
+        p.on_capture(now, captured(Some(10 + i)));
+        p.poll(now, &mut e);
+        sent.extend(videos(&drain(&mut p)));
+    }
+    // 400 ms, then not before 433.3 ms: the frame of 435 ms.
+    assert_eq!(sent, vec![(false, 10), (false, 17)]);
+}
+
+#[test]
+fn a_lost_capture_drops_the_frame_so_the_lock_screen_is_never_the_old_picture() {
+    let start = Instant::now();
+    let clock = Clock::new(start);
+    let mut capture = FakeCapture::new(clock.clone(), SIZE);
+    capture.push(Step::Frame {
+        after: 10 * MS,
+        frame: frame(1),
+        pointer: PointerUpdate::default(),
+    });
+    // The PC locks: the duplication is lost.
+    capture.push(Step::Fail(CaptureError::Lost));
+    let config = Config {
+        focus: Some(FOCUS),
+        ..Config::default()
+    };
+    let mut pump = Pump::new(capture, FakeEncoder::new(), Picture::new(config, start));
+    let mut now = {
+        let c = clock.clone();
+        move || c.now()
+    };
+    pump.picture.set_view_mode(ViewMode::Focus);
+    pump.picture.attach(start, None);
+    pump.picture.on_feedback(start, feedback(2_000));
+    let mut out = Vec::new();
+    let mut lost = false;
+    while !lost {
+        lost = pump.step(&mut now, 100 * MS) == Err(CaptureError::Lost);
+        out.extend(std::iter::from_fn(|| pump.pop()));
+    }
+    assert_eq!(videos(&out), vec![(true, 1)]);
+
+    // The caller says what the screen shows now and opens the capture and encoder again.
+    pump.picture.set_desktop(Desktop::Lock);
+    pump.capture = FakeCapture::new(clock.clone(), SIZE);
+    pump.encoder = FakeEncoder::new();
+    // A key frame is asked for, and a second passes with the new capture still silent.
+    pump.picture.on_feedback(
+        clock.now(),
+        Feedback {
+            keyframe: true,
+            ..feedback(2_000)
+        },
+    );
+    let mut out = Vec::new();
+    let until = clock.now() + 1500 * MS;
+    while clock.now() < until {
+        pump.step(&mut now, 100 * MS).unwrap();
+        out.extend(std::iter::from_fn(|| pump.pop()));
+    }
+    let s = screens(&out);
+    assert_eq!(
+        (s[0].gen_, s[0].desktop, s[0].view_mode, s[0].view.width),
+        (2, Desktop::Lock, ViewMode::Whole, 3440)
+    );
+    assert!(videos(&out).is_empty(), "{out:?}");
+    assert!(pump.encoder.requests.is_empty());
+
+    // The lock screen's first picture goes out as the key frame of the new view.
+    pump.capture.push(Step::Frame {
+        after: 10 * MS,
+        frame: frame(2),
+        pointer: PointerUpdate::default(),
+    });
+    pump.step(&mut now, 100 * MS).unwrap();
+    let out: Vec<Out> = std::iter::from_fn(|| pump.pop()).collect();
+    assert_eq!(videos(&out), vec![(true, 2)]);
+    assert_eq!(pump.encoder.requests[0].encoded, (1720, 720));
+}
+
+#[test]
+fn a_new_desktop_size_drops_the_frame_of_the_old_size() {
+    let t = Instant::now();
+    let (mut p, mut e) = live(Config::default(), t);
+    let now = t + 100 * MS;
+    p.on_capture(
+        now,
+        Captured {
+            desktop_size: (1920, 1080),
+            ..captured(None)
+        },
+    );
+    p.poll(now, &mut e);
+    let out = drain(&mut p);
+    assert_eq!(screens(&out)[0].desktop_size, (1920, 1080));
+    assert!(videos(&out).is_empty(), "{out:?}");
+    let now = t + 150 * MS;
+    p.on_capture(
+        now,
+        Captured {
+            desktop_size: (1920, 1080),
+            ..captured(Some(6))
+        },
+    );
+    p.poll(now, &mut e);
+    assert_eq!(videos(&drain(&mut p)), vec![(true, 6)]);
+}
+
+/// Runs the pump for `span` of the virtual clock. A wait of zero does not move that
+/// clock, so a pump that spins is caught by the count of steps.
+fn run(
+    pump: &mut Pump<FakeCapture, FakeEncoder>,
+    clock: &Clock,
+    span: Duration,
+    mut between: impl FnMut(&mut Picture<Bgra>, Instant),
+) -> Vec<Out> {
+    let mut now = {
+        let c = clock.clone();
+        move || c.now()
+    };
+    let until = clock.now() + span;
+    let mut out = Vec::new();
+    let mut steps = 0;
+    while clock.now() < until {
+        steps += 1;
+        assert!(steps < 500, "the pump spins at {:?}", clock.now());
+        between(&mut pump.picture, clock.now());
+        pump.step(&mut now, 100 * MS).unwrap();
+        out.extend(std::iter::from_fn(|| pump.pop()));
+    }
+    out
+}
+
+fn pump_with_a_frame(clock: &Clock) -> Pump<FakeCapture, FakeEncoder> {
+    let mut capture = FakeCapture::new(clock.clone(), SIZE);
+    capture.push(Step::Frame {
+        after: 10 * MS,
+        frame: frame(1),
+        pointer: PointerUpdate::default(),
+    });
+    Pump::new(
+        capture,
+        FakeEncoder::new(),
+        Picture::new(Config::default(), clock.now()),
+    )
+}
+
+#[test]
+fn the_pump_sleeps_while_a_connection_has_no_feedback_yet() {
+    let clock = Clock::new(Instant::now());
+    let mut pump = pump_with_a_frame(&clock);
+    pump.picture.attach(clock.now(), None);
+    let out = run(&mut pump, &clock, 3000 * MS, |_, _| {});
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn the_pump_sleeps_while_the_send_queue_is_full() {
+    let start = Instant::now();
+    let clock = Clock::new(start);
+    let mut pump = pump_with_a_frame(&clock);
+    pump.picture.attach(start, None);
+    pump.picture.on_feedback(start, feedback(2_000));
+    let out = run(&mut pump, &clock, 200 * MS, |_, _| {});
+    assert_eq!(videos(&out), vec![(true, 1)]);
+
+    // The queue fills and the screen changes: the new frame waits, and so does the pump.
+    pump.picture.on_feedback(
+        clock.now(),
+        Feedback {
+            queue_ms: 400,
+            ..feedback(2_000)
+        },
+    );
+    pump.capture.push(Step::Frame {
+        after: 10 * MS,
+        frame: frame(2),
+        pointer: PointerUpdate::default(),
+    });
+    let out = run(&mut pump, &clock, 3000 * MS, |_, _| {});
+    assert!(videos(&out).is_empty(), "{out:?}");
+
+    // It clears: the waiting frame goes at once (as a key frame if the ladder stepped
+    // down meanwhile).
+    pump.picture.on_feedback(clock.now(), feedback(2_000));
+    let out = run(&mut pump, &clock, 100 * MS, |_, _| {});
+    let marks: Vec<u8> = videos(&out).iter().map(|v| v.1).collect();
+    assert_eq!(marks, vec![2]);
+}
+
+#[test]
+fn the_pump_sleeps_until_a_requested_key_frame_is_allowed() {
+    let start = Instant::now();
+    let clock = Clock::new(start);
+    let mut pump = pump_with_a_frame(&clock);
+    pump.picture.attach(start, None);
+    pump.picture.on_feedback(start, feedback(2_000));
+    let mut asked = false;
+    let mut at = Vec::new();
+    let out = run(&mut pump, &clock, 2000 * MS, |p, now| {
+        // Asked for 200 ms in, under a second after the first key frame (at 10 ms).
+        if !asked && now >= start + 200 * MS {
+            asked = true;
+            p.on_feedback(
+                now,
+                Feedback {
+                    keyframe: true,
+                    ..feedback(2_000)
+                },
+            );
+        }
+        at.push(now);
+    });
+    assert_eq!(videos(&out), vec![(true, 1), (true, 1)]);
+    // The pump woke for it exactly when the gap was over.
+    assert!(at.contains(&(start + 1010 * MS)), "{at:?}");
 }

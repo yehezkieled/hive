@@ -15,13 +15,18 @@
 //! - **`gen`** goes up when the desktop, the view or the desktop size changes.
 //! - **Nothing changes, nothing is sent.** A frame is encoded only for a new capture, or
 //!   when a key frame is due on a still screen (a new connection, a new size, a request).
+//! - **A frame shows what `SCREEN` says.** The held frame is dropped when the capture is
+//!   lost, when the desktop changes and when the desktop's size changes, so no picture of
+//!   the old desktop, size or graphics device is encoded; the next one comes from the
+//!   capture opened after.
 //! - **Only the newest frame.** One captured frame waits at most; a newer one replaces it.
 //!   Frames are encoded no faster than the rung's frame rate. While more than one frame's
 //!   worth of picture waits to be sent, no frame is encoded; the newest waits.
 //! - **Key frames**: the first frame, every change of encoded size, and on request at most
 //!   once a second. Never on a timer.
-//! - **The ladder** ticks every 500 ms from the first `FEEDBACK`; its bitrate goes to the
-//!   encoder and, as [`Out::Bitrate`], to whatever probes the link.
+//! - **The ladder** ticks every 500 ms from the connection's first `FEEDBACK`; its
+//!   bitrate goes to the encoder and, as [`Out::Bitrate`], to whatever probes the link.
+//!   `FEEDBACK` belongs to its connection: a new one starts with none.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -144,6 +149,7 @@ pub enum Out {
 #[derive(Debug)]
 struct Conn {
     ladder: Ladder,
+    feedback: Option<Feedback>,
     started: Instant,
     next_tick: Instant,
     decision: Option<Decision>,
@@ -153,6 +159,16 @@ struct Conn {
     want_key: bool,
     last_key: Option<Instant>,
     last_size: Option<(u16, u16)>,
+}
+
+/// One frame slot: see [`Picture::slot`].
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    at: Instant,
+    key_from: Option<Instant>,
+    screen: Screen,
+    decision: Decision,
+    interval: Duration,
 }
 
 /// The picture for one session helper. `F` is the capture's frame type.
@@ -173,7 +189,6 @@ pub struct Picture<F> {
     fresh: bool,
     last_us: Option<u64>,
     cursors: Cursors,
-    feedback: Option<Feedback>,
     last_screen: Option<Screen>,
     out: VecDeque<Out>,
 }
@@ -197,7 +212,6 @@ impl<F> Picture<F> {
             fresh: false,
             last_us: None,
             cursors: Cursors::new(),
-            feedback: None,
             last_screen: None,
             out: VecDeque::new(),
         }
@@ -229,7 +243,8 @@ impl<F> Picture<F> {
     }
 
     /// `ATTACHED`: a connection is signed off. `resume` is the rung a client coming back
-    /// had; it starts one below (ladder.md section 4).
+    /// had; it starts one below (ladder.md section 4). Nothing goes out until the
+    /// connection's own first `FEEDBACK`.
     pub fn attach(&mut self, now: Instant, resume: Option<Rung>) {
         let ladder = match resume {
             Some(r) => Ladder::resume(self.config.tuning.clone(), r),
@@ -237,8 +252,9 @@ impl<F> Picture<F> {
         };
         self.conn = Some(Conn {
             ladder,
+            feedback: None,
             started: now,
-            next_tick: now,
+            next_tick: now + Duration::from_millis(self.config.tuning.tick_ms),
             decision: None,
             greeted: false,
             no_rung: false,
@@ -249,7 +265,6 @@ impl<F> Picture<F> {
         });
         self.last_screen = None;
         self.cursors.detach();
-        self.tick(now);
     }
 
     /// `DETACHED`: the connection dropped; the picture stops.
@@ -259,17 +274,19 @@ impl<F> Picture<F> {
         self.last_screen = None;
     }
 
-    /// A `FEEDBACK` record.
+    /// A `FEEDBACK` record, about the attached connection; with none attached it says
+    /// nothing and is ignored.
     pub fn on_feedback(&mut self, now: Instant, feedback: Feedback) {
-        self.feedback = Some(Feedback {
+        let Some(c) = self.conn.as_mut() else {
+            return;
+        };
+        c.feedback = Some(Feedback {
             keyframe: false,
             ..feedback
         });
-        if let Some(c) = self.conn.as_mut() {
-            c.want_key |= feedback.keyframe;
-            if c.decision.is_none() && !c.no_rung {
-                self.tick(now);
-            }
+        c.want_key |= feedback.keyframe;
+        if c.decision.is_none() && !c.no_rung {
+            self.tick(now);
         }
     }
 
@@ -279,9 +296,13 @@ impl<F> Picture<F> {
     }
 
     /// What the screen shows. The lock screen and secure screens are always sent whole.
+    ///
+    /// A change drops the held frame, which shows the old desktop. Call this before the
+    /// first capture of the new desktop is taken in, or that picture is dropped too.
     pub fn set_desktop(&mut self, desktop: Desktop) {
         if desktop != self.desktop {
             self.desktop = desktop;
+            self.capture_lost();
             self.gen_.bump();
             self.out.push_back(Out::Desktop {
                 gen_: self.gen_.get(),
@@ -317,6 +338,15 @@ impl<F> Picture<F> {
         self.reframe(false);
     }
 
+    /// The capture was lost ([`crate::CaptureError::Lost`]): the held frame is dropped.
+    /// It shows what the lost capture saw and, on the graphics card, belongs to a device
+    /// the capture opened next does not share. Nothing is encoded until that capture's
+    /// first frame.
+    pub fn capture_lost(&mut self) {
+        self.frame = None;
+        self.fresh = false;
+    }
+
     /// A capture: the desktop's size, maybe a new frame, maybe the pointer.
     pub fn on_capture(&mut self, now: Instant, captured: Captured<F>) {
         if self.desktop_size != Some(captured.desktop_size) {
@@ -324,6 +354,8 @@ impl<F> Picture<F> {
             if known {
                 self.gen_.bump();
             }
+            // The held frame is of the old size.
+            self.capture_lost();
             self.desktop_size = Some(captured.desktop_size);
             self.reframe(known);
             // The first size lets a waiting connection have its first tick.
@@ -346,16 +378,13 @@ impl<F> Picture<F> {
         }
     }
 
-    /// When the picture next needs polling: the ladder's tick, or the next frame slot
-    /// when a frame is waiting. `None` while no connection is attached.
+    /// When the picture next needs polling: the ladder's tick, or sooner when a frame
+    /// can be encoded before it. Never a time at which [`Picture::poll`] would do nothing:
+    /// what only a `FEEDBACK` or a capture can unblock is not waited for here. `None`
+    /// while no connection is attached.
     pub fn next_wake(&self) -> Option<Instant> {
         let c = self.conn.as_ref()?;
-        let tick = c.next_tick;
-        if self.frame.is_some() && (self.fresh || self.key_due(c, tick)) {
-            Some(tick.min(c.next_frame))
-        } else {
-            Some(tick)
-        }
+        Some(self.slot().map_or(c.next_tick, |s| s.at.min(c.next_tick)))
     }
 
     /// Runs the ladder if its tick is due, then encodes a frame if one is due.
@@ -389,14 +418,13 @@ impl<F> Picture<F> {
     }
 
     fn tick(&mut self, now: Instant) {
-        let (Some(feedback), Some((_, view))) = (self.feedback, self.view) else {
-            return;
-        };
-        let tuning_tick = self.config.tuning.tick_ms;
         let Some(c) = self.conn.as_mut() else {
             return;
         };
-        c.next_tick = now + Duration::from_millis(tuning_tick);
+        c.next_tick = now + Duration::from_millis(self.config.tuning.tick_ms);
+        let (Some(feedback), Some((_, view))) = (c.feedback, self.view) else {
+            return;
+        };
         let input = Input {
             now_ms: now.saturating_duration_since(c.started).as_millis() as u64,
             estimate_kbps: feedback.kbps,
@@ -461,43 +489,59 @@ impl<F> Picture<F> {
         }
     }
 
-    fn key_due(&self, c: &Conn, now: Instant) -> bool {
-        let size = self.last_screen.map(|s| s.encoded);
-        c.last_size.is_none()
-            || c.last_size != size
-            || (c.want_key
-                && c.last_key
-                    .is_none_or(|t| now.saturating_duration_since(t) >= KEYFRAME_GAP))
+    /// The frame slot: when the held frame can next be encoded and as what, if nothing
+    /// else happens first. `None` while there is nothing to encode (no frame, a still
+    /// screen with no key frame due) or the send queue holds more than one frame's worth.
+    fn slot(&self) -> Option<Slot> {
+        let screen = self.last_screen?;
+        let c = self.conn.as_ref()?;
+        let decision = c.decision?;
+        let feedback = c.feedback?;
+        if self.frame.is_none() || !c.greeted {
+            return None;
+        }
+        let interval = Duration::from_micros(1_000_000 / u64::from(decision.fps.max(1)));
+        // More than one frame's worth waiting: no slot; the newest frame waits.
+        if u128::from(feedback.queue_ms) > interval.as_millis() {
+            return None;
+        }
+        // From when the frame must be a key frame: at once for the first frame and a new
+        // size, the gap after the last one for a request.
+        let key_from = if c.last_size != Some(screen.encoded) {
+            Some(c.started)
+        } else if c.want_key {
+            Some(c.last_key.map_or(c.started, |t| t + KEYFRAME_GAP))
+        } else {
+            None
+        };
+        let at = if self.fresh {
+            c.next_frame
+        } else {
+            c.next_frame.max(key_from?)
+        };
+        Some(Slot {
+            at,
+            key_from,
+            screen,
+            decision,
+            interval,
+        })
     }
 
     fn encode<E: Encoder<F> + ?Sized>(&mut self, now: Instant, encoder: &mut E) {
-        let Some(screen) = self.last_screen else {
+        let Some(slot) = self.slot().filter(|s| now >= s.at) else {
             return;
         };
-        let (Some(c), Some(frame), Some(feedback)) =
-            (self.conn.as_ref(), self.frame.as_ref(), self.feedback)
-        else {
+        let Some(frame) = self.frame.as_ref() else {
             return;
         };
-        let Some(d) = c.decision else { return };
-        if !c.greeted || now < c.next_frame {
-            return;
-        }
-        let key = self.key_due(c, now);
-        if !(self.fresh || key) {
-            return;
-        }
-        let interval = Duration::from_micros(1_000_000 / u64::from(d.fps.max(1)));
-        // More than one frame's worth waiting: skip this slot; the newest frame waits.
-        if u128::from(feedback.queue_ms) > interval.as_millis() {
-            return;
-        }
+        let (screen, d) = (slot.screen, slot.decision);
         let request = EncodeRequest {
             view: screen.view,
             encoded: screen.encoded,
             kbps: d.encoder_kbps.max(1),
             fps: d.fps,
-            keyframe: key,
+            keyframe: slot.key_from.is_some_and(|from| now >= from),
             max_keyframe_bytes: EncodeRequest::keyframe_budget(d.encoder_kbps.max(1)),
         };
         let result = encoder.encode(frame, &request);
@@ -508,7 +552,14 @@ impl<F> Picture<F> {
         };
         let capture_us = self.last_us.map_or(at, |last| at.max(last + 1));
         let Some(c) = self.conn.as_mut() else { return };
-        c.next_frame = (c.next_frame + interval).max(now);
+        // The next slot keeps the rhythm while frames keep coming; after a pause it is a
+        // whole interval from this frame.
+        let next = c.next_frame + slot.interval;
+        c.next_frame = if next < now {
+            now + slot.interval
+        } else {
+            next
+        };
         match result {
             Ok(encoded) => {
                 self.fresh = false;

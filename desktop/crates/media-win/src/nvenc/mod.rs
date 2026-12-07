@@ -29,7 +29,9 @@ use std::fmt;
 use std::ptr;
 
 use hive_desktop_media::encode::annexb;
+use hive_desktop_media::view::fits;
 use hive_desktop_media::{EncodeError, EncodeRequest, Encoded, Encoder};
+use hive_desktop_wire::msg::Rect;
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device,
@@ -40,7 +42,7 @@ use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows::core::{Interface, PCWSTR, s};
+use windows::core::{IUnknown, Interface, PCWSTR, s};
 
 use crate::capture::{DesktopCapture, GpuFrame};
 use crate::scale::Scaler;
@@ -77,6 +79,11 @@ const CREATE_BITSTREAM_BUFFER_VER: u32 = struct_version(1);
 const PIC_PARAMS_VER: u32 = struct_version(6) | (1 << 31);
 const LOCK_BITSTREAM_VER: u32 = struct_version(2);
 const INFINITE_GOP: u32 = 0xffff_ffff;
+
+/// The picture [`Nvenc::probe`] encodes: a size every card's H.264 takes, at a bitrate in
+/// the ladder's range.
+const PROBE_SIZE: (u16, u16) = (1280, 720);
+const PROBE_KBPS: u32 = 2000;
 
 const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> sys::GUID {
     sys::GUID {
@@ -357,6 +364,10 @@ impl Session {
 }
 
 /// NVENC's H.264 encoder, for frames captured by a [`DesktopCapture`] on the same device.
+///
+/// It lives and dies with that capture: a capture opened again has a new device, and the
+/// encoder is opened again with it. A frame from any other device is refused with
+/// [`EncodeError::Lost`].
 #[derive(Debug)]
 pub struct Nvenc {
     session: Option<Session>,
@@ -369,13 +380,14 @@ pub struct Nvenc {
 }
 
 impl Nvenc {
-    /// Loads NVENC and checks it can encode H.264 on the capture's card.
+    /// Loads NVENC and checks it can encode H.264 on the capture's card, by encoding one
+    /// picture of a nominal size with the settings every later session uses.
     pub fn open(capture: &DesktopCapture, profile: Profile) -> Result<Nvenc, String> {
         let api = Box::new(Api::load()?);
         let gpu = capture.gpu();
         let scaler = Scaler::new(&gpu.device, &gpu.context)
             .map_err(|e| format!("no video processor: {e}"))?;
-        let nvenc = Nvenc {
+        let mut nvenc = Nvenc {
             session: None,
             scaler,
             device: gpu.device.clone(),
@@ -387,16 +399,37 @@ impl Nvenc {
         Ok(nvenc)
     }
 
-    /// Opens a session and checks H.264 is among its codecs.
-    fn probe(&self) -> Result<(), EncodeError> {
+    /// Checks H.264 is among the card's codecs, then starts a real session of a nominal
+    /// size and encodes one key frame with it: the preset, the profile, the input texture
+    /// and the output buffer are all the ones `encode` uses, so what would fail on the
+    /// first frame fails here, while the software encoder can still be chosen.
+    fn probe(&mut self) -> Result<(), EncodeError> {
         let encoder = self.api.open_session(&self.device)?;
         let result = self.has_h264(encoder);
         self.api.destroy(encoder);
-        if result? {
-            Ok(())
-        } else {
-            Err(EncodeError::Lost("this card's NVENC has no H.264".into()))
+        if !result? {
+            return Err(EncodeError::Lost("this card's NVENC has no H.264".into()));
         }
+        let request = EncodeRequest {
+            view: Rect {
+                left: 0,
+                top: 0,
+                width: PROBE_SIZE.0,
+                height: PROBE_SIZE.1,
+            },
+            encoded: PROBE_SIZE,
+            kbps: PROBE_KBPS,
+            fps: 30,
+            keyframe: true,
+            max_keyframe_bytes: EncodeRequest::keyframe_budget(PROBE_KBPS),
+        };
+        self.session = Some(self.start(&request)?);
+        let result = self.encode_session(true);
+        self.close();
+        if result?.is_empty() {
+            return Err(EncodeError::Failed("NVENC returned no bytes".into()));
+        }
+        Ok(())
     }
 
     fn has_h264(&self, encoder: *mut c_void) -> Result<bool, EncodeError> {
@@ -532,21 +565,30 @@ impl Nvenc {
         let Some(s) = &mut self.session else {
             return Ok(());
         };
-        s.kbps = request.kbps;
-        s.fps = request.fps;
-        s.vbv_bits = vbv_bits(request);
-        rate(&mut s.config.rcParams, s.kbps, s.vbv_bits);
-        s.init.frameRateNum = u32::from(s.fps.max(1));
-        s.init.encodeConfig = &mut *s.config;
+        // The new settings are a copy: the session records them only once NVENC took
+        // them, so a refused change is asked for again with the next frame.
+        let vbv_bits = vbv_bits(request);
+        let frame_rate = u32::from(request.fps.max(1));
+        let mut config = Box::new(*s.config);
+        rate(&mut config.rcParams, request.kbps, vbv_bits);
         let mut params = Box::new(sys::NV_ENC_RECONFIGURE_PARAMS::zeroed());
         params.version = RECONFIGURE_PARAMS_VER;
         params.reInitEncodeParams = *s.init;
+        params.reInitEncodeParams.frameRateNum = frame_rate;
+        params.reInitEncodeParams.encodeConfig = &mut *config;
         params.set_resetEncoder(0);
         params.set_forceIDR(0);
-        // SAFETY: a live session; `params` is boxed here and its config pointer is the
-        // session's boxed config, both alive across the call.
+        // SAFETY: a live session; `params` and the config it points at are boxed here and
+        // alive across the call, which copies what it keeps.
         let status = unsafe { reconfigure(s.encoder, &mut *params) };
-        self.api.check(s.encoder, status, "nvEncReconfigureEncoder")
+        self.api
+            .check(s.encoder, status, "nvEncReconfigureEncoder")?;
+        *s.config = *config;
+        s.init.frameRateNum = frame_rate;
+        s.kbps = request.kbps;
+        s.fps = request.fps;
+        s.vbv_bits = vbv_bits;
+        Ok(())
     }
 
     /// Encodes the session's NV12 texture.
@@ -630,6 +672,19 @@ impl Nvenc {
         }
     }
 
+    /// Whether `texture` was made on the encoder's device. Two interface pointers are the
+    /// same object when their `IUnknown`s are.
+    fn owns(&self, texture: &ID3D11Texture2D) -> bool {
+        // SAFETY: a plain query on a live texture.
+        let Ok(device) = (unsafe { texture.GetDevice() }) else {
+            return false;
+        };
+        match (device.cast::<IUnknown>(), self.device.cast::<IUnknown>()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// The device is gone (removed, reset, driver updated): the encoder is too.
     fn device_lost(&self) -> Option<EncodeError> {
         // SAFETY: a plain query on a live device.
@@ -652,6 +707,21 @@ impl Encoder<GpuFrame> for Nvenc {
         frame: &GpuFrame,
         request: &EncodeRequest,
     ) -> Result<Encoded, EncodeError> {
+        if !self.owns(&frame.texture) {
+            return Err(EncodeError::Lost(
+                "the frame is from another graphics device than the encoder's".into(),
+            ));
+        }
+        let inside = u16::try_from(frame.size.0)
+            .ok()
+            .zip(u16::try_from(frame.size.1).ok())
+            .is_some_and(|size| fits(request.view, size));
+        if !inside {
+            return Err(EncodeError::Failed(format!(
+                "the view {:?} is not inside the {}x{} frame",
+                request.view, frame.size.0, frame.size.1
+            )));
+        }
         let size = (u32::from(request.encoded.0), u32::from(request.encoded.1));
         let mut keyframe = request.keyframe;
         match &self.session {
@@ -779,8 +849,6 @@ fn nv12_texture(device: &ID3D11Device, (w, h): (u32, u32)) -> Result<ID3D11Textu
 
 #[cfg(test)]
 mod tests {
-    use hive_desktop_wire::msg::Rect;
-
     use super::*;
 
     #[test]

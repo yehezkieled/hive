@@ -39,7 +39,11 @@ pub struct GpuFrame {
 /// It captures the desktop the calling thread is attached to. When Windows switches
 /// desktop (the lock screen, the sign-in screen, a UAC prompt) the duplication is lost:
 /// [`Capture::next`] returns [`CaptureError::Lost`] and the caller attaches the thread to
-/// the new input desktop and opens another.
+/// the new input desktop and opens another. Each one opened has its own device, so the
+/// frames and the encoder of the one before are not used with it.
+///
+/// The desktop's size it reports is the size of the picture it hands out, so a view
+/// chosen inside the desktop is always inside the frame.
 #[derive(Debug)]
 pub struct DesktopCapture {
     gpu: Gpu,
@@ -201,6 +205,15 @@ impl Capture for DesktopCapture {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             // SAFETY: GetDesc fills the local struct.
             unsafe { source.GetDesc(&mut desc) };
+            let side = |n: u32| u16::try_from(n).ok().filter(|&n| n > 0);
+            let (Some(width), Some(height)) = (side(desc.Width), side(desc.Height)) else {
+                return Err(CaptureError::Failed(format!(
+                    "the desktop picture's size is out of range: {}x{}",
+                    desc.Width, desc.Height
+                )));
+            };
+            self.size = (width, height);
+            captured.desktop_size = self.size;
             let frame = self.texture((desc.Width, desc.Height))?;
             // SAFETY: both are live textures of one size and format on this device; the
             // source is the held frame, released only after the copy is queued.
@@ -250,7 +263,8 @@ impl CpuCapture {
         let row = w as usize * 4;
         let pitch = mapped.RowPitch as usize;
         let mut data = vec![0; row * h as usize];
-        if pitch >= row && !mapped.pData.is_null() {
+        let readable = pitch >= row && !mapped.pData.is_null();
+        if readable {
             for (y, out) in data.chunks_exact_mut(row).enumerate() {
                 // SAFETY: while mapped, `pData` points at `h` rows `RowPitch` bytes apart,
                 // each at least `row` bytes (checked above); `y < h`.
@@ -262,9 +276,10 @@ impl CpuCapture {
         }
         // SAFETY: unmaps what was mapped above; `src` slices did not outlive the loop.
         unsafe { context.Unmap(&staging, 0) };
-        if pitch < row {
+        if !readable {
             return Err(CaptureError::Failed(format!(
-                "mapped row pitch {pitch} is under {row}"
+                "the mapped picture cannot be read: row pitch {pitch} for rows of {row}, data at {:?}",
+                mapped.pData
             )));
         }
         let side = |n: u32| {

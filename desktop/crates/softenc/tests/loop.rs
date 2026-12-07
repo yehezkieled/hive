@@ -30,6 +30,7 @@ fn a_scripted_screen_arrives_decodable_at_the_rungs_size() {
         SoftEncoder::new(),
         Picture::new(Config::default(), start),
     );
+    pump.picture.attach(start, None);
     pump.picture.on_feedback(
         start,
         Feedback {
@@ -37,7 +38,6 @@ fn a_scripted_screen_arrives_decodable_at_the_rungs_size() {
             ..Feedback::default()
         },
     );
-    pump.picture.attach(start, None);
     let mut now = {
         let c = clock.clone();
         move || c.now()

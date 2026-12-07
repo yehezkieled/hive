@@ -15,7 +15,8 @@ pub struct Options {
     pub force_software: bool,
 }
 
-/// A capture source and an encoder that fit each other.
+/// A capture source and an encoder that fit each other. On the card they share one
+/// device: when the capture is lost, both are dropped and [`open`] is called again.
 #[derive(Debug)]
 pub enum Opened {
     /// Frames stay on the card and NVENC encodes them.
@@ -47,6 +48,12 @@ impl Opened {
 /// A capture that cannot be opened is the `screen` fault; [`hive_desktop_media::CaptureError::Lost`]
 /// (the secure desktop, a device reset) is reported the same way, and the caller retries.
 /// The software encoder always opens, so there is no `encoder` fault here.
+///
+/// NVENC is chosen only after it has encoded a picture of a nominal size here, so a card
+/// or driver that cannot encode with these settings gets the software encoder. An NVENC
+/// that fails later, at another size or mid-session, reports it per frame
+/// ([`hive_desktop_media::Out::EncodeFailed`]); falling back then is the session lane's
+/// (lane E), which calls this again with [`Options::force_software`].
 pub fn open(options: Options) -> Result<Opened, Fault> {
     let capture = DesktopCapture::open().map_err(|e| Fault::Screen(format!("{e:?}")))?;
     if options.force_software {

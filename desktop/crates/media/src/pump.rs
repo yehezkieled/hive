@@ -12,6 +12,9 @@ use crate::picture::{Out, Picture};
 /// in what changed, and polls the picture. What the picture produced is then read with
 /// [`Pump::pop`]. The session helper calls `step` in a loop on its picture thread and
 /// feeds the picture what arrives on its pipes between steps.
+///
+/// The capture and the encoder are a pair: on the graphics card they share one device.
+/// After [`CaptureError::Lost`] the caller opens both again and replaces both.
 #[derive(Debug)]
 pub struct Pump<C: Capture, E> {
     /// The capture source.
@@ -37,6 +40,7 @@ impl<C: Capture, E: Encoder<C::Frame>> Pump<C, E> {
     ///
     /// A [`CaptureError`] is handed back as it came: [`CaptureError::Lost`] means the
     /// capture has to be opened again (the desktop switched), which is the caller's to do.
+    /// The picture drops its held frame then, so nothing of the lost capture is encoded.
     pub fn step(
         &mut self,
         clock: &mut dyn FnMut() -> Instant,
@@ -55,7 +59,12 @@ impl<C: Capture, E: Encoder<C::Frame>> Pump<C, E> {
                 self.picture.on_capture(now, captured);
                 Ok(())
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if e == CaptureError::Lost {
+                    self.picture.capture_lost();
+                }
+                Err(e)
+            }
         };
         self.picture.poll(now, &mut self.encoder);
         result
