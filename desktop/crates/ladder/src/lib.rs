@@ -16,7 +16,7 @@
 //!   waits its own `dwell` (or its own 2 ticks), measured against the new rung.
 //! - The ceiling (the best rung allowed) also covers the largest picture the client can
 //!   decode, and a rung better than the ceiling is brought down to it on any tick, not
-//!   only on a shared relay; on a relay this is exactly ladder.md's rule.
+//!   only on a shared relay; when no rung fits, the tick returns no picture.
 //! - A frame rate is a whole number; the Survival floor `max(5, 15 * A / lo(4))` is
 //!   rounded down.
 
@@ -290,7 +290,7 @@ impl Ladder {
 
     /// The best rung allowed: Standard on a shared relay, and never a picture larger than
     /// the client decodes.
-    pub fn ceiling(path: Path, view: (u16, u16), max_decode_pixels: Option<u32>) -> Rung {
+    pub fn ceiling(path: Path, view: (u16, u16), max_decode_pixels: Option<u32>) -> Option<Rung> {
         let path_ceiling = if path == Path::Relay {
             Rung::Standard
         } else {
@@ -303,7 +303,6 @@ impl Ladder {
                 let (w, h) = r.encoded_size(view);
                 max_decode_pixels.is_none_or(|max| u32::from(w) * u32::from(h) <= max)
             })
-            .unwrap_or(Rung::Survival)
     }
 
     fn set(&mut self, rung: Rung, fps: u8) {
@@ -318,7 +317,7 @@ impl Ladder {
     }
 
     /// Runs one tick.
-    pub fn tick(&mut self, input: &Input) -> Decision {
+    pub fn tick(&mut self, input: &Input) -> Option<Decision> {
         let t = self.tuning.clone();
         let now = input.now_ms;
         let before = (self.rung, self.fps);
@@ -334,7 +333,7 @@ impl Ladder {
         let estimate = input.estimate_kbps.clamp(lo_e, hi_e);
         let a = t.headroom * f64::from(estimate);
         let relay = input.path == Path::Relay;
-        let ceiling = Ladder::ceiling(input.path, input.view, input.max_decode_pixels);
+        let ceiling = Ladder::ceiling(input.path, input.view, input.max_decode_pixels)?;
         let band = |r: Rung| band(&t, r, input.view);
         let lo = |r: Rung| band(r).0;
         let (lo2, hi2) = band(Rung::Standard);
@@ -450,7 +449,7 @@ impl Ladder {
         let size_changed = self.encoded.is_some_and(|e| e != encoded);
         self.encoded = Some(encoded);
 
-        Decision {
+        Some(Decision {
             rung: self.rung,
             fps,
             target_kbps,
@@ -459,6 +458,6 @@ impl Ladder {
             encoded,
             size_changed,
             changed: before != (self.rung, self.fps),
-        }
+        })
     }
 }

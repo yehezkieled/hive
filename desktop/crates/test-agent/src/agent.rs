@@ -178,6 +178,7 @@ struct Video {
     last_keyframe: Option<Instant>,
     /// Frames encoded but not yet handed over: (due, capture µs, bytes).
     pending: VecDeque<(Instant, u64, Vec<u8>)>,
+    no_rung_fits: bool,
 }
 
 struct Live {
@@ -308,6 +309,11 @@ impl TestAgent {
     /// The next audit line, if any.
     pub fn poll_log(&mut self) -> Option<String> {
         self.log.pop_front()
+    }
+
+    /// Whether the connection's device cannot decode any supported picture size.
+    pub fn no_rung_fits(&self, conn: ConnId) -> bool {
+        matches!(self.conns.get(&conn), Some(Conn { phase: Phase::Live(live), .. }) if live.video.no_rung_fits)
     }
 
     fn note(&mut self, line: String) {
@@ -536,6 +542,7 @@ impl TestAgent {
                     keyframe: true,
                     last_keyframe: None,
                     pending: VecDeque::new(),
+                    no_rung_fits: false,
                 },
             }));
         }
@@ -931,10 +938,22 @@ impl TestAgent {
             now_ms: ms(now.saturating_duration_since(v.started)),
             ..input_base
         };
-        let decision = v.ladder.tick(&input);
+        v.next_tick = now + Duration::from_millis(self.settings.tuning.tick_ms);
+        let Some(decision) = v.ladder.tick(&input) else {
+            let first = !v.no_rung_fits;
+            v.no_rung_fits = true;
+            v.decision = None;
+            v.pending.clear();
+            if first {
+                self.note(format!(
+                    "no-rung-fits conn={conn}: this device cannot decode the smallest picture"
+                ));
+            }
+            return;
+        };
+        v.no_rung_fits = false;
         let first = v.decision.is_none();
         v.decision = Some(decision);
-        v.next_tick = now + Duration::from_millis(self.settings.tuning.tick_ms);
         if decision.size_changed {
             v.keyframe = true;
         }
@@ -967,6 +986,9 @@ impl TestAgent {
             return;
         };
         let v = &mut live.video;
+        if v.no_rung_fits {
+            return;
+        }
         // Hand over frames whose encode time has passed.
         while v.pending.front().is_some_and(|(due, _, _)| *due <= now) {
             let Some((_, capture_us, frame)) = v.pending.pop_front() else {

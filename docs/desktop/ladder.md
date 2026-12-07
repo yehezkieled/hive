@@ -14,6 +14,10 @@ The ladder runs inside the agent, in the session helper (it owns the encoder). I
 written as a pure function of its inputs, with no Windows call in it, so it is tested on
 Linux in CI and is the same code in the Linux test agent.
 
+If `max_decode_pixels` is below the encoded size of every allowed rung, the ladder returns
+no picture. The agent sends no video until a later input allows a rung again. It does not
+send a new protocol message; telling the client about this condition remains open.
+
 ## 1. What the ladder decides
 
 | Decision | Reaches the client as |

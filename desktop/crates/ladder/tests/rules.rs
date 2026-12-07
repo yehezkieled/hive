@@ -24,7 +24,9 @@ fn input(now_ms: u64, estimate_kbps: u32) -> Input {
 
 /// Runs `ticks` ticks from t = 0, building each tick's input from its time.
 fn run(ladder: &mut Ladder, ticks: u64, mut at: impl FnMut(u64) -> Input) -> Vec<Decision> {
-    (0..ticks).map(|k| ladder.tick(&at(k * TICK))).collect()
+    (0..ticks)
+        .map(|k| ladder.tick(&at(k * TICK)).unwrap())
+        .collect()
 }
 
 fn rung_changes(decisions: &[Decision]) -> Vec<(usize, Rung, u8)> {
@@ -149,7 +151,7 @@ fn t4_a_marginal_link_does_not_flicker() {
         let now = k * TICK;
         let short = at_standard_since.is_some_and(|s| now >= s + 1_000);
         let a = if short { lo2 * 0.98 } else { lo2 * 1.25 };
-        let d = ladder.tick(&input(now, e_for(a)));
+        let d = ladder.tick(&input(now, e_for(a))).unwrap();
         at_standard_since = match (d.rung, at_standard_since) {
             (Rung::Standard, None) => Some(now),
             (Rung::Standard, s) => s,
@@ -284,7 +286,7 @@ fn t8_below_survival_the_frame_rate_falls_to_the_floor() {
     let mut ladder = Ladder::new(Tuning::default());
     run(&mut ladder, 10, |t| input(t, e_for(100.0)));
     for (a, fps) in [(500.0, 15), (400.0, 12), (250.0, 7), (170.0, 5), (85.0, 5)] {
-        let d = ladder.tick(&input(10_000, e_for(a)));
+        let d = ladder.tick(&input(10_000, e_for(a))).unwrap();
         assert_eq!(d.rung, Rung::Survival);
         assert_eq!(d.fps, fps, "A = {a}");
         assert!(
@@ -300,14 +302,14 @@ fn t8_below_survival_the_frame_rate_falls_to_the_floor() {
 #[test]
 fn t9_wild_estimates_are_clamped() {
     let mut ladder = Ladder::new(Tuning::default());
-    let d = ladder.tick(&input(0, 0));
+    let d = ladder.tick(&input(0, 0)).unwrap();
     assert!(
         d.target_kbps <= 85,
         "0 is read as 100 kbit/s: {}",
         d.target_kbps
     );
     let mut ladder = Ladder::new(Tuning::default());
-    let d = ladder.tick(&input(0, u32::MAX));
+    let d = ladder.tick(&input(0, u32::MAX)).unwrap();
     assert!(d.target_kbps <= 85_000);
 
     // Flipping between nothing and everything on every tick never holds a condition for
@@ -334,7 +336,7 @@ fn t9_wild_estimates_are_clamped() {
         rng ^= rng >> 7;
         rng ^= rng << 17;
         let now = k * TICK;
-        let d = ladder.tick(&input(now, (rng % 200_000) as u32));
+        let d = ladder.tick(&input(now, (rng % 200_000) as u32)).unwrap();
         if d.changed {
             if let Some(prev) = last_change {
                 assert!(now - prev >= TICK, "two changes in one tick");
@@ -359,39 +361,43 @@ fn t10_a_full_queue_steps_down_at_once() {
         queue_ms: 400,
         ..input(t, e_for(11_000.0))
     };
-    let d = ladder.tick(&queued(50_000));
+    let d = ladder.tick(&queued(50_000)).unwrap();
     assert_eq!(
         (d.rung, d.fps),
         (Rung::Standard, 30),
         "the frame rate goes first"
     );
-    let d = ladder.tick(&queued(50_500));
+    let d = ladder.tick(&queued(50_500)).unwrap();
     assert_eq!(
         (d.rung, d.fps),
         (Rung::Light, 30),
         "then the picture shrinks"
     );
     assert!(d.size_changed);
-    let d = ladder.tick(&queued(51_000));
+    let d = ladder.tick(&queued(51_000)).unwrap();
     assert_eq!(d.rung, Rung::Survival);
-    let d = ladder.tick(&queued(51_500));
+    let d = ladder.tick(&queued(51_500)).unwrap();
     assert_eq!(d.rung, Rung::Survival, "nothing below Survival");
 
     // From Sharp, a full queue steps to Standard at its lowest rate, in one tick.
     let mut ladder = Ladder::new(Tuning::default());
     let d = run(&mut ladder, 60, |t| input(t, 50_000));
     assert_eq!(d.last().unwrap().rung, Rung::Sharp);
-    let d = ladder.tick(&Input {
-        queue_ms: 251,
-        ..input(30_000, 50_000)
-    });
+    let d = ladder
+        .tick(&Input {
+            queue_ms: 251,
+            ..input(30_000, 50_000)
+        })
+        .unwrap();
     assert_eq!((d.rung, d.fps), (Rung::Standard, 30));
     // Exactly 250 ms is not over the limit.
     let mut ladder = Ladder::new(Tuning::default());
-    let d = ladder.tick(&Input {
-        queue_ms: 250,
-        ..input(0, 3_000)
-    });
+    let d = ladder
+        .tick(&Input {
+            queue_ms: 250,
+            ..input(0, 3_000)
+        })
+        .unwrap();
     assert!(!d.changed);
 }
 
@@ -404,7 +410,10 @@ fn sizes_are_even_and_the_decode_limit_is_a_ceiling() {
     assert_eq!(Rung::Survival.encoded_size((1001, 999)), (374, 374));
     // A client that decodes at most 2580 x 1080 never gets Sharp.
     let max = Some(2580 * 1080);
-    assert_eq!(Ladder::ceiling(Path::Direct, WHOLE, max), Rung::Standard);
+    assert_eq!(
+        Ladder::ceiling(Path::Direct, WHOLE, max),
+        Some(Rung::Standard)
+    );
     let mut ladder = Ladder::new(Tuning::default());
     let d = run(&mut ladder, 200, |t| Input {
         max_decode_pixels: max,
@@ -419,13 +428,43 @@ fn sizes_are_even_and_the_decode_limit_is_a_ceiling() {
 }
 
 #[test]
+fn no_rung_fits_below_the_smallest_decode_limit_and_later_resumes() {
+    let too_small = Some(500_000);
+    assert_eq!(Ladder::ceiling(Path::Direct, WHOLE, too_small), None);
+    let mut ladder = Ladder::new(Tuning::default());
+    assert!(
+        ladder
+            .tick(&Input {
+                view: WHOLE,
+                max_decode_pixels: too_small,
+                ..input(0, 50_000)
+            })
+            .is_none()
+    );
+
+    let fitting = Some(696_600);
+    assert_eq!(
+        Ladder::ceiling(Path::Direct, WHOLE, fitting),
+        Some(Rung::Survival)
+    );
+    let resumed = ladder
+        .tick(&Input {
+            view: WHOLE,
+            max_decode_pixels: fitting,
+            ..input(500, 50_000)
+        })
+        .unwrap();
+    assert_eq!(resumed.rung, Rung::Survival);
+}
+
+#[test]
 fn the_encoder_bitrate_moves_only_by_ten_percent() {
     let mut ladder = Ladder::new(Tuning::default());
-    let d = ladder.tick(&input(0, e_for(3_000.0)));
+    let d = ladder.tick(&input(0, e_for(3_000.0))).unwrap();
     assert_eq!(d.encoder_kbps, d.target_kbps);
     let first = d.encoder_kbps;
-    let d = ladder.tick(&input(500, e_for(3_200.0)));
+    let d = ladder.tick(&input(500, e_for(3_200.0))).unwrap();
     assert_eq!(d.encoder_kbps, first, "under 10%: unchanged");
-    let d = ladder.tick(&input(1_000, e_for(3_400.0)));
+    let d = ladder.tick(&input(1_000, e_for(3_400.0))).unwrap();
     assert_eq!(d.encoder_kbps, d.target_kbps, "10% or more: follows");
 }

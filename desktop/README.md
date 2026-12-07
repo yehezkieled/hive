@@ -25,6 +25,10 @@ these and does not need to change them.
 | `test-agent` | The Linux test agent: serves a test picture through the real protocol | protocol.md 13 |
 | `netsim` | The network simulator: two ends over emulated links, in virtual time; profiles A, B and C | ladder.md 7 |
 
+When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
+an oversized picture. The test agent exposes this as `TestAgent::no_rung_fits` and logs
+the condition. Protocol v1 has no message to tell the client; that remains open.
+
 **Windows-only.** None yet. The Windows agent's crates come with lanes D (media) and E
 (session). The Windows program is cross-built on this host from WSL with
 [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.
