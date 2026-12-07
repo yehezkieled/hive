@@ -708,8 +708,13 @@
   function move(p, contact) {
     var k = contact === undefined ? 'm' : contact;
     if (!(k in moveLast)) moveQ.push(k);
-    moveLast[k] = p;
+    moveLast[k] = { p: p, gen: gen };
     pump();
+  }
+  function unmove(k) {
+    if (!(k in moveLast)) return;
+    delete moveLast[k];
+    moveQ.splice(moveQ.indexOf(k), 1);
   }
   function pump() {
     clearTimeout(moveT);
@@ -717,10 +722,10 @@
     if (!moveQ.length) return;
     var wait = 8.4 - (performance.now() - moveAt);
     if (wait > 0) { moveT = setTimeout(pump, Math.ceil(wait)); return; }
-    var k = moveQ.shift(), p = moveLast[k];
+    var k = moveQ.shift(), w = moveLast[k];
     delete moveLast[k];
     moveAt = performance.now();
-    ptr(k === 'm' ? P.enc.move(gen, p.x, p.y) : P.enc.touchMove(gen, k, p.x, p.y));
+    ptr(k === 'm' ? P.enc.move(w.gen, w.p.x, w.p.y) : P.enc.touchMove(w.gen, k, w.p.x, w.p.y));
     pump();
   }
   function click(p, button) {
@@ -803,7 +808,7 @@
     delete touches[e.pointerId];
     if (!t) return;
     if (mode === 'touch') {
-      if (t.contact !== undefined) { contacts[t.contact] = undefined; ctl(P.enc.touch(gen, cancelled ? 2 : 1, t.contact, p.x, p.y)); }
+      if (t.contact !== undefined) { contacts[t.contact] = undefined; unmove(t.contact); ctl(P.enc.touch(gen, cancelled ? 2 : 1, t.contact, p.x, p.y)); }
       return;
     }
     touchMouseUp(e, t, p, cancelled);
@@ -936,6 +941,8 @@
   }
   function release() {
     ctl(P.enc.release());
+    moveLast = {};
+    moveQ = [];
     held = {};
     mouseDown = 0;
     unlatch();

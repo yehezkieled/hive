@@ -134,8 +134,10 @@ async function ready(pc) {
   pc.ch.auth.onmessage({ data: (await P.seal(await agentKey('auth s2c'), 0, frame('READY'))).buffer });
   await settle();
 }
-async function screen(pc) {
-  pc.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), 0, frame('SCREEN'))).buffer });
+async function screen(pc, counter = 0, gen = 7) {
+  const b = frame('SCREEN');
+  b[2] = gen;
+  pc.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), counter, b)).buffer });
   await settle();
 }
 async function accept(pc) {
@@ -178,6 +180,15 @@ const page = () => ({
   const tile = new El('button', { 'data-op': 'open', 'data-tile': '6' });
   byId('dsk-gate').fire('click', { target: { closest: () => tile } });
   await settle();
+  if (scenario === 'lan-answer-in-the-dev-profile') {
+    sockets[0].onopen();
+    sockets[0].onmessage({ data: JSON.stringify({ t: 'go' }) });
+    await settle();
+    sockets[0].onmessage({ data: JSON.stringify({ t: 'answer', sdp: ANSWER.replace('100.101.102.103', '192.168.1.5') }) });
+    await settle();
+    process.stdout.write(JSON.stringify({ dev: !byId('dsk-dev').hidden, refused: page() }));
+    process.exit(0);
+  }
   const first = await signOff(0);
   await accept(first);
   const out = { open: page() };
@@ -200,6 +211,40 @@ const page = () => ({
     out.within8ms = first.ch.ptr.sent.length - before;
     await advance(100);
     out.moves = (await opened(first, 'ptr')).slice(before).map((b) => [b[0] === P.T.TOUCH_MOVE ? 'TOUCH_MOVE' : b[0], b[3], b[4] * 256 + b[5], b[6] * 256 + b[7]]);
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
+  if (scenario === 'nothing-moves-after-a-touch-up') {
+    const moves = async () => (await opened(first, 'ptr')).filter((b) => b[0] === P.T.TOUCH_MOVE).length;
+    byId('dsk-mode').fire('click');
+    finger('pointerdown', 1, 100, 100);
+    await advance(100);
+    finger('pointermove', 1, 110, 100);
+    finger('pointermove', 1, 120, 100);
+    finger('pointerup', 1, 130, 100);
+    await advance(100);
+    out.afterUp = await moves();
+    finger('pointerdown', 2, 100, 100);
+    await advance(100);
+    finger('pointermove', 2, 110, 100);
+    finger('pointermove', 2, 120, 100);
+    win.fire('blur');
+    await advance(100);
+    out.afterRelease = await moves();
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
+  if (scenario === 'a-waiting-move-keeps-its-gen') {
+    const mouse = (x) => byId('dsk-wrap').fire('pointermove', { pointerType: 'mouse', clientX: x, clientY: 300, button: -1, buttons: 0 });
+    await advance(100);
+    const before = first.ch.ptr.sent.length;
+    mouse(500);
+    mouse(600);
+    await screen(first, 1, 8);
+    await advance(100);
+    mouse(700);
+    await advance(100);
+    out.gens = (await opened(first, 'ptr')).slice(before).map((b) => b[1] * 256 + b[2]);
     process.stdout.write(JSON.stringify(out));
     process.exit(0);
   }

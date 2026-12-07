@@ -40,8 +40,9 @@ def play(scenario: str) -> dict[str, Any]:
     )
     assert done.returncode == 0, done.stdout + done.stderr
     out: dict[str, Any] = json.loads(done.stdout)
-    assert out["open"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
-    assert out["openInput"] > 0
+    if "open" in out:
+        assert out["open"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
+        assert out["openInput"] > 0
     if "lost" in out:
         assert out["lost"] == {"gate": False, "note": "", "state": "Reconnecting", "sockets": 2}
     return out
@@ -119,3 +120,28 @@ def test_touch_moves_keep_to_120_a_second_and_end_on_each_fingers_last_position(
     assert sorted(last) == [0, 1]
     assert last[0][0] > moves[0][2]
     assert last[1][1] < 65535 * 900 // 1440
+
+
+def test_nothing_moves_a_contact_after_its_touch_up_or_a_release() -> None:
+    """A move waiting for its turn went out after the up, at the lifted finger's old place."""
+    out = play("nothing-moves-after-a-touch-up")
+    assert out["afterUp"] == 1
+    assert out["afterRelease"] == 2
+
+
+def test_a_waiting_move_keeps_the_gen_of_the_screen_it_was_made_on() -> None:
+    """protocol.md 8.6: it took the gen of a SCREEN that arrived while it waited."""
+    out = play("a-waiting-move-keeps-its-gen")
+    assert out["gens"] == [7, 7, 8]
+
+
+def test_the_dev_profile_still_refuses_an_answer_from_a_lan_address() -> None:
+    """protocol.md 5.4 and 13: the dev profile skips the passkey check and nothing else."""
+    out = play("lan-answer-in-the-dev-profile")
+    assert out["dev"] is True
+    assert out["refused"] == {
+        "gate": True,
+        "note": "The PC’s answer did not come from a tailnet address, so nothing was opened.",
+        "state": "Not open",
+        "sockets": 1,
+    }

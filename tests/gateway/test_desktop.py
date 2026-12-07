@@ -398,13 +398,10 @@ def test_without_the_identity_key_nothing_opens(client: TestClient, world: World
     assert res.status_code == 503 and "identity key" in res.json()["message"]
 
 
-def test_the_dev_profile_says_so_and_widens_no_address_range(
-    make: Callable[..., object], world: World
-) -> None:
+def test_the_dev_profile_says_so(make: Callable[..., object], world: World) -> None:
     with make(world.settings(desktop_dev=True, port=18480)) as c:  # type: ignore[attr-defined]
         main = c.get("/machine/desktop", headers=GOOD).text.split("<main>", 1)[1]
     assert "data-dev=1" in main and "id=dsk-dev>DEV: no passkey" in main
-    assert "data-ranges" not in main and "192.168." not in main
 
 
 def test_an_sc_that_cannot_start_reads_as_unknown(
