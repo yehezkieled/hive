@@ -27,6 +27,10 @@ these and does not need to change them.
 | `media` | The agent's picture as a state machine: the capture and encoder traits, when to encode, key frames, the view and `gen`, `SCREEN`, the pointer's shapes; scaling and BT.709 conversion; fakes for tests | protocol.md 8.5, 9, 10.4; ladder.md 4, 5 |
 | `softenc` | The software H.264 encoder (OpenH264, built from source) behind `media`'s encoder trait: the fallback when NVENC is missing | protocol.md 9 |
 | `auth` | The agent's side of the captain's credentials: the passkey check, enrolment, the enrolled device list (`devices`, `revoke`), the device check's decisions over Tailscale's answers, and the replay and rate-limit rules. Feature `soft-passkey` adds a software passkey for tests | protocol.md 6.4, 6.6 to 6.9, 11 |
+| `pipe` | The fixed-layout records on the pipes between the agent's roles: supervisor and net helper, supervisor and session helper, the session helper's media pipe, the raised console | protocol.md 10.1, 10.4 |
+| `audit` | The agent's audit log: typed events, one line each, the coarse Event Log words, and the files' access rules as SDDL | protocol.md 10.3, 12.1, 12.3 |
+| `supervisor` | The supervisor's rules without I/O: states, arming, sign-off, the device check's rules, sealing, every timer, the ends and the lock, enrolment, `off`, the settings and device files | protocol.md 4, 6, 7, 10, 11 |
+| `session` | The session helper's rules without I/O: the input gate, held keys and buttons, tiles, letting go and locking at the end | protocol.md 4.4, 8.6, 10.6 |
 
 When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
 an oversized picture. When the view grows past the limit between two ladder ticks,
@@ -34,8 +38,8 @@ an oversized picture. When the view grows past the limit between two ladder tick
 fits. The test agent exposes this as `TestAgent::no_rung_fits` and logs the condition.
 Protocol v1 has no message to tell the client; that remains open.
 
-**Windows-only.** These build only for Windows; elsewhere they are empty. The session
-lane (E) adds its crates here.
+**Windows-only.** These build only for Windows; elsewhere they are empty, except
+`agent`, whose command line and `version` also build on Linux.
 
 | Crate | What it is | Contract |
 |---|---|---|
@@ -81,6 +85,35 @@ cargo xwin build --target x86_64-pc-windows-msvc -p hive-desktop-media-win
 Nothing here is built on, copied to or run on the PC. CI's `desktop-windows` job lints
 and tests `media`, `softenc` and `media-win` on a Windows runner (decision D5: a Windows
 runner only tests); the runner has no NVIDIA card, so it runs the unit tests, not NVENC.
+
+| Crate | What it is | Contract |
+|---|---|---|
+| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands. A thin Win32 layer over `supervisor`, `session`, `pipe` and `audit`; on Linux only its command line and `version` build and are tested | protocol.md 10 |
+
+```sh
+rustup target add x86_64-pc-windows-msvc        # once, on the host that builds it
+cargo clippy -p hive-desktop-agent --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+cargo xwin build -p hive-desktop-agent --target x86_64-pc-windows-msvc --release
+```
+
+What the agent does not do yet, and how it fails safe meanwhile: it starts no net helper
+(lane C, and its account from the installer, lane I), reads no Tailscale status (open
+point 6) and installs no packet filters (open point 12), so arming always ends in `fault`
+with nothing listening; it accepts no passkey until the auth lane's check is wired in;
+it captures nothing (lane D); and it sends no Ctrl+Alt+Del (open point 14).
+
+### Turning it off at the PC
+
+`hive-desktop.exe off`, run from a raised console (Run as administrator) at the PC
+itself, is the local break-glass. It needs no passkey and no network: it ends any
+session with reason 6 (`off`), has the session helper let go of every key and lock the
+PC, stops the helpers, removes the filters, stores the `off` marker and logs
+`console-off`. The agent then ignores every arm. It cannot arm, start a session or
+enrol. Only `hive-desktop.exe on`, raised at the PC, returns it to `idle`; it does not
+arm. Both are refused from any other session, such as Remote Desktop.
+
+The other raised commands are `enrol` (shows the device's name, owner and passkey code,
+then asks for `yes`), `devices` and `revoke <n>`. `version` and `status` need nothing.
 
 ## Build and test
 

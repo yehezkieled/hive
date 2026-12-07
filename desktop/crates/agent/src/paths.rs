@@ -1,0 +1,47 @@
+//! Where the agent's files are (protocol.md section 10.3). The folders and their access
+//! rules are the installer's; the file names inside them are this crate's choice.
+
+/// The program's own folder: helpers are started only from here.
+pub const PROGRAM_DIR: &str = r"C:\Program Files\Hive\Desktop";
+/// The settings.
+pub const SETTINGS: &str = r"C:\ProgramData\HiveDesktop\config\settings.json";
+/// The enrolled devices.
+pub const DEVICES: &str = r"C:\ProgramData\HiveDesktop\devices\devices.json";
+/// The `off` marker: present means off.
+pub const OFF_MARKER: &str = r"C:\ProgramData\HiveDesktop\devices\off";
+/// The agent identity private key: 64 hex digits.
+pub const IDENTITY_KEY: &str = r"C:\ProgramData\HiveDesktop\secret\identity.key";
+/// The pairing key: 64 hex digits.
+pub const PAIRING_KEY: &str = r"C:\ProgramData\HiveDesktop\pairing\pairing.key";
+/// The public status file.
+pub const STATUS: &str = r"C:\ProgramData\HiveDesktop\public\status.json";
+/// The audit log.
+pub const AUDIT_LOG: &str = r"C:\ProgramData\HiveDesktop\audit.log";
+/// The raised console's pipe.
+pub const CONSOLE_PIPE: &str = r"\\.\pipe\HiveDesktop.console";
+/// The service's name.
+pub const SERVICE: &str = "HiveDesktop";
+/// The Event Log source.
+pub const EVENT_SOURCE: &str = "HiveDesktop";
+
+/// Reads a key file's text: 64 hex digits, surrounding white space allowed.
+pub fn key_from_text(text: &str) -> Result<[u8; 32], String> {
+    let mut key = [0u8; 32];
+    hex::decode_to_slice(text.trim(), &mut key).map_err(|e| e.to_string())?;
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_files_are_64_hex_digits() {
+        assert_eq!(
+            key_from_text(&format!("{}\r\n", "ab".repeat(32))),
+            Ok([0xAB; 32])
+        );
+        assert!(key_from_text(&"ab".repeat(31)).is_err());
+        assert!(key_from_text("zz").is_err());
+    }
+}

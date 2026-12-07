@@ -597,6 +597,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hive-desktop-agent"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hive-desktop-audit",
+ "hive-desktop-keys",
+ "hive-desktop-pipe",
+ "hive-desktop-session",
+ "hive-desktop-supervisor",
+ "hive-desktop-wire",
+ "windows-sys",
+]
+
+[[package]]
 name = "hive-desktop-audit"
 version = "0.1.0"
 dependencies = [
