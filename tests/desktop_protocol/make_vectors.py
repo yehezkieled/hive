@@ -213,7 +213,7 @@ def _messages() -> list[dict]:
                 "loss_permille": 12,
                 "kbps": 6200,
                 "fps": 30,
-                "rung": 3,
+                "rung": 2,
             },
         ),
         (
@@ -252,7 +252,7 @@ def _messages() -> list[dict]:
                 "source": [3440, 1440],
                 "view": [760, 0, 1920, 1440],
                 "encoded": [1440, 1080],
-                "rung": 3,
+                "rung": 2,
                 "fps": 30,
                 "caps": 0b1101,
                 "layout": 0x04090409,

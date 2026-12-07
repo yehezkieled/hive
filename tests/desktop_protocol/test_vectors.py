@@ -306,7 +306,7 @@ def test_messages_match_their_layout(vectors: dict) -> None:
         ("TOUCH_REQ", 0): "11 01",
         ("CLOSE", 0): "13",
         ("SAS", 0): "15",
-        ("LINK_REPORT", 0): "14 1e 0094 00d4 000c 00001838 1e 03",
+        ("LINK_REPORT", 0): "14 1e 0094 00d4 000c 00001838 1e 02",
         ("END", 0): "24 03",
         ("NOTICE", 0): "23 01 000000000000012c",
         ("OFF_DONE", 0): "25",
@@ -318,7 +318,7 @@ def test_messages_match_their_layout(vectors: dict) -> None:
         (
             "SCREEN",
             0,
-        ): "50 0007 00 01 01 0d70 05a0 02f8 0000 0780 05a0 05a0 0438 03 1e 000d 04090409",
+            ): "50 0007 00 01 01 0d70 05a0 02f8 0000 0780 05a0 05a0 0438 02 1e 000d 04090409",
     }
     for (name, index), layout in by_hand.items():
         assert bytes.fromhex(by_name[name][index]["bytes"]) == bytes.fromhex(layout), name
