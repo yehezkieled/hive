@@ -1,0 +1,18 @@
+[package]
+name = "hive-desktop-seal"
+description = "Sealed frames (protocol.md section 7): AES-256-GCM per channel and direction, with the counters' rules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+zeroize.workspace = true
+hive-desktop-wire.workspace = true
+
+[dev-dependencies]
+hive-desktop-vectors.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "hive-desktop-wire"
+description = "The Desktop protocol's messages: every byte layout of protocol.md sections 6.3 and 8, and the positions of 8.6."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+hive-desktop-vectors.workspace = true
+
+[lints]
+workspace = true

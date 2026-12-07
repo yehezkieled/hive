@@ -1,0 +1,7 @@
+# One toolchain for every lane, on this host and in CI. The Windows program is cross-built
+# from WSL with cargo-xwin (README.md); add the target with
+# `rustup target add x86_64-pc-windows-msvc` only on the host that builds it.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,24 @@
+[package]
+name = "hive-desktop-keys"
+description = "Sign-off's transcript and key schedule (protocol.md 6.2, 6.5, 6.7, 6.8) and the desk link's proof (5.3). Not the passkey check."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-seal.workspace = true
+hive-desktop-wire.workspace = true
+p256.workspace = true
+sha2.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+getrandom.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hive-desktop-vectors.workspace = true
+
+[lints]
+workspace = true
