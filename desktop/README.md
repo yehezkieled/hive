@@ -24,13 +24,18 @@ these and does not need to change them.
 | `client` | A scripted client: what the page does, in Rust, for tests and the simulator | protocol.md 6.4, 8 |
 | `test-agent` | The Linux test agent: serves a test picture through the real protocol | protocol.md 13 |
 | `netsim` | The network simulator: two ends over emulated links, in virtual time; profiles A, B and C | ladder.md 7 |
+| `auth` | The agent's side of the captain's credentials: the passkey check, enrolment, the enrolled device list (`devices`, `revoke`), the device check's decisions over Tailscale's answers, and the replay and rate-limit rules. Feature `soft-passkey` adds a software passkey for tests | protocol.md 6.4, 6.6 to 6.9, 11 |
 
 When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
 an oversized picture. The test agent exposes this as `TestAgent::no_rung_fits` and logs
 the condition. Protocol v1 has no message to tell the client; that remains open.
 
-**Windows-only.** None yet. The Windows agent's crates come with lanes D (media) and E
-(session). The Windows program is cross-built on this host from WSL with
+**Windows-only.** `auth-console`: the raised console that confirms an enrolment (protocol.md
+6.8 step 6). Its line reader with a deadline is portable and tested on Linux; the
+Windows part only refuses to ask unless the process is elevated and its input is a real
+console, and flushes the console's input before each question. Check it with
+`cargo clippy -p hive-desktop-auth-console --all-targets --target x86_64-pc-windows-msvc`.
+The rest of the Windows agent's crates come with lanes D (media) and E (session). The Windows program is cross-built on this host from WSL with
 [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.
 Nothing here is built on, copied to or run on the PC.
 
@@ -79,8 +84,9 @@ Features:
 - `insecure-dev` accepts `DEV_ASSERT` (type `07`) in place of a passkey (protocol.md
   13). Never build a program for real use with it.
 
-Without `insecure-dev`, the passkey check is a hook, `PasskeyCheck`. Until the auth
-lane's check is plugged in, it refuses every passkey.
+Without `insecure-dev`, the passkey check is the auth lane's (`WebAuthnCheck`, from
+`hive-desktop-auth`), behind the `PasskeyCheck` hook. The test agent keeps passkey
+counters in memory only.
 
 ## The simulator's bars
 

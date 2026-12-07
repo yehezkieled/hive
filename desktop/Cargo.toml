@@ -23,6 +23,7 @@ hive-desktop-desklink = { path = "crates/desklink" }
 hive-desktop-client = { path = "crates/client" }
 hive-desktop-test-agent = { path = "crates/test-agent" }
 hive-desktop-netsim = { path = "crates/netsim" }
+hive-desktop-auth = { path = "crates/auth" }
 
 # Cryptography: RustCrypto only, the same versions str0m's rust-crypto backend uses.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }

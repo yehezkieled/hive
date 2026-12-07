@@ -9,9 +9,10 @@
 //! - No arming and no operating-system filters: it is armed while it runs. Its allowlist
 //!   is the device addresses in its file, applied by the transport.
 //! - No Tailscale: the device check is "the connection's address is a device in the file".
-//! - No passkey check of its own: [`PasskeyCheck`] is where the auth lane's check plugs in.
-//!   Until then every `ASSERT` and `TOUCH_ASSERT` fails. With the `insecure-dev` feature,
-//!   `DEV_ASSERT` (type `07`) skips the check at sign-off and nothing else.
+//! - The passkey check is the auth lane's ([`WebAuthnCheck`], `hive-desktop-auth`), behind
+//!   the [`PasskeyCheck`] hook; the counters it stores live in memory only. With the
+//!   `insecure-dev` feature, `DEV_ASSERT` (type `07`) skips the check at sign-off and
+//!   nothing else.
 //! - No lock screen, admin prompts, tiles or apps: the desktop is always the user's, and
 //!   tiles answer "not available on this PC".
 
@@ -19,6 +20,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use hive_desktop_auth::{Accepted, Answer, Site};
 use hive_desktop_keys::{self as keys, Ephemeral, IdentityKey, Transcript};
 use hive_desktop_ladder::{Decision, Input as LadderInput, Ladder, Rung, Tuning};
 use hive_desktop_rtc::agent::{AgentEvent, ConnId, OfferRefused};
@@ -107,7 +109,48 @@ pub trait PasskeyCheck {
     ) -> bool;
 }
 
-/// No passkey check yet: every passkey answer is refused.
+/// The passkey check of protocol.md section 6.6, from `hive-desktop-auth`. The host name
+/// (the passkey's RP ID) is the origin's. Each passkey's counter is kept in memory, so a
+/// security key's replayed answer is refused until the test agent restarts.
+#[derive(Debug, Default)]
+pub struct WebAuthnCheck {
+    counters: std::sync::Mutex<BTreeMap<Vec<u8>, u32>>,
+}
+
+impl PasskeyCheck for WebAuthnCheck {
+    fn check(
+        &self,
+        enrolled: &[Credential],
+        challenge: &[u8; 32],
+        assertion: &Assertion,
+        origin: &str,
+    ) -> bool {
+        let (Ok(site), Ok(answer)) = (Site::from_origin(origin), Answer::from_wire(assertion))
+        else {
+            return false;
+        };
+        let Ok(mut counters) = self.counters.lock() else {
+            return false;
+        };
+        let accepted: Vec<Accepted<'_>> = enrolled
+            .iter()
+            .map(|c| Accepted {
+                id: &c.id,
+                public: &c.public,
+                counter: counters.get(&c.id).copied().unwrap_or(0),
+            })
+            .collect();
+        match hive_desktop_auth::check(&site, challenge, &accepted, &answer) {
+            Ok(verified) => {
+                counters.insert(enrolled[verified.index].id.clone(), verified.counter);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// No passkey check: every passkey answer is refused.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoPasskeyCheck;
 
@@ -154,7 +197,7 @@ impl Settings {
             max_decode_pixels: None,
             tuning: Tuning::default(),
             start_kbps: 2_000,
-            passkeys: Box::new(NoPasskeyCheck),
+            passkeys: Box::new(WebAuthnCheck::default()),
             encode_delay: Duration::ZERO,
         }
     }
