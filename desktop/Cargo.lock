@@ -641,6 +641,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-media"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-ladder",
+ "hive-desktop-wire",
+]
+
+[[package]]
+name = "hive-desktop-media-win"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-media",
+ "hive-desktop-softenc",
+ "hive-desktop-wire",
+ "windows",
+]
+
+[[package]]
 name = "hive-desktop-netsim"
 version = "0.1.0"
 dependencies = [
@@ -668,6 +686,16 @@ dependencies = [
  "hive-desktop-vectors",
  "hive-desktop-wire",
  "zeroize",
+]
+
+[[package]]
+name = "hive-desktop-softenc"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-media",
+ "hive-desktop-wire",
+ "openh264",
+ "openh264-sys2",
 ]
 
 [[package]]

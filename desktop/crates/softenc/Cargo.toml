@@ -1,0 +1,27 @@
+[package]
+name = "hive-desktop-softenc"
+description = "The fallback encoder when the graphics card's is not there: OpenH264, built from source, encoding pictures in memory with the media crate's crop, scale and BT.709 conversion."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-media.workspace = true
+openh264.workspace = true
+openh264-sys2.workspace = true
+
+[dev-dependencies]
+hive-desktop-wire.workspace = true
+
+# The workspace's lints, except that `unsafe` is denied rather than forbidden: changing the
+# bitrate and frame rate in place needs two calls through OpenH264's raw API, each allowed
+# where it is made and documented.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
