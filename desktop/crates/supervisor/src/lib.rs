@@ -500,6 +500,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             State::Live => self.end_session(now, EndReason::Fault, host),
             State::Armed | State::Enrol => {
                 if self.state == State::Enrol {
+                    self.end_pending_enrolment(now, host);
                     self.enrol_status = Some(EnrolStatus::Ended(false));
                 }
                 self.close_port(host);
@@ -674,6 +675,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 }
             }
             _ => {
+                self.end_pending_enrolment(now, host);
                 self.close_port(host);
                 if self.enrol_status.is_some() {
                     self.enrol_status = Some(EnrolStatus::Ended(false));
@@ -735,6 +737,14 @@ impl<P: PasskeyCheck> Supervisor<P> {
         };
         self.finish_enrolment(now, conn, yes, host);
         Outcome::Done
+    }
+
+    /// The opening is closing for another reason: a device waiting for the answer is told
+    /// no, and logged, first.
+    fn end_pending_enrolment(&mut self, now: Now, host: &mut impl Host) {
+        if let Some((conn, _)) = self.pending_enrolment() {
+            self.finish_enrolment(now, conn, false, host);
+        }
     }
 
     fn finish_enrolment(&mut self, now: Now, conn: u32, yes: bool, host: &mut impl Host) {
@@ -892,6 +902,12 @@ impl<P: PasskeyCheck> Supervisor<P> {
         device: DeviceRef,
         host: &mut impl Host,
     ) {
+        if self
+            .pending_enrolment()
+            .is_some_and(|(pending, _)| pending == conn)
+        {
+            return self.finish_enrolment(now, conn, false, host);
+        }
         if let Ok(bytes) = FromAgent::Refuse(reason).encode() {
             self.send_plain(conn, bytes, host);
         }
@@ -1081,7 +1097,6 @@ impl<P: PasskeyCheck> Supervisor<P> {
         let fits = matches!(&c.phase, Phase::Challenged(ch)
             if ch.intent == Intent::Enrol && ch.new_key.is_none() && now.mono_ms < ch.expires_ms);
         let (true, true, Ok(nonce)) = (fits, ok_point, nonce) else {
-            c.phase = Phase::Open;
             return self.refuse(
                 now,
                 conn,
@@ -1585,6 +1600,12 @@ impl<P: PasskeyCheck> Supervisor<P> {
             }
             return;
         }
+        if self
+            .pending_enrolment()
+            .is_some_and(|(pending, _)| pending == conn)
+        {
+            return self.finish_enrolment(now, conn, false, host);
+        }
         if let Some(c) = self.conns.get_mut(&conn)
             && channel != Channel::Auth
         {
@@ -1921,10 +1942,9 @@ impl<P: PasskeyCheck> Supervisor<P> {
             return;
         }
         self.net_running = false;
-        let had_enrolling = self
-            .conns
-            .values()
-            .any(|c| matches!(c.phase, Phase::Enrolling(_)));
+        if self.pending_enrolment().is_some() {
+            return self.end_pending_enrolment(now, host);
+        }
         self.conns.clear();
         self.link = None;
         match self.state {
@@ -1956,9 +1976,6 @@ impl<P: PasskeyCheck> Supervisor<P> {
             return match self.state {
                 State::Live => self.end_session(now, EndReason::Fault, host),
                 _ => {
-                    if had_enrolling {
-                        self.enrol_status = Some(EnrolStatus::Ended(false));
-                    }
                     self.close_port(host);
                     self.fault(now, FaultWord::Helper, host)
                 }
@@ -2068,6 +2085,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
         match self.state {
             State::Live => self.end_session(now, EndReason::Stopping, host),
             State::Armed | State::Enrol => {
+                self.end_pending_enrolment(now, host);
                 self.close_port(host);
                 self.set_state(now, State::Idle, host);
             }

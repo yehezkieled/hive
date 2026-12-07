@@ -1830,6 +1830,133 @@ fn a_second_enrol_sign_off_is_refused_while_one_waits_for_the_console() {
     assert_eq!(w.sup.devices()[1].stable_id, "phone");
 }
 
+/// 6.8: a device waiting for the captain's answer leaves only by an answer that is logged
+/// and closes the opening, so no other device can take its place under the same `yes`.
+#[test]
+fn whatever_ends_a_pending_enrolment_tells_the_device_logs_it_and_closes_the_opening() {
+    type Trigger = fn(&mut World, &Client);
+    let triggers: [(&str, Trigger); 8] = [
+        ("a second HELLO", |w, c| {
+            let hello = c.hello.encode().try_into().unwrap();
+            w.net(FromNet::Hello { conn: 1, hello });
+        }),
+        ("an RX_ASSERT", |w, c| {
+            let assertion = c.assertion(0xA1, &c.th);
+            w.net(FromNet::Assert { conn: 1, assertion });
+        }),
+        ("an RX_ENROL_KEY", |w, _| {
+            w.net(FromNet::EnrolKey {
+                conn: 1,
+                credential_id: vec![0xC3; 16],
+                public_point: point(0xC3),
+            });
+        }),
+        ("an RX_BAD on auth", |w, _| {
+            w.net(FromNet::Bad {
+                conn: 1,
+                channel: Channel::Auth,
+                why: Bad::Malformed,
+            });
+        }),
+        ("an RX_BAD on ctl", |w, _| {
+            w.net(FromNet::Bad {
+                conn: 1,
+                channel: Channel::Ctl,
+                why: Bad::Frame,
+            });
+        }),
+        ("the net helper exiting", |w, _| {
+            w.sup.net_helper_exited(w.t, &mut w.win);
+        }),
+        ("the service stopping", |w, _| {
+            w.sup.stopping(w.t, &mut w.win);
+        }),
+        ("a failed audit write", |w, _| {
+            w.sup.control(w.t, 201, &mut w.win);
+            w.win.audit_ok = false;
+            w.sup.control(w.t, 201, &mut w.win);
+            w.win.audit_ok = true;
+            w.later(SECOND);
+        }),
+    ];
+    for (what, trigger) in triggers {
+        let mut w = World::new();
+        w.console(Request::Enrol);
+        let mut c = Client::new(1, Intent::Enrol);
+        w.peer_up(1, PHONE);
+        assert_eq!(w.hello(&mut c), None);
+        w.assert(&mut c, 0xA1);
+        assert!(matches!(w.auth_to(&mut c)[..], [AuthS2c::EnrolWait(_)]));
+        w.win.take();
+        trigger(&mut w, &c);
+        assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)], "{what}");
+        assert!(
+            w.win.audits().iter().any(|e| matches!(
+                e,
+                Event::Enrol {
+                    ok: false,
+                    new_passkey: false,
+                    ..
+                }
+            )),
+            "{what}"
+        );
+        assert_ne!(w.sup.state(), State::Enrol, "{what}");
+        assert!(w.win.did.contains(&Did::RemoveFilters), "{what}");
+        assert_eq!(
+            w.console(Request::EnrolPoll),
+            Reply::Enrol(EnrolState::Ended(false)),
+            "{what}"
+        );
+        assert_eq!(
+            w.console(Request::EnrolAnswer(true)),
+            Reply::Outcome(Outcome::State),
+            "{what}"
+        );
+        // No other device can sign off into that opening.
+        let other = Client::new(2, Intent::Enrol);
+        w.net(FromNet::PeerUp {
+            conn: 2,
+            addr: Ipv4Addr::from(IPAD),
+            port: 50_001,
+        });
+        let hello = other.hello.encode().try_into().unwrap();
+        w.net(FromNet::Hello { conn: 2, hello });
+        w.net(FromNet::Assert {
+            conn: 2,
+            assertion: other.assertion(0xA1, &other.th),
+        });
+        assert_eq!(w.sup.devices().len(), 1, "{what}");
+        assert_eq!(
+            w.console(Request::EnrolPoll),
+            Reply::Enrol(EnrolState::Ended(false)),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_raised_console_off_ends_a_pending_enrolment_and_logs_it() {
+    let mut w = World::new();
+    w.console(Request::Enrol);
+    let mut c = Client::new(1, Intent::Enrol);
+    w.peer_up(1, PHONE);
+    w.hello(&mut c);
+    w.assert(&mut c, 0xA1);
+    assert!(matches!(w.auth_to(&mut c)[..], [AuthS2c::EnrolWait(_)]));
+    w.win.take();
+    assert_eq!(w.console(Request::Off), Reply::Outcome(Outcome::Done));
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)]);
+    assert!(
+        w.win
+            .audits()
+            .iter()
+            .any(|e| matches!(e, Event::Enrol { ok: false, .. }))
+    );
+    assert_eq!(w.sup.state(), State::Off);
+    assert_eq!(w.sup.devices().len(), 1);
+}
+
 #[test]
 fn a_connection_number_given_again_ends_the_enrolment_it_carried() {
     let mut w = World::new();
