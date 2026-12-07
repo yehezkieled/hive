@@ -5,7 +5,7 @@ use std::io::{Cursor, Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use hive_desktop_auth::devices::{Label, NodeId};
+use hive_desktop_auth::devices::{Label, ListError, NodeId};
 use hive_desktop_auth::enrol::PasskeyKind;
 use hive_desktop_auth_console::{Confirm, ConfirmCode, Decision, LineConsole, Prompt};
 
@@ -235,4 +235,52 @@ fn silence_times_out_and_closed_input_refuses() {
 
     let mut console = LineConsole::new(Cursor::new(Vec::new()), Vec::new());
     assert_eq!(console.confirm(&prompt(), LONG), Decision::No);
+}
+
+/// What the console shows from now on, until it has shown `until`.
+fn shown_until(captain: &mut Captain, until: &str) -> String {
+    let from = captain.seen.len();
+    while !captain.seen[from..].contains(until) {
+        let more = captain.shown.recv_timeout(LONG).expect("more is shown");
+        captain.seen.push_str(std::str::from_utf8(&more).unwrap());
+    }
+    captain.seen[from..].to_string()
+}
+
+#[test]
+fn enrolled_is_said_only_once_the_device_is_stored() {
+    let (mut console, captain) = open();
+    let (decision, mut captain) = ask(&mut console, captain, LONG, |captain, code| {
+        captain.types(&format!("{code}\n"));
+    });
+    assert_eq!(decision, Decision::Yes);
+    let answered = shown_until(&mut captain, "Code accepted; storing the device.\n");
+    assert!(!answered.contains("Enrolled"), "{answered}");
+    assert!(!captain.seen.contains("Enrolled"), "{}", captain.seen);
+
+    console.report(Ok::<(), ListError>(()));
+    assert_eq!(shown_until(&mut captain, "\n"), "Enrolled.\n");
+}
+
+#[test]
+fn a_store_that_failed_is_reported_as_not_enrolled() {
+    let (mut console, captain) = open();
+    let (decision, mut captain) = ask(&mut console, captain, LONG, |captain, code| {
+        captain.types(&format!("{code}\n"));
+    });
+    assert_eq!(decision, Decision::Yes);
+    shown_until(&mut captain, "storing the device.\n");
+
+    console.report(Err(ListError::Full));
+    assert_eq!(
+        shown_until(&mut captain, "\n"),
+        "Not enrolled: 8 passkeys are enrolled already.\n"
+    );
+
+    let write = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied\r\nEnrolled");
+    console.report(Err(write));
+    let failed = shown_until(&mut captain, "\n");
+    assert!(failed.starts_with("Not enrolled: denied"), "{failed}");
+    assert_eq!(failed.lines().count(), 1, "{failed}");
+    assert!(!captain.seen.contains("\nEnrolled."), "{}", captain.seen);
 }

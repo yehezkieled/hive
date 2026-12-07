@@ -8,6 +8,11 @@
 //! that code back. Nothing in WSL and nothing in his unraised Windows session can answer
 //! it, and nothing typed before the code was shown can either.
 //!
+//! The right code is only his answer: the device is enrolled when the supervisor has
+//! stored it. So the console says "Enrolled." only when the caller reports that, with
+//! [`LineConsole::report`] after `Enrolment::decide` and `DeviceList::save`; a store that
+//! failed is reported the same way and shown as not enrolled, with the reason.
+//!
 //! - [`LineConsole`] is the portable part: it shows the prompt and a fresh code, throws
 //!   away the lines typed before it, and reads one line with a deadline. Tested on Linux.
 //! - `RaisedConsole` (Windows only) wraps it with the checks only Windows can make: the
@@ -91,12 +96,29 @@ impl<W: Write> LineConsole<W> {
             Err(RecvTimeoutError::Timeout) => Decision::TimedOut,
         };
         let said = match decision {
-            Decision::Yes => "Enrolled.",
+            Decision::Yes => "Code accepted; storing the device.",
             Decision::No => "Not enrolled.",
             Decision::TimedOut => "\nNo answer in time: not enrolled.",
         };
         let _ = writeln!(self.out, "{said}");
         decision
+    }
+
+    /// Says how storing the device went, after the captain typed the code: "Enrolled."
+    /// once it is stored, or that it is not enrolled and why.
+    pub fn report<E: std::fmt::Display>(&mut self, stored: Result<(), E>) {
+        let said = match stored {
+            Ok(()) => "Enrolled.".to_string(),
+            Err(why) => {
+                let why: String = why
+                    .to_string()
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                format!("Not enrolled: {why}.")
+            }
+        };
+        let _ = writeln!(self.out, "{said}").and_then(|()| self.out.flush());
     }
 }
 

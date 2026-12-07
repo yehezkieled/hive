@@ -183,6 +183,11 @@ impl ConfirmCode {
 /// waits up to `within` for the captain to type the code back. The Windows console is
 /// `hive-desktop-auth-console`; nothing in WSL and nothing in his unraised Windows
 /// session can answer it.
+///
+/// [`Decision::Yes`] is his answer, not the enrolment: the device is enrolled once
+/// [`Enrolment::decide`] has added it and the caller has saved the list, and either can
+/// still fail. A console must not say the device is enrolled on the answer alone; the
+/// caller reports the outcome to it after storing.
 pub trait Confirm {
     /// Shows `prompt` and returns his answer, or [`Decision::TimedOut`] after `within`.
     fn confirm(&mut self, prompt: &Prompt, within: Duration) -> Decision;
