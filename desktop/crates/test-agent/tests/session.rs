@@ -189,6 +189,31 @@ fn signs_off_with_a_passkey_and_serves_the_picture() {
 }
 
 #[test]
+fn no_fitting_decode_size_stops_video_and_reports_the_condition() {
+    let mut settings = settings();
+    settings.desktop = (3440, 1440);
+    settings.max_decode_pixels = Some(500_000);
+    let mut w = world(settings, Intent::Open, passkey(), PHONE);
+    w.run(Duration::from_secs(2));
+
+    assert!(
+        w.ready(),
+        "sign-off still completes without a supported picture"
+    );
+    assert!(
+        w.events
+            .iter()
+            .all(|(_, event)| !matches!(event, SessionEvent::Frame(_))),
+        "the agent must not send frames above the device's decode limit"
+    );
+    let conn = *w.net.a.transport().connections().first().unwrap();
+    assert!(w.net.a.no_rung_fits(conn));
+    assert!(w.log().iter().any(|line| {
+        line == &format!("no-rung-fits conn={conn}: this device cannot decode the smallest picture")
+    }));
+}
+
+#[test]
 fn input_reaches_the_picture() {
     let mut w = world(settings(), Intent::Open, passkey(), PHONE);
     w.run(Duration::from_secs(2));
