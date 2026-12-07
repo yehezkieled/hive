@@ -27,6 +27,9 @@ LOOPBACK_PEERS = frozenset({"127.0.0.1", "::1"})
 WINDOWS_TAILSCALE = Path("/mnt/c/Program Files/Tailscale/tailscale.exe")
 WINDOWS_POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
 WINDOWS_SCHTASKS = Path("/mnt/c/Windows/System32/schtasks.exe")
+WINDOWS_SC = Path("/mnt/c/Windows/System32/sc.exe")
+# The Desktop agent's data folder (C:\ProgramData\HiveDesktop) as WSL sees it.
+DEFAULT_DESKTOP_ROOT = "/mnt/c/ProgramData/HiveDesktop"
 # The Windows admin helper's data folder (C:\ProgramData\HiveAdmin) as WSL sees it.
 DEFAULT_ADMIN_HELPER = "/mnt/c/ProgramData/HiveAdmin"
 DEFAULT_CLAUDE_CREDENTIALS = "~/.claude/.credentials.json"
@@ -113,6 +116,19 @@ class GatewaySettings:
     machine_ttl_s: float = 15.0
     # The Terminal page: firstmate's own herdr pane in the browser, behind the step-up.
     terminal: bool = True
+    # The port the desk listens on (loopback only); the Desktop agent's link must name it.
+    port: int = DEFAULT_PORT
+    # The Desktop tab's remote desktop (docs/desktop.md). Off until go-live.
+    desktop: bool = False
+    # The agent's data folder: public/status.json, public/identity.pub, pairing/, audit.log.
+    desktop_root: Path = Path(DEFAULT_DESKTOP_ROOT)
+    # The pairing key file the agent's link proves itself with; None: <root>/pairing/pairing.key.
+    desktop_pairing: Path | None = None
+    # sc.exe, which reads the agent's service and sends it the arm code; None: never armed.
+    desktop_sc: Path | None = None
+    # Development only: the page signs off without a passkey (protocol.md section 13). A desk
+    # on the live port refuses to start with it.
+    desktop_dev: bool = False
 
     # The Run page's Windows buttons: the admin helper's data folder (request file and audit
     # log) and schtasks.exe, which starts its task. Either None: no Windows buttons.
@@ -136,6 +152,18 @@ class GatewaySettings:
     @property
     def snapshot_script(self) -> Path:
         return self.fm_home / "bin" / "fm-fleet-snapshot.sh"
+
+    @property
+    def desktop_pairing_key(self) -> Path:
+        return self.desktop_pairing or self.desktop_root / "pairing" / "pairing.key"
+
+    def check(self) -> None:
+        """Settings the desk must refuse to start with."""
+        if self.desktop_dev and self.port == DEFAULT_PORT:
+            raise ValueError(
+                "HIVE_GATEWAY_DESKTOP_AUTH=dev-none is for a throwaway desk on its own port; "
+                f"the desk on port {DEFAULT_PORT} refuses to start with it"
+            )
 
     @classmethod
     def from_env(cls) -> GatewaySettings:
@@ -184,6 +212,16 @@ class GatewaySettings:
             gh=_binary(env.get("HIVE_GATEWAY_GH", "").strip(), "gh"),
             claude_reach=_claude_reach(env.get("HIVE_GATEWAY_CLAUDE_REACH", "").strip()),
             terminal=env.get("HIVE_GATEWAY_TERMINAL", "").strip().lower() != "off",
+            port=port_from_env(env),
+            desktop=env.get("HIVE_GATEWAY_DESKTOP", "").strip().lower() == "on",
+            desktop_root=Path(
+                env.get("HIVE_GATEWAY_DESKTOP_ROOT", "").strip() or DEFAULT_DESKTOP_ROOT
+            ).expanduser(),
+            desktop_pairing=_optional_path(env.get("HIVE_GATEWAY_DESKTOP_PAIRING", "").strip()),
+            desktop_sc=_binary(
+                env.get("HIVE_GATEWAY_DESKTOP_SC", "").strip(), "sc.exe", WINDOWS_SC
+            ),
+            desktop_dev=env.get("HIVE_GATEWAY_DESKTOP_AUTH", "").strip().lower() == "dev-none",
             links_own=_links_own(env.get("HIVE_GATEWAY_LINKS", "").strip()),
         )
 
@@ -201,6 +239,10 @@ def _binary(value: str, name: str, *fallbacks: Path) -> Path | None:
     if found:
         return Path(found)
     return next((p for p in fallbacks if p.is_file()), None)
+
+
+def _optional_path(value: str) -> Path | None:
+    return Path(value).expanduser() if value else None
 
 
 def tailscale_binary(env: Mapping[str, str]) -> Path | None:

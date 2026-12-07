@@ -27,6 +27,8 @@ from hive.gateway.auth import (
 )
 from hive.gateway.describe import Describer
 from hive.gateway.desk import build_desk
+from hive.gateway.desktop import DesktopService
+from hive.gateway.desktoproutes import DESKTOP_PATH, add_desktop_routes, desktop_act, desktop_csp
 from hive.gateway.handlers import (
     FIRSTMATE_ACTIONS,
     REVIEW_ACTIONS,
@@ -84,6 +86,7 @@ ACT_NAMES = (
     "control",
     "run",
     "terminal",
+    "desktop",
     "watchdog",
     *FIRSTMATE_ACTIONS,
     *REVIEW_ACTIONS,
@@ -109,8 +112,10 @@ def create_app(
     runq: RunQueue | None = None,
     signin: signins.SignInService | None = None,
     term: terminal.TerminalService | None = None,
+    desk: DesktopService | None = None,
 ) -> FastAPI:
     settings = settings or GatewaySettings.from_env()
+    settings.check()
     provider = provider or SnapshotProvider(settings)
     quota = QuotaProvider(settings)
     describer = describer or Describer(settings)
@@ -158,6 +163,9 @@ def create_app(
     # The Terminal page's bridge to firstmate's own herdr pane; None when it is switched off.
     term = (term or terminal.TerminalService(settings)) if settings.terminal else None
     term_csp = terminal_csp(settings.origin)
+    # The Desktop tab's set-up path; None while HIVE_GATEWAY_DESKTOP is off (the default).
+    desk = (desk or DesktopService(settings, push.notify)) if settings.desktop else None
+    desk_csp = desktop_csp(settings.origin)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -166,6 +174,8 @@ def create_app(
             watchdog.start()
             monitor.peek()  # first readings land before the first Machine page view
             expiry.start()
+            if desk is not None:
+                desk.start()  # a session that outlived a desk restart is followed again
         try:
             yield
         finally:
@@ -173,6 +183,8 @@ def create_app(
             await signin.stop()  # a login command must not outlive the desk
             if term is not None:
                 await term.stop()
+            if desk is not None:
+                await desk.stop()
             await monitor.stop()
             await watchdog.stop()
             await hub.stop()
@@ -196,6 +208,9 @@ def create_app(
         path = request.url.path
         if path == TERMINAL_PATH:
             response.headers["Content-Security-Policy"] = term_csp
+        elif path == DESKTOP_PATH:
+            response.headers["Content-Security-Policy"] = desk_csp
+            response.headers["X-Frame-Options"] = "DENY"
         if path.startswith("/fonts/") and response.status_code == 200:
             response.headers["Cache-Control"] = "private, max-age=604800"
         if path.startswith("/vendor/") and response.status_code == 200:
@@ -220,10 +235,11 @@ def create_app(
     add_live_routes(app, services)
     add_asset_routes(app)
 
-    # The three remote-access pages, each with its /act handler in a module of its own.
+    # The remote-access pages, each with its /act handler in a module of its own.
     add_run_routes(app, services, runq)
     add_signin_routes(app, services, signin)
     add_terminal_routes(app, services, term)
+    add_desktop_routes(app, services, desk)
 
     # ---- every write action ------------------------------------------------------------------
 
@@ -246,6 +262,8 @@ def create_app(
             return await _signin(name, form, signin, settings, tokens, wants_json)
         if name == "terminal":  # herdr, not the snapshot
             return await _terminal_open(form, term, tokens, settings.owner_login, wants_json)
+        if name == "desktop":  # the PC's desktop agent, not the snapshot
+            return await desktop_act(form, desk, tokens, settings.owner_login, wants_json)
         if name in REVIEW_ACTIONS:  # Lavish state, not the snapshot
             return await _review_action(
                 name, form, settings, tokens, runs, nxt, wants_json, hub.publish

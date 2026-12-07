@@ -409,7 +409,12 @@ def _page(
     )
 
 
-_BODY_CLASS = {"desk": " class=wide", "chat": " class=chatpage", "terminal": " class=termpage"}
+_BODY_CLASS = {
+    "desk": " class=wide",
+    "chat": " class=chatpage",
+    "terminal": " class=termpage",
+    "desktop": " class=dskpage",
+}
 
 
 def _banner(snap: Snapshot, ctx: Ctx) -> str:

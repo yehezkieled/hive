@@ -1028,8 +1028,11 @@ def test_the_page_renders_with_every_probe_unknown(home: Path, tmp_path: Path) -
 
 def test_the_page_is_read_only_owner_only_and_live(home: Path, tmp_path: Path) -> None:
     app = create_app(_settings(home, tmp_path), tokens=CSRF)
-    routes = [r for r in app.routes if "machine" in getattr(r, "path", "")]
-    # nothing writes: Machine and its Terminal and Desktop tabs are all GET-only pages
+    routes = [
+        r for r in app.routes if "machine" in getattr(r, "path", "") and hasattr(r, "methods")
+    ]
+    # nothing writes: Machine and its Terminal and Desktop tabs are all GET-only pages (the
+    # Desktop tab's websockets are tested in test_desktop.py)
     assert sorted((r.path, tuple(r.methods)) for r in routes) == [
         ("/machine", ("GET",)),
         ("/machine/desktop", ("GET",)),

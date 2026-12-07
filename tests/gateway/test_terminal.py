@@ -770,16 +770,14 @@ def test_machine_pages_share_one_tab_strip(client: TestClient) -> None:
     assert len(set(strips.values())) == 1
 
 
-def test_the_desktop_tab_is_a_held_place_that_reaches_nothing(
+def test_the_desktop_tab_is_switched_off_by_default_and_reaches_nothing(
     client: TestClient, world: World
 ) -> None:
     assert client.get("/machine/desktop").status_code == 403
     page = client.get("/machine/desktop", headers=GOOD)
-    assert page.status_code == 200 and "Not available yet" in page.text
-    assert page.text.count("<button class=tile") == 6
-    assert page.text.count(" disabled aria-disabled=true") == 6
+    assert page.status_code == 200 and "switched off" in page.text
     main = page.text.split("<main>", 1)[1].split("</main>", 1)[0]  # the shared script is outside
-    assert "<form" not in main and "<script" not in main and "/act/" not in main
+    assert "<form" not in main and "<script" not in main and "data-op" not in main
     assert world.calls() == []
 
 

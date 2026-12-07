@@ -143,12 +143,6 @@ def add_page_routes(app: FastAPI, s: Services) -> None:
         view = machine.build_view(s.monitor.peek(), time.time(), s.monitor.started_at)
         return HTMLResponse(pages.render_machine(view, await s.ctx_for(snap, "/machine")))
 
-    @app.get("/machine/desktop", response_class=HTMLResponse)
-    async def desktop_page() -> HTMLResponse:
-        """The Desktop tab: a held place, nothing behind it yet."""
-        snap = await s.provider.get()
-        return HTMLResponse(pages.render_desktop(await s.ctx_for(snap, "/machine/desktop")))
-
     @app.get("/chat", response_class=HTMLResponse)
     async def chat() -> HTMLResponse:
         snap = await s.provider.get()

@@ -17,9 +17,11 @@ page waits at most ``quota_first_wait_s`` on a cold cache, so a slow or missing
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import os
+import signal
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -180,14 +182,20 @@ async def read_quota(settings: GatewaySettings) -> Quota | None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             env=dict(os.environ),
+            start_new_session=True,
         )
     except OSError:
         return None
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), settings.quota_timeout_s)
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        # Hung, or the desk is stopping: a read is safe to end, with all it started.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.communicate(), 2)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         return None
     if proc.returncode != 0 or len(out) > _MAX_OUTPUT:
         return None

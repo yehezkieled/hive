@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-import os
 
 import uvicorn
 
 from hive.gateway.app import create_app
-from hive.gateway.settings import port_from_env
+from hive.gateway.settings import GatewaySettings
 
 
 def main() -> None:
@@ -18,14 +17,18 @@ def main() -> None:
     audit = logging.getLogger("hive.gateway.audit")
     audit.addHandler(handler)
     audit.setLevel(logging.INFO)
-    port = port_from_env(os.environ)
+    settings = GatewaySettings.from_env()
+    try:
+        settings.check()
+    except ValueError as exc:
+        raise SystemExit(f"hive-gateway: {exc}") from None
     # Hard-coded loopback bind: never 0.0.0.0, never configurable.
     uvicorn.run(
-        create_app(),
+        create_app(settings),
         host="127.0.0.1",
-        port=port,
+        port=settings.port,
         proxy_headers=False,
-        # The Terminal page's websocket is the only one; its messages are small.
+        # The Terminal and Desktop websockets carry small messages (the largest is 32 KiB).
         ws_max_size=64 * 1024,
         timeout_graceful_shutdown=3,
     )

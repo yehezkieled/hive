@@ -1241,7 +1241,7 @@ posture (`unknown (...)` when unreadable) and never claims a self-merge, and
 `delegate` / ticket create are refused with "ask the captain" when the worker
 settings are unusable. See `docs/gateway-requests.md`.
 
-**Machine (`/machine`).** Three tabs, each its own page so each keeps its own browser rules: Health (below), Terminal (`/machine/terminal`) and Desktop (`/machine/desktop`, a placeholder with six disabled launch tiles until the remote desktop is built; it reaches nothing). Health is a read-only page of the chain that has to hold to reach
+**Machine (`/machine`).** Three tabs, each its own page so each keeps its own browser rules: Health (below), Terminal (`/machine/terminal`) and Desktop (`/machine/desktop`, the remote desktop's page: six launch tiles, then the PC's screen with full control over WebRTC; off unless `HIVE_GATEWAY_DESKTOP=on`, and then it says so and reaches nothing; [desktop.md](desktop.md)). Health is a read-only page of the chain that has to hold to reach
 firstmate (PC power, Windows session, Tailscale, WSL, the desk, the fleet-up timer,
 firstmate, the Claude sign-in, internet) and the dated risks coming up. It has no
 write action. `gateway/machine.py` reads each link with an unelevated, read-only
@@ -1474,7 +1474,10 @@ Auth (everything else is a bare 403; a method other than GET/HEAD, or POST
 outside `/act/` and the two `/push/` routes, is 405): the TCP peer must be loopback,
 `Tailscale-User-Login` must equal the owner, `Host` must be in the allowlist,
 and any `Origin` must be too. A POST must also carry an allowed `Origin` and
-no cross-site `Sec-Fetch-Site`.
+no cross-site `Sec-Fetch-Site`. One route is not the owner's: the Desktop agent's link,
+`/machine/desktop/agent` (only with `HIVE_GATEWAY_DESKTOP=on`), takes a loopback peer with
+no `Origin`, no login header and `Host` `127.0.0.1:<port>` or `localhost:<port>`, and
+must prove the pairing key before anything else is read (see [desktop.md](desktop.md)).
 
 | Env | Default |
 |---|---|
@@ -1485,12 +1488,17 @@ no cross-site `Sec-Fetch-Site`.
 | `HIVE_GATEWAY_BOARD_URL` | `https://desktop-lfme032.tailfb3900.ts.net:8445` (loopback Lavish `127.0.0.1:4387/session/<id>` links are rewritten to it) |
 | `HIVE_GATEWAY_TZ` | `Australia/Sydney` (server-side fallback; the page script shows the viewer's zone) |
 | `HIVE_GATEWAY_ORIGIN` | `https://desktop-lfme032.tailfb3900.ts.net:8446` (the public tailnet origin; its hostname seeds the Host/Origin allowlist when `HIVE_GATEWAY_HOSTS` is unset. The port here must match the `tailscale serve --https=` port.) |
-| `HIVE_GATEWAY_DATA_DIR` | `~/.local/state/hive-gateway` (VAPID key, push subscriptions, the wake audit log, the Sign-ins page's `signin-audit.log`, `signin-starts` and `signin-alerts.json`, the Run page's `run-audit.log`, the Terminal page's `terminal-audit.log` and `terminal-opens`, and the automatic-recovery files `watchdog.json` / `watchdog-state.json`, mode 0600, outside the repo so they cannot be committed; the recovery ladder is off by default, see `docs/fleet-up.md` "Automatic recovery") |
+| `HIVE_GATEWAY_DATA_DIR` | `~/.local/state/hive-gateway` (VAPID key, push subscriptions, the wake audit log, the Sign-ins page's `signin-audit.log`, `signin-starts` and `signin-alerts.json`, the Run page's `run-audit.log`, the Terminal page's `terminal-audit.log` and `terminal-opens`, the Desktop page's `desktop-audit.log`, `desktop-opens` and `desktop-alerted`, and the automatic-recovery files `watchdog.json` / `watchdog-state.json`, mode 0600, outside the repo so they cannot be committed; the recovery ladder is off by default, see `docs/fleet-up.md` "Automatic recovery") |
 | `HIVE_GATEWAY_RATE_LIMITS` | `~/.claude/rate-limits-cache.json` (Claude Code's rate limits, the quota chip's headline source, read only; `off` leaves the chip on `quota-axi`) |
 | `HIVE_GATEWAY_QUOTA_AXI` | `quota-axi` on `PATH`, else `~/.local/bin/quota-axi` (the Fable week, and the headline fallback; `off` disables it) |
 | `HIVE_GATEWAY_FLEET_UP` | `scripts/fleet-up.sh` in this checkout (the Wake firstmate and Restart session actions run its `--only firstmate` step, the Run page's Repair the serve maps its `--only serve` step; `off` removes them) |
 | `HIVE_GATEWAY_HERDR` | `herdr` on `PATH`, else `~/.local/bin/herdr` (Wake firstmate and Restart session release a stale `claude` report on firstmate's one herdr pane with it; the Terminal page reads and types into that pane with it) |
 | `HIVE_GATEWAY_TERMINAL` | on (`off` removes the Terminal page's terminal, its websocket and `/vendor/`; the page then says it is switched off) |
+| `HIVE_GATEWAY_DESKTOP` | off (`on` turns on the Desktop page, `POST /act/desktop`, `/machine/desktop/ws` and the agent's link `/machine/desktop/agent`; [desktop.md](desktop.md)) |
+| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop` (the desktop agent's data folder: `public/status.json` and `public/identity.pub`, read only) |
+| `HIVE_GATEWAY_DESKTOP_PAIRING` | `<root>/pairing/pairing.key` (the key the agent's link proves itself with, 32 raw bytes or 64 hex characters) |
+| `HIVE_GATEWAY_DESKTOP_SC` | `sc.exe` on `PATH`, else `/mnt/c/Windows/System32/sc.exe` (reads the `HiveDesktop` service and sends it the arm code `200`; `off`, or a host without it, never arms the agent) |
+| `HIVE_GATEWAY_DESKTOP_AUTH` | unset (`dev-none` skips the passkey for a throwaway desk on its own port; the desk on `8480` refuses to start with it) |
 | `HIVE_GATEWAY_LAVISH_STATE` | `~/.lavish-axi/state.json` (Lavish session state for the Review pages list, read only; `off` hides the list) |
 | `HIVE_GATEWAY_LAVISH_AXI` | `lavish-axi` on `PATH`, else `~/.local/bin/lavish-axi` (ends a review session for Close; `off` hides the Close buttons) |
 | `HIVE_GATEWAY_POWERSHELL` | `powershell.exe` on `PATH`, else `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` (the Machine page's Windows reads: boot time, session, restart pending; `off`, or a host without it, leaves those rows `unknown`) |
