@@ -987,7 +987,7 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 | Path | Holds | Write | Read |
 |---|---|---|---|
 | `C:\Program Files\Hive\Desktop\` | The program | SYSTEM, administrators | Everyone |
-| `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
+| `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the captain's account SID (`owner_sid`), the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\devices\` | Enrolled devices and passkey public keys; the `off` marker | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\secret\` | The agent identity private key | SYSTEM | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account |
@@ -997,6 +997,15 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 The audit log is readable by the captain's account so the desk, which runs as him, can
 show its last lines; it never holds a keystroke, clipboard text or anything from the
 screen ([section 12](#12-audit)).
+
+The settings key `owner_sid` is required: the captain's Windows account as a SID string
+of the form `S-1-5-21-a-b-c-rid`, digits only between the dashes. The installer (lane I)
+must write it. Settings without it, or with any other form of SID, are a `settings`
+fault. Each time the service opens the audit log, whether the file is new or was already
+there, it puts this access list on the open file, protected so that nothing is inherited
+from the folder: SYSTEM and administrators full access, the `owner_sid` account read
+only. If the settings cannot be read or the list cannot be set, the log counts as not
+opened ([section 12.4](#124-when-the-agent-cannot-write)).
 
 ### 10.4 Pipes
 
@@ -1047,6 +1056,15 @@ into a record; the helper still decides nothing. What the supervisor does with i
 - On any other connection, for `auth`: `REFUSE 1` for why `1`, otherwise `REFUSE 3`;
   the connection is dropped and a `sign-off` line is written with result `version` or
   `malformed`.
+
+The same holds for any other record that would refuse or reset a connection that carries
+something: a second `HELLO`, an `RX_ASSERT` or `RX_ENROL_KEY` that fits no challenge, or
+a `PEER_UP` that gives the connection's number again.
+
+- On the session's connection: the session ends with reason 9, in the order of
+  [section 4.4](#44-how-a-session-ends). No `REFUSE` is sent.
+- On the connection waiting for the enrolment answer: the enrolment ends unenrolled
+  (`ENROL_DONE(0)`, an `enrol` audit line) and the opening closes.
 
 `RX_BAD` was added while building the supervisor and is waiting for the security lane's
 review ([section 14](#14-versions-and-changing-this-document), open point 15).
@@ -1217,7 +1235,8 @@ read, or the audit log, the `off` marker or the device list could not be written
 
 ### 12.4 When the agent cannot write
 
-The agent does not run unaudited. If the audit log cannot be opened at service start, or
+The agent does not run unaudited. If the audit log cannot be opened at service start
+(which includes putting its access list on it, [section 10.3](#103-files)), or
 any audit line cannot be written, the supervisor faults with `settings`:
 
 - It does not arm, open enrolment, or accept a sign-off that would open or resume a

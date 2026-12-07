@@ -305,6 +305,7 @@ fn settings() -> Settings {
         rp_id: "desk.example.ts.net".into(),
         port: 48446,
         desk: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8480),
+        owner_sid: "S-1-5-21-1004336348-1177238915-682003330-1001".into(),
         tiles: Tiles::default(),
     }
 }

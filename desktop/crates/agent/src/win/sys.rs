@@ -2,17 +2,19 @@
 
 use std::ffi::c_void;
 use std::io;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::{
     GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WIN32_ERROR,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, IsWellKnownSid, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, IsWellKnownSid,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     TOKEN_USER, TokenUser, WinLocalSystemSid,
 };
 use windows_sys::Win32::System::RemoteDesktop::{
@@ -79,6 +81,46 @@ impl SecurityDescriptor {
             lpSecurityDescriptor: self.0,
             bInheritHandle: i32::from(inherit),
         }
+    }
+
+    /// Replaces the access list of the open file `file` with this descriptor's, protected
+    /// so that it takes nothing from the folder. The handle must have been opened with
+    /// `WRITE_DAC`.
+    pub fn protect(&self, file: &impl AsRawHandle) -> io::Result<()> {
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut dacl: *mut ACL = null_mut();
+        // SAFETY: `self.0` is a valid descriptor until `self` is dropped, and the three
+        // out pointers are valid; on success `dacl` points inside the descriptor.
+        let ok =
+            unsafe { GetSecurityDescriptorDacl(self.0, &mut present, &mut dacl, &mut defaulted) };
+        if ok == 0 {
+            return Err(last_error());
+        }
+        if present == 0 || dacl.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the descriptor has no access list",
+            ));
+        }
+        // SAFETY: the handle is open for as long as `file` is borrowed; `dacl` points
+        // inside `self.0`, which outlives the call; the owner, group and audit-list
+        // pointers may be null because their information bits are not set.
+        let code = unsafe {
+            SetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                dacl,
+                null_mut(),
+            )
+        };
+        if code != 0 {
+            return Err(io::Error::from_raw_os_error(code as i32));
+        }
+        Ok(())
     }
 }
 
@@ -152,7 +194,7 @@ pub fn running_as_system() -> bool {
     // SID; Windows writes at most the length given.
     let ok = unsafe {
         GetTokenInformation(
-            std::os::windows::io::AsRawHandle::as_raw_handle(&token),
+            token.as_raw_handle(),
             TokenUser,
             buffer.as_mut_ptr() as *mut c_void,
             (buffer.len() * 8) as u32,

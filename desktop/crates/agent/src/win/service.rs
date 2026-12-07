@@ -204,14 +204,17 @@ fn boot(locked: bool) -> Result<Boot<NoPasskeyCheck>, String> {
 
 fn serve(reporter: &mut Reporter, sender: Sender<Ev>, events: Receiver<Ev>) {
     let clock = Clock(Instant::now());
-    let audit = open_audit_log()
-        .ok()
-        .map(|file| AuditLog::new(file, Coarse(EventLog::open()), VERSION));
     let mut console = console_session();
     let locked = console.is_some_and(session_locked);
-    // Without its files or its audit log the agent does not run (12.4).
-    let (boot, audit) = match (boot(locked), audit) {
-        (Ok(boot), Some(audit)) => (boot, audit),
+    // Without its files or its audit log the agent does not run (12.4). The log's access
+    // rule names the captain's account, which the settings give.
+    let boot = boot(locked).ok();
+    let audit = boot
+        .as_ref()
+        .and_then(|boot| open_audit_log(&boot.settings.owner_sid).ok())
+        .map(|file| AuditLog::new(file, Coarse(EventLog::open()), VERSION));
+    let (boot, audit) = match (boot, audit) {
+        (Some(boot), Some(audit)) => (boot, audit),
         (_, audit) => return serve_broken(reporter, &clock, audit, &events),
     };
     let mut host = WinHost::new(sender.clone(), audit);

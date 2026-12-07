@@ -13,7 +13,8 @@
 //! - The Windows Event Log mirror ([`Event::mirror`]) carries only the coarse event words
 //!   section 12.1 lists, with no keys (S16).
 //!
-//! The access list the file is created with is [`acl::audit_log_sddl`] (section 10.3).
+//! The file's access list is [`acl::audit_log_sddl`] (section 10.3); the Windows service
+//! puts it on the file each time it opens the log.
 
 #![forbid(unsafe_code)]
 
@@ -777,8 +778,9 @@ impl Mirror for NoMirror {
     fn report(&mut self, _: MirrorWord) {}
 }
 
-/// The audit writer: one line per event to the log file (opened for append, created with
-/// [`acl::audit_log_sddl`] on Windows), and the coarse word to the Event Log.
+/// The audit writer: one line per event to the log file (opened for append; on Windows the
+/// service puts [`acl::audit_log_sddl`] on it at every open), and the coarse word to the
+/// Event Log.
 pub struct AuditLog<W: io::Write, M: Mirror> {
     file: W,
     mirror: M,

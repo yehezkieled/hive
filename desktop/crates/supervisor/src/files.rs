@@ -42,6 +42,9 @@ pub struct Settings {
     pub port: u16,
     /// The desk, on loopback.
     pub desk: SocketAddrV4,
+    /// The captain's Windows account, as a SID: the one account besides SYSTEM and
+    /// administrators that reads the audit log (10.3).
+    pub owner_sid: String,
     /// What the tiles start.
     pub tiles: Tiles,
 }
@@ -73,6 +76,7 @@ struct SettingsFile {
     #[serde(default = "default_port")]
     port: u16,
     desk: String,
+    owner_sid: String,
     admin_shell: Option<CommandFile>,
     wsl: Option<CommandFile>,
     firstmate_window: Option<String>,
@@ -137,6 +141,9 @@ impl Settings {
         if !desk.ip().is_loopback() {
             return Err(bad("settings: the desk must be on loopback"));
         }
+        if hive_desktop_audit::acl::check_user_sid(&f.owner_sid).is_err() {
+            return Err(bad("settings: owner_sid must be a user account SID"));
+        }
         if f.apps.len() > MAX_APPS {
             return Err(bad("settings: at most 16 apps"));
         }
@@ -160,6 +167,7 @@ impl Settings {
             rp_id: f.rp_id,
             port: f.port,
             desk,
+            owner_sid: f.owner_sid,
             tiles: Tiles {
                 admin_shell: f.admin_shell.map(command).transpose()?,
                 wsl: f.wsl.map(command).transpose()?,
@@ -293,6 +301,7 @@ mod tests {
         "origin": "https://desk.example.ts.net:8446",
         "rp_id": "desk.example.ts.net",
         "desk": "127.0.0.1:8480",
+        "owner_sid": "S-1-5-21-1004336348-1177238915-682003330-1001",
         "admin_shell": {"program": "C:\\Program Files\\WindowsApps\\wt.exe", "args": "-p PowerShell", "elevate": true},
         "wsl": {"program": "C:\\wt.exe", "args": "-p Ubuntu"},
         "firstmate_window": "firstmate",
@@ -303,6 +312,7 @@ mod tests {
     fn settings_are_read_strictly() {
         let s = Settings::from_json(SETTINGS).unwrap();
         assert_eq!(s.port, 48446);
+        assert_eq!(s.owner_sid, "S-1-5-21-1004336348-1177238915-682003330-1001");
         assert!(s.tiles.admin_shell.as_ref().unwrap().elevate);
         assert_eq!(s.tiles.apps[0].label, "Notepad");
         for broken in [
@@ -311,6 +321,10 @@ mod tests {
             SETTINGS.replace("127.0.0.1", "100.64.0.1"),
             SETTINGS.replace("C:\\\\Windows\\\\notepad.exe", "notepad.exe"),
             SETTINGS.replace("\"v\": 1,", "\"v\": 1, \"extra\": 0,"),
+            SETTINGS.replace("\"owner_sid\"", "\"apps\": [], \"owner\""),
+            SETTINGS.replace("S-1-5-21-1004336348-1177238915-682003330-1001", "S-1-1-0"),
+            SETTINGS.replace("S-1-5-21-1004336348-1177238915-682003330-1001", "S-1-5-18"),
+            SETTINGS.replace("-682003330-1001", "-682003330-1001)(A;;FA;;;WD"),
             SETTINGS.replace("\"rp_id\": \"desk.example.ts.net\"", "\"rp_id\": \"evil\""),
             SETTINGS.replace(
                 "\"rp_id\": \"desk.example.ts.net\"",

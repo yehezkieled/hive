@@ -8,14 +8,13 @@ use std::path::Path;
 
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateFileW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
-    FILE_SHARE_READ, OPEN_ALWAYS,
+    FILE_SHARE_READ, OPEN_ALWAYS, WRITE_DAC,
 };
 
 use super::sys::{SecurityDescriptor, owned, wide};
 use crate::paths;
 
-fn create(path: &Path, sddl: &str, access: u32, disposition: u32) -> io::Result<File> {
-    let sd = SecurityDescriptor::from_sddl(sddl)?;
+fn create(path: &Path, sd: &SecurityDescriptor, access: u32, disposition: u32) -> io::Result<File> {
     let attributes = sd.attributes(false);
     let name = wide(&path.to_string_lossy());
     // SAFETY: `name` is NUL-terminated and `attributes` points at `sd`; both outlive the
@@ -44,7 +43,8 @@ pub fn write_atomic(path: &str, bytes: &[u8], sddl: &str) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let mut file = create(&temp, sddl, FILE_GENERIC_WRITE, CREATE_NEW)?;
+    let sd = SecurityDescriptor::from_sddl(sddl)?;
+    let mut file = create(&temp, &sd, FILE_GENERIC_WRITE, CREATE_NEW)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
@@ -52,17 +52,22 @@ pub fn write_atomic(path: &str, bytes: &[u8], sddl: &str) -> io::Result<()> {
     std::fs::rename(&temp, path)
 }
 
-/// The audit log, opened to append. Made with the administrators-only rule when it does
-/// not exist yet; the installer gives the captain's account read access (10.3). A log
-/// that exists keeps the installer's rule: it names the captain's account, which the
-/// service does not know, so the service cannot write that rule again.
-pub fn open_audit_log() -> io::Result<File> {
-    create(
+/// The audit log, opened to append, with the access rule of section 10.3 for the captain's
+/// account `owner_sid` put on it at every open: Windows applies a rule only to a file it
+/// makes, so a log that already exists is given the rule again. Any failure is an error,
+/// and the service does not run without its log (12.4).
+pub fn open_audit_log(owner_sid: &str) -> io::Result<File> {
+    let sddl = hive_desktop_audit::acl::audit_log_sddl(owner_sid)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let sd = SecurityDescriptor::from_sddl(&sddl)?;
+    let file = create(
         Path::new(paths::AUDIT_LOG),
-        hive_desktop_audit::acl::ADMIN_ONLY,
-        FILE_APPEND_DATA,
+        &sd,
+        FILE_APPEND_DATA | WRITE_DAC,
         OPEN_ALWAYS,
-    )
+    )?;
+    sd.protect(&file)?;
+    Ok(file)
 }
 
 /// `hive-desktop.exe status`: prints the public status file.
