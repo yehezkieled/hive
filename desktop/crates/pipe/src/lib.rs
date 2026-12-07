@@ -11,6 +11,8 @@
 //!   the net helper's side: it turns one data-channel message into such a record.
 //! - [`session`]: supervisor and session helper.
 //! - [`media`]: session helper and net helper (the picture and its feedback).
+//! - [`console`]: the raised console's requests to the supervisor over the
+//!   administrators-only pipe (section 10.2).
 //!
 //! No record holds DER, JSON, CBOR or any other self-describing network value. This crate
 //! depends on no crate that holds a key, so the net helper, which links it, cannot reach
@@ -18,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod console;
 pub mod media;
 pub mod net;
 pub mod session;

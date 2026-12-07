@@ -116,7 +116,7 @@ pub mod from_types {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToSession {
     /// Start: the first `gen`, the tiles, the secure window's end.
-    Start(Start),
+    Start(Box<Start>),
     /// A connection is signed off: send `SCREEN`, the pointer shape and `APPS`; start the
     /// picture with a key frame.
     Attached,
@@ -312,7 +312,7 @@ impl ToSession {
                     let command = get_command(&mut r)?.ok_or(PipeError::Range("app command"))?;
                     apps.push(App { label, command });
                 }
-                ToSession::Start(Start {
+                ToSession::Start(Box::new(Start {
                     first_gen,
                     secure_until_ms,
                     tiles: Tiles {
@@ -322,7 +322,7 @@ impl ToSession {
                         firstmate,
                         apps,
                     },
-                })
+                }))
             }
             ATTACHED => ToSession::Attached,
             INPUT => {
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn records_round_trip() {
         let to = [
-            ToSession::Start(Start {
+            ToSession::Start(Box::new(Start {
                 first_gen: 7,
                 secure_until_ms: 1_796_600_000_000,
                 tiles: Tiles {
@@ -461,12 +461,12 @@ mod tests {
                         command: cmd("C:\\Windows\\notepad.exe"),
                     }],
                 },
-            }),
-            ToSession::Start(Start {
+            })),
+            ToSession::Start(Box::new(Start {
                 first_gen: 1,
                 secure_until_ms: 0,
                 tiles: Tiles::default(),
-            }),
+            })),
             ToSession::Attached,
             ToSession::Input {
                 channel: Channel::Ptr,
