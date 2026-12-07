@@ -12,7 +12,12 @@ from __future__ import annotations
 
 from hive.gateway.pages.chat import render_chat
 from hive.gateway.pages.config import render_config
-from hive.gateway.pages.desktop import render_desktop
+from hive.gateway.pages.desktop import (
+    DESKTOP_SCRIPT,
+    DESKTOP_SCRIPT_CSP_HASH,
+    DesktopView,
+    render_desktop,
+)
 from hive.gateway.pages.home import render_home
 from hive.gateway.pages.links import render_links
 from hive.gateway.pages.machine import MACHINE_REFRESH_MS, render_machine
@@ -43,7 +48,10 @@ __all__ = [
     "BOARD_RE",
     "COMB",
     "CSS",
+    "DESKTOP_SCRIPT",
+    "DESKTOP_SCRIPT_CSP_HASH",
     "Ctx",
+    "DesktopView",
     "MACHINE_REFRESH_MS",
     "MARK",
     "NAV",

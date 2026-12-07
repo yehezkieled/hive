@@ -10,10 +10,12 @@ fallback instead of breaking.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
+import signal
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,14 +75,21 @@ async def run_snapshot(settings: GatewaySettings) -> Snapshot:
             stderr=asyncio.subprocess.DEVNULL,
             env=env,
             cwd=str(settings.fm_home),
+            start_new_session=True,
         )
     except OSError:
         return Snapshot(None, None, None, "could not run the firstmate snapshot")
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), settings.snapshot_timeout_s)
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        # Hung, or the desk is stopping: a read is safe to end, with all it started. Read its
+        # pipe to the end so not even the pipe's transport outlives the loop.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.communicate(), 2)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         return Snapshot(None, None, None, "firstmate snapshot timed out")
     if proc.returncode != 0 or len(out) > _MAX_OUTPUT:
         return Snapshot(None, None, None, "firstmate snapshot failed")

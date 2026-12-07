@@ -31,9 +31,35 @@ def test_desk_starts_on_the_default_port(monkeypatch, value: str) -> None:
     monkeypatch.setenv("HIVE_GATEWAY_PORT", value)
     seen: dict[str, int] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(port=kw["port"]))
-    monkeypatch.setattr(desk, "create_app", lambda: object())
+    monkeypatch.setattr(desk, "create_app", lambda *_a, **_k: object())
     desk.main()
     assert seen["port"] == DEFAULT_PORT
+
+
+def test_desk_refuses_the_no_passkey_profile_on_its_own_port(monkeypatch) -> None:
+    import uvicorn
+
+    from hive.gateway import __main__ as desk
+
+    monkeypatch.setenv("HIVE_GATEWAY_PORT", str(DEFAULT_PORT))
+    monkeypatch.setenv("HIVE_GATEWAY_DESKTOP_AUTH", "dev-none")
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: pytest.fail("the desk started"))
+    with pytest.raises(SystemExit, match="dev-none"):
+        desk.main()
+
+
+def test_a_throwaway_desk_may_run_without_a_passkey(monkeypatch) -> None:
+    import uvicorn
+
+    from hive.gateway import __main__ as desk
+
+    monkeypatch.setenv("HIVE_GATEWAY_PORT", "18480")
+    monkeypatch.setenv("HIVE_GATEWAY_DESKTOP_AUTH", "dev-none")
+    seen: dict[str, int] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(port=kw["port"]))
+    monkeypatch.setattr(desk, "create_app", lambda *_a, **_k: object())
+    desk.main()
+    assert seen["port"] == 18480
 
 
 class _StopError(Exception):

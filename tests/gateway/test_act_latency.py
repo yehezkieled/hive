@@ -105,6 +105,19 @@ def home(tmp_path: Path) -> Path:
         f"[ -e '{tmp_path}/slow' ] && sleep {SLOW_S}\n"
         'echo "fleet-up: firstmate: herdr server did not come up within 20s"\nexit 1',
     )
+    # the Desktop tab's fake sc.exe (never the real one): the agent's service runs; slow
+    # like the rest while the switch is on
+    _write(
+        tmp_path / "sc",
+        f"[ -e '{tmp_path}/slow' ] && sleep {SLOW_S}\n"
+        'echo "SERVICE_NAME: HiveDesktop"; echo "        STATE              : 4  RUNNING"',
+    )
+    public = tmp_path / "desktop" / "public"
+    public.mkdir(parents=True)
+    (public / "status.json").write_text(
+        '{"v":1,"state":"idle","since":1,"fault":"","version":"0.1.0"}'
+    )
+    (public / "identity.pub").write_text("04" + "ab" * 64 + "\n")
     return write_config(tmp_path)
 
 
@@ -153,12 +166,18 @@ def client(home: Path) -> Iterator[TestClient]:
         systemctl=home / "probe",
         herdr=home / "herdr",
         fleet_up=home / "fleet-up",
+        desktop=True,
+        desktop_root=home / "desktop",
+        desktop_sc=home / "sc",
     )
     app = create_app(settings, tokens=CSRF, wake=_wake_service(settings, home))
     before = _descendants()
     # One event loop for the whole test (as in production), so a run left going survives.
     with TestClient(app, client=("127.0.0.1", 5000), follow_redirects=False) as c:
         page = c.get("/", headers={k: v for k, v in GOOD.items() if k != "accept"})
+        assert page.status_code == 200
+        # the Desktop tab's page reads the agent's service state, as a visit before a tap does
+        page = c.get("/machine/desktop", headers={k: v for k, v in GOOD.items() if k != "accept"})
         assert page.status_code == 200
         (home / "slow").write_text("")  # from here on everything firstmate runs is slow
         yield c
@@ -250,6 +269,13 @@ CASES: dict[str, Callable[[str], dict]] = {
         "step": CSRF.step_up("run", f"restart-clipdesk:-:{rid}"),
     },
     "terminal": lambda rid: {"rid": rid, "step": CSRF.step_up("terminal", f"open:{rid}")},
+    # the agent's sc.exe hangs while the switch is on; the arm runs behind the answer
+    "desktop": lambda rid: {
+        "rid": rid,
+        "op": "open",
+        "tile": "6",
+        "step": CSRF.step_up("desktop", f"open:6:0:{rid}"),
+    },
     # firstmate is down and the fleet-up step hangs while the switch is on
     "wake": lambda rid: {"rid": rid, "step": CSRF.step_up("wake", f"firstmate:{rid}")},
     "restart": lambda rid: {"rid": rid, "step": CSRF.step_up("restart", f"firstmate:{rid}")},
@@ -287,7 +313,7 @@ def test_act_answers_within_a_second_when_firstmate_is_slow(
     assert took < BUDGET_S, f"/act/{name} took {took:.2f}s"
     assert res.status_code in (200, 202), res.text
     body = res.json()
-    assert body["ok"] is True and ("pass" if name == "terminal" else "message") in body
+    assert body["ok"] is True and ("pass" if name in ("terminal", "desktop") else "message") in body
     assert not body.get("confirm"), body  # the executing step, not a confirm
     print(f"TIMING {name} {took:.2f}s {res.status_code} {body.get('message', 'pass')}")
 
