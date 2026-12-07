@@ -231,7 +231,19 @@ eq('a relay candidate', P.checkAnswer(answer([cand('100.64.0.1', 'relay')])).why
 eq('a TCP candidate', P.checkAnswer(answer([cand('100.64.0.1', 'host', 'tcp')])).why, 'candidate');
 eq('a host name', P.checkAnswer(answer([cand('abc.local')])).why, 'candidate');
 eq('a leading zero', P.checkAnswer(answer([cand('100.064.0.1')])).why, 'candidate');
-eq('a LAN address the page allows', P.checkAnswer(answer([cand('172.19.0.5')]), ['100.64.0.0/10', '172.16.0.0/12']).ok, true);
+eq('a private address', P.checkAnswer(answer([cand('172.19.0.5')])).why, 'address');
+eq('this host', P.checkAnswer(answer([cand('127.0.0.1')])).why, 'address');
+eq('no caller widens the range', P.checkAnswer(answer([cand('172.19.0.5')]), ['172.16.0.0/12']).why, 'address');
+
+// ---- mouse buttons: one changed while another is held (8.3) -------------------------------------
+// hold left, press right, let go of left, let go of right
+eq('left goes down', P.buttonChanges(0, 1), [{ button: 0, down: true }]);
+eq('right goes down under left', P.buttonChanges(1, 3), [{ button: 1, down: true }]);
+eq('left comes up under right', P.buttonChanges(3, 2), [{ button: 0, down: false }]);
+eq('right comes up', P.buttonChanges(2, 0), [{ button: 1, down: false }]);
+eq('middle is button 2', P.buttonChanges(0, 4), [{ button: 2, down: true }]);
+eq('everything held is let go at once', P.buttonChanges(7, 0).map((c) => [c.button, c.down]), [[0, false], [1, false], [2, false]]);
+eq('nothing changed', P.buttonChanges(5, 5), []);
 
 // ---- keys --------------------------------------------------------------------------------------
 eq('KeyA', P.scancode('KeyA'), { scancode: 0x1e, extended: false });

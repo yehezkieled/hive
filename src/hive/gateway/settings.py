@@ -122,8 +122,6 @@ class GatewaySettings:
     desktop: bool = False
     # The agent's data folder: public/status.json, public/identity.pub, pairing/, audit.log.
     desktop_root: Path = Path(DEFAULT_DESKTOP_ROOT)
-    # The pairing key file the agent's link proves itself with; None: <root>/pairing/pairing.key.
-    desktop_pairing: Path | None = None
     # sc.exe, which reads the agent's service and sends it the arm code; None: never armed.
     desktop_sc: Path | None = None
     # Development only: the page signs off without a passkey (protocol.md section 13). A desk
@@ -155,7 +153,7 @@ class GatewaySettings:
 
     @property
     def desktop_pairing_key(self) -> Path:
-        return self.desktop_pairing or self.desktop_root / "pairing" / "pairing.key"
+        return self.desktop_root / "pairing" / "pairing.key"
 
     def check(self) -> None:
         """Settings the desk must refuse to start with."""
@@ -217,7 +215,6 @@ class GatewaySettings:
             desktop_root=Path(
                 env.get("HIVE_GATEWAY_DESKTOP_ROOT", "").strip() or DEFAULT_DESKTOP_ROOT
             ).expanduser(),
-            desktop_pairing=_optional_path(env.get("HIVE_GATEWAY_DESKTOP_PAIRING", "").strip()),
             desktop_sc=_binary(
                 env.get("HIVE_GATEWAY_DESKTOP_SC", "").strip(), "sc.exe", WINDOWS_SC
             ),
@@ -239,10 +236,6 @@ def _binary(value: str, name: str, *fallbacks: Path) -> Path | None:
     if found:
         return Path(found)
     return next((p for p in fallbacks if p.is_file()), None)
-
-
-def _optional_path(value: str) -> Path | None:
-    return Path(value).expanduser() if value else None
 
 
 def tailscale_binary(env: Mapping[str, str]) -> Path | None:

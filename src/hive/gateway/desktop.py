@@ -34,7 +34,6 @@ import re
 import secrets
 import signal
 import time
-from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,8 +74,6 @@ MAX_MESSAGE = 32 * 1024
 MAX_SDP = 16 * 1024
 OPEN_LIMIT = 6
 OPEN_WINDOW_S = 900.0
-ATTACH_LIMIT = 30
-ATTACH_WINDOW_S = 600.0
 APPS = 16  # places in the agent's app list (tile 5's arg is 0 to 15)
 
 LABEL_LINK = b"hive-desktop/1 link\x00"
@@ -88,7 +85,7 @@ _VERSION = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
 _SC_STATE = re.compile(r"STATE\s*:\s*(\d+)")
 
 # Close codes the page reads. 4401: confirm again. 4409: the pass is in use elsewhere.
-CLOSE_STEP_UP, CLOSE_IN_USE, CLOSE_LIMIT, CLOSE_END = 4401, 4409, 4429, 4000
+CLOSE_STEP_UP, CLOSE_IN_USE, CLOSE_END = 4401, 4409, 4000
 
 # The fixed sentences the desk answers with, by word. Nothing the page or the agent sent is
 # ever part of one.
@@ -198,11 +195,8 @@ def parse_identity(text: str) -> str | None:
 
 
 def parse_pairing_key(raw: bytes) -> bytes | None:
-    """The pairing key: 32 bytes, kept raw or as 64 hex characters with an optional line end."""
-    if len(raw) == 32:
-        return raw
-    text = raw.decode("ascii", "replace").strip()
-    return bytes.fromhex(text) if re.fullmatch(r"[0-9a-fA-F]{64}", text) else None
+    """The pairing key: exactly 32 bytes (section 5.3)."""
+    return raw if len(raw) == 32 else None
 
 
 def link_proof(key: bytes, desk_nonce: bytes, agent_nonce: bytes) -> bytes:
@@ -287,14 +281,18 @@ Runner = Callable[[list[str], float], Awaitable[tuple[int, str]]]
 
 
 async def run_command(argv: list[str], timeout: float) -> tuple[int, str]:
-    """Run ``argv`` with no shell; its exit code and output, or (-1, "") when it hangs."""
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        start_new_session=True,
-    )
+    """Run ``argv`` with no shell; its exit code and output, or (-1, "") when it cannot start
+    or hangs."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
+        )
+    except OSError:
+        return -1, ""
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
@@ -326,7 +324,6 @@ class DesktopService:
         self._open_limit = open_limit
         self._passes: dict[str, Pass] = {}
         self._spent: dict[str, float] = {}
-        self._attaches: deque[float] = deque()
         self._link: _Link | None = None
         self._link_changed = asyncio.Event()
         self._service = "unknown"
@@ -367,7 +364,7 @@ class DesktopService:
 
     def _pairing_key(self) -> bytes | None:
         try:
-            return parse_pairing_key(self.settings.desktop_pairing_key.read_bytes()[:128])
+            return parse_pairing_key(self.settings.desktop_pairing_key.read_bytes()[:33])
         except OSError:
             return None
 
@@ -444,8 +441,8 @@ class DesktopService:
         """Every 5 s while the agent is armed, in enrolment, live or ending (section 5.5)."""
         while True:
             await asyncio.sleep(STATUS_EVERY_S)
-            st = await self.status(fresh=True, wait=SC_TIMEOUT_S)
-            if st.state not in POLL_STATES:
+            await self.status(fresh=True, wait=SC_TIMEOUT_S)
+            if self.peek().state not in POLL_STATES:
                 return
 
     def _alerts(self, before: Status | None, now: Status) -> None:
@@ -536,11 +533,6 @@ class DesktopService:
 
     def _attach(self, token: object, who: str) -> Pass:
         now = time.time()
-        while self._attaches and self._attaches[0] <= now - ATTACH_WINDOW_S:
-            self._attaches.popleft()
-        if len(self._attaches) >= ATTACH_LIMIT:
-            raise EndError("rate-limited", CLOSE_LIMIT)
-        self._attaches.append(now)
         p = self._passes.get(token) if isinstance(token, str) and len(token) < 200 else None
         if p is None or not hmac.compare_digest(p.who, who):
             raise EndError("step-up", CLOSE_STEP_UP)
@@ -722,7 +714,7 @@ class DesktopService:
             return False
         t = msg.get("t")
         if t == "poke" and set(msg) == {"t"}:
-            await self.status(fresh=True, wait=SC_TIMEOUT_S)
+            self._spawn(self.status(fresh=True, wait=SC_TIMEOUT_S))
             return True
         if t == "answer" and set(msg) == {"t", "id", "sdp"} and _sdp(msg["sdp"]):
             result = ("answer", msg["sdp"])

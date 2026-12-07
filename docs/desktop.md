@@ -69,8 +69,7 @@ loses focus or is hidden are released at once.
 
 - **12 hours** at most per pass; a pass not used within **3 minutes** expires. One pass
   serves one connection; it is revoked when the agent leaves armed, enrolling or live.
-- **6 opens per 15 minutes**, counted across desk restarts (`desktop-opens`);
-  **30 connection attempts per 10 minutes**.
+- **6 opens per 15 minutes**, counted across desk restarts (`desktop-opens`).
 - Session length, idle end and the lock at the end are the agent's (protocol.md 4.3).
 - If the connection drops, the page tries to come back for **50 seconds**, then returns
   to the tiles.
@@ -114,8 +113,7 @@ loses focus or is hidden are released at once.
 | Variable | Default and meaning |
 |---|---|
 | `HIVE_GATEWAY_DESKTOP` | off; `on` turns the tab on |
-| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop`: the agent's data folder (`public/status.json`, `public/identity.pub`, `pairing/`) |
-| `HIVE_GATEWAY_DESKTOP_PAIRING` | `<root>/pairing/pairing.key`: the link's pairing key, 32 raw bytes or 64 hex characters |
+| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop`: the agent's data folder (`public/status.json`, `public/identity.pub`, and `pairing/pairing.key`, the link's pairing key: exactly 32 raw bytes) |
 | `HIVE_GATEWAY_DESKTOP_SC` | `sc.exe` on `PATH`, else `/mnt/c/Windows/System32/sc.exe`: reads the service and sends the arm code; `off` never arms |
-| `HIVE_GATEWAY_DESKTOP_AUTH` | unset; `dev-none` signs off without a passkey (protocol.md 13) for a throwaway desk. The page then shows a red DEV banner, and also accepts private LAN answers. A desk on the live port refuses to start with it. |
+| `HIVE_GATEWAY_DESKTOP_AUTH` | unset; `dev-none` signs off without a passkey (protocol.md 13) for a throwaway desk. The page then shows a red DEV banner; it still refuses an answer from outside `100.64.0.0/10`. A desk on the live port refuses to start with it. |
 | `HIVE_GATEWAY_PORT` | `8480`; the agent's link must name it in its `Host` |

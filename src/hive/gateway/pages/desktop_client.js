@@ -16,7 +16,6 @@
   var T = P.T;
   var IDENTITY = root.getAttribute('data-identity') || '';
   var DEV = root.getAttribute('data-dev') === '1';
-  var RANGES = (root.getAttribute('data-ranges') || '100.64.0.0/10').split(' ');
   var CSRF = root.getAttribute('data-csrf') || '';
   var TILES = ['', 'Unlock the PC', 'Admin PowerShell', 'WSL terminal', 'Firstmate’s window', 'An app', 'Whole screen'];
   var RUNGS = ['', 'Sharp', 'Standard', 'Light', 'Survival'];
@@ -61,7 +60,7 @@
   var screen = null, gen = 0, caps = 0, inputOpen = true, desktopKind = 0;
   var shapes = {}, shapeId = -1, cursorOn = false;
   var apps = null, mode = 'mouse', zoom = 1, panX = 0, panY = 0;
-  var latched = {}, held = {}, comingBack = 0, lastEnd = '', touchWait = false, closing = false;
+  var latched = {}, held = {}, mouseDown = 0, comingBack = 0, touchWait = false;
   try { var saved = JSON.parse(sessionStorage.getItem('hive-desktop-apps') || 'null'); if (Array.isArray(saved)) apps = saved; } catch (e) { /* none kept */ }
 
   function note(t, keep) {
@@ -191,6 +190,12 @@
     show('closed', 'Pick what to open. Each tile asks for its own confirm.');
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
   }
+  // The agent's state changed under the tiles (enrolled, or turned off): the desk draws them again.
+  function regate(text) {
+    toGate(text);
+    try { sessionStorage.setItem('hive-desktop-note', text); } catch (e) { /* not kept */ }
+    location.reload();
+  }
 
   // ---- the set-up websocket and WebRTC ---------------------------------------------------
   function start() {
@@ -213,11 +218,12 @@
     try { s.pc.close(); } catch (e) { /* gone */ }
     video.srcObject = null;
     held = {};
+    mouseDown = 0;
   }
 
   function connect() {
     teardown();
-    var s = { closed: false, inbox: [], waiters: [], sealedReady: false };
+    var s = { closed: false, inbox: [], waiters: [], sealedReady: false, endText: '' };
     S = s;
     var ws;
     try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/machine/desktop/ws'); }
@@ -234,7 +240,7 @@
       if (m.t === 'go') { offer(s).catch(function () { fail('This browser could not start the connection.'); }); return; }
       if (m.t === 'answer' && typeof m.sdp === 'string') {
         answered = true;
-        var ok = P.checkAnswer(m.sdp, RANGES);
+        var ok = P.checkAnswer(m.sdp);
         if (!ok.ok) return fail('The PC’s answer did not come from a tailnet address, so nothing was opened.');
         s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).then(function () {
           overlay('Connecting to the PC…');
@@ -242,15 +248,15 @@
         }, function () { fail('The PC’s answer could not be used.'); });
         return;
       }
-      if (m.t === 'end') { lastEnd = typeof m.text === 'string' ? m.text : ''; s.endWord = m.reason; }
+      if (m.t === 'end') { s.endText = typeof m.text === 'string' ? m.text : ''; s.endWord = m.reason; }
     };
     ws.onclose = function (ev) {
       if (S !== s || answered) return;
       var word = s.endWord;
       if (word === 'step-up' || word === 'expired' || word === 'in-use' || ev.code === 4401 || ev.code === 4409) {
-        return toGate(lastEnd || 'Tap a tile to open the desktop again.');
+        return toGate(s.endText || 'Tap a tile to open the desktop again.');
       }
-      fail(lastEnd || 'The desk closed the connection. Nothing was opened.');
+      fail(s.endText || 'The desk closed the connection. Nothing was opened.');
     };
   }
 
@@ -474,7 +480,8 @@
       case 'READY': {
         s.sealedReady = true;
         session = { id: f.session_id, offset: f.now_ms - Date.now(), ends: f.ends_ms, secure: f.secure_until_ms,
-          idle: f.idle_s, label: f.label, path: f.path, title: pending && pending.tile ? TILES[pending.tile] : 'Desktop' };
+          idle: f.idle_s, label: f.label, path: f.path,
+          title: pending && pending.tile ? TILES[pending.tile] : (session && session.title) || 'Desktop' };
         comingBack = 0;
         overlay(screen ? '' : 'Waiting for the first picture…');
         show('live');
@@ -482,7 +489,7 @@
         s.keepalive = setInterval(function () { auth(P.enc.keepalive()); }, 5000);
         s.stats = setInterval(function () { stats(s); }, 2000);
         if (f.state === 2) note('Back on the same desktop.');
-        if (pending && pending.tile && f.state === 1) {
+        if (pending && pending.tile) {
           if (pending.pick) showApps(true);
           else ctl(P.enc.tile(pending.tile, pending.tile === 5 ? pending.arg : 0));
         }
@@ -508,7 +515,7 @@
         return;
       case 'OFF_DONE':
         s.closed = true;
-        toGate('The desktop is off. Only the PC can turn it on again.');
+        regate('The desktop is off. Only the PC can turn it on again.');
         return;
       case 'ENROL_WAIT':
         overlay('', null);
@@ -518,7 +525,7 @@
         return;
       case 'ENROL_DONE':
         s.closed = true;
-        toGate(f.ok ? 'This device is set up. Tap a tile to open the desktop.' : 'The PC did not enrol this device.');
+        regate(f.ok ? 'This device is set up. Tap a tile to open the desktop.' : 'The PC did not enrol this device.');
         return;
     }
   }
@@ -586,7 +593,7 @@
   function lost(s) {
     if (S !== s || s.closed) return;
     s.closed = true;
-    if (!session || !pass) return fail(lastEnd || 'The connection to the PC was lost. Nothing was opened.');
+    if (!session || !pass) return fail(s.endText || 'The connection to the PC was lost. Nothing was opened.');
     if (!comingBack) comingBack = Date.now();
     if (Date.now() - comingBack > 50000) return toGate('The connection was lost for too long. The PC locks itself; tap a tile to open it again.');
     teardown();
@@ -692,7 +699,18 @@
   }
 
   // ---- pointer, mouse and touch ------------------------------------------------------------
-  var BUTTONS = { 0: 0, 1: 2, 2: 1, 3: 3, 4: 4 };
+  // Mouse buttons follow e.buttons, so one pressed or let go while another is held is not missed.
+  function mouseButtons(buttons, p) {
+    P.buttonChanges(mouseDown, buttons & 31).forEach(function (c) {
+      var bit = 1 << c.button;
+      if (c.down) {
+        if (!mayInput()) return;
+        ptr(P.enc.move(gen, p.x, p.y));
+        mouseDown |= bit;
+      } else mouseDown &= ~bit; // a release is always applied, whatever the screen shows (section 8.6)
+      ctl(P.enc.button(gen, c.button, c.down, p.x, p.y));
+    });
+  }
   var touches = {}, contacts = [], gesture = null;
   function setMode(m) {
     mode = m;
@@ -715,10 +733,7 @@
     var p = posOf(e.clientX, e.clientY);
     if (e.pointerType !== 'touch') {
       drawCursor();
-      if (!mayInput()) return;
-      ptr(P.enc.move(gen, p.x, p.y));
-      held['b' + e.button] = true;
-      ctl(P.enc.button(gen, BUTTONS[e.button] === undefined ? 0 : BUTTONS[e.button], true, p.x, p.y));
+      mouseButtons(e.buttons, p);
       return;
     }
     touches[e.pointerId] = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: Date.now() };
@@ -738,6 +753,7 @@
     var p = posOf(e.clientX, e.clientY);
     if (e.pointerType !== 'touch') {
       drawCursor();
+      if (e.button >= 0) mouseButtons(e.buttons, p);
       if (inputOpen) move(p);
       return;
     }
@@ -751,11 +767,7 @@
     if (!S) return;
     var p = posOf(e.clientX, e.clientY);
     if (e.pointerType !== 'touch') {
-      if (held['b' + e.button]) {
-        delete held['b' + e.button];
-        // a release is always applied, whatever the screen shows (section 8.6)
-        ctl(P.enc.button(gen, BUTTONS[e.button] === undefined ? 0 : BUTTONS[e.button], false, p.x, p.y));
-      }
+      mouseButtons(cancelled ? 0 : e.buttons, p);
       return;
     }
     var t = touches[e.pointerId];
@@ -896,6 +908,7 @@
   function release() {
     if (S && S.tx && !S.closed) ctl(P.enc.release());
     held = {};
+    mouseDown = 0;
     unlatch();
   }
   function typing(e) {
@@ -1025,10 +1038,10 @@
   });
   $('dsk-close').addEventListener('click', function () {
     if (!S || !S.tx) return toGate('Closed. Nothing was opened.');
-    closing = true;
+    var s = S;
     auth(P.enc.close());
     overlay('Closing and locking the PC…');
-    setTimeout(function () { if (closing && S) toGate(END_WORDS[1]); }, 4000);
+    setTimeout(function () { if (S === s) toGate(END_WORDS[1]); }, 4000);
   });
   $('dsk-extend').addEventListener('click', function () { if (ready()) askTouch(2); });
   lockEl.querySelector('button').addEventListener('click', function () { if (ready()) askTouch(1); });
@@ -1130,5 +1143,9 @@
   });
   if (devEl) devEl.hidden = !DEV;
   show('closed', 'Pick what to open. Each tile asks for its own confirm.');
+  try {
+    gnote.textContent = sessionStorage.getItem('hive-desktop-note') || '';
+    sessionStorage.removeItem('hive-desktop-note');
+  } catch (e) { /* none kept */ }
   paintApps();
 })();

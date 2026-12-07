@@ -522,8 +522,8 @@
     return Math.floor(ip / size) === Math.floor(base / size);
   }
   var TAILNET = ['100.64.0.0/10'];
-  // The answer must carry exactly one candidate, and its address must be in ``ranges``.
-  function checkAnswer(sdp, ranges) {
+  // The answer must carry exactly one candidate, and its address must be in the tailnet's range.
+  function checkAnswer(sdp) {
     if (typeof sdp !== 'string' || sdp.length > 16384) return { ok: false, why: 'answer' };
     var lines = sdp.split(/\r?\n/), found = [];
     for (var i = 0; i < lines.length; i++) {
@@ -535,8 +535,21 @@
     if (f.length < 8 || f[6] !== 'typ' || f[7] !== 'host' || !/^udp$/i.test(f[2])) return { ok: false, why: 'candidate' };
     var ip = ipv4(f[4]), port = +f[5];
     if (ip === null || !(port > 0 && port < 65536)) return { ok: false, why: 'candidate' };
-    var allowed = (ranges || TAILNET).some(function (c) { return inRange(ip, c); });
+    var allowed = TAILNET.some(function (c) { return inRange(ip, c); });
     return allowed ? { ok: true, address: f[4], port: port } : { ok: false, why: 'address' };
+  }
+
+  // ---- mouse buttons (section 8.3) -----------------------------------------------------------
+  // Pointer Events report a button that changes while another is held only as a pointermove,
+  // so the page compares MouseEvent.buttons with the buttons it has sent down. Bit i of
+  // ``buttons`` is BUTTON's button i: 0 left, 1 right, 2 middle, 3 back, 4 forward.
+  function buttonChanges(sent, buttons) {
+    var out = [];
+    for (var i = 0; i < 5; i++) {
+      var bit = 1 << i;
+      if ((sent ^ buttons) & bit) out.push({ button: i, down: (buttons & bit) !== 0 });
+    }
+    return out;
   }
 
   // ---- keys: KeyboardEvent.code to scan code set 1 (section 8.3) ---------------------------
@@ -579,6 +592,6 @@
     encodeDevAssert: encodeDevAssert, fingerprint: fingerprint, seal: seal, openFrame: openFrame,
     Sender: Sender, OrderedReceiver: OrderedReceiver, enc: enc, decode: decode,
     textAllowed: textAllowed, textPieces: textPieces, toPos: toPos, agentPixel: agentPixel,
-    checkAnswer: checkAnswer, inRange: inRange, scancode: scancode, SCAN: SCAN
+    checkAnswer: checkAnswer, inRange: inRange, buttonChanges: buttonChanges, scancode: scancode, SCAN: SCAN
   };
 })(typeof window !== 'undefined' ? window : globalThis);

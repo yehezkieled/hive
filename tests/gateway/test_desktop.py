@@ -8,6 +8,7 @@ desk's own websocket. No real agent, service or PC is touched.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -153,7 +154,7 @@ def world(tmp_path: Path) -> World:
     root = tmp_path / "HiveDesktop"
     (root / "public").mkdir(parents=True)
     (root / "pairing").mkdir()
-    (root / "pairing" / "pairing.key").write_bytes(KEY.hex().encode() + b"\n")
+    (root / "pairing" / "pairing.key").write_bytes(KEY)
     (root / "public" / "identity.pub").write_text(IDENTITY + "\n")
     state = tmp_path / "sc-state"
     state.mkdir()
@@ -275,7 +276,8 @@ def test_sc_query_and_the_keys_are_read_strictly() -> None:
     assert parse_identity(IDENTITY) is None  # the line end is part of the format
     assert parse_identity("03" + "5a" * 64 + "\n") is None
     assert parse_pairing_key(KEY) == KEY
-    assert parse_pairing_key(KEY.hex().encode() + b"\n") == KEY
+    assert parse_pairing_key(KEY.hex().encode()) is None
+    assert parse_pairing_key(KEY + b"\n") is None
     assert parse_pairing_key(b"short") is None
 
 
@@ -306,8 +308,9 @@ def test_switched_off_offers_nothing(make: Callable[..., object], world: World) 
 
 
 def test_the_switch_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DESKTOP", "DESKTOP_AUTH", "DESKTOP_ROOT", "DESKTOP_PAIRING"):
+    for name in ("DESKTOP", "DESKTOP_AUTH", "DESKTOP_ROOT"):
         monkeypatch.delenv(f"HIVE_GATEWAY_{name}", raising=False)
+    monkeypatch.setenv("HIVE_GATEWAY_DESKTOP_PAIRING", "/tmp/elsewhere.key")
     assert GatewaySettings.from_env().desktop is False
     monkeypatch.setenv("HIVE_GATEWAY_DESKTOP", "on")
     s = GatewaySettings.from_env()
@@ -360,7 +363,7 @@ def test_the_page_draws_six_tiles_and_the_pinned_identity(client: TestClient) ->
     main = html.split("<main>", 1)[1].split("</main>", 1)[0]
     assert main.count("<button class=tile ") == 6 and " disabled>" not in main
     assert f"data-identity='{IDENTITY}'" in main and "data-dev=0" in main
-    assert "data-ranges='100.64.0.0/10'" in main
+    assert "data-ranges" not in main
     assert "DEV: no passkey" in main and "id=dsk-dev hidden" in main
     assert "Turn the desktop off" in main and "Set up this device" not in main
 
@@ -395,13 +398,27 @@ def test_without_the_identity_key_nothing_opens(client: TestClient, world: World
     assert res.status_code == 503 and "identity key" in res.json()["message"]
 
 
-def test_the_dev_profile_says_so_and_accepts_lan_candidates(
+def test_the_dev_profile_says_so_and_widens_no_address_range(
     make: Callable[..., object], world: World
 ) -> None:
     with make(world.settings(desktop_dev=True, port=18480)) as c:  # type: ignore[attr-defined]
         main = c.get("/machine/desktop", headers=GOOD).text.split("<main>", 1)[1]
     assert "data-dev=1" in main and "id=dsk-dev>DEV: no passkey" in main
-    assert "192.168.0.0/16" in main
+    assert "data-ranges" not in main and "192.168." not in main
+
+
+def test_an_sc_that_cannot_start_reads_as_unknown(
+    make: Callable[..., object], world: World
+) -> None:
+    assert asyncio.run(desktop.run_command([str(world.state / "no-such-sc")], 1.0)) == (-1, "")
+    broken = world.state / "sc-broken"
+    broken.write_text("not a program")
+    broken.chmod(0o700)
+    with make(world.settings(desktop_sc=broken)) as c:  # type: ignore[attr-defined]
+        page = c.get("/machine/desktop", headers=GOOD)
+        assert page.status_code == 200 and "data-state='unknown'" in page.text
+        res = act(c, op="open", tile="6")
+        assert res.status_code != 500 and "could not read" in res.json()["message"]
 
 
 # ---- the two taps ----------------------------------------------------------------------------
@@ -746,6 +763,40 @@ def test_a_poke_rereads_the_status(client: TestClient, world: World) -> None:
         wait_for(lambda: client.desk.peek().state == "armed")  # type: ignore[attr-defined]
 
 
+def test_a_slow_reread_after_a_poke_does_not_hold_the_answer(
+    make: Callable[..., object], world: World
+) -> None:
+    slow = False
+
+    async def runner(argv: list[str], timeout: float) -> tuple[int, str]:
+        if slow and argv[1] == "query":
+            await asyncio.sleep(3)
+        return await desktop.run_command(argv, timeout)
+
+    with make(runner=runner) as c:  # type: ignore[attr-defined]
+        token = open_pass(c)
+        with agent(c) as net, c.websocket_connect("/machine/desktop/ws", headers=WS) as ws:
+            ws.send_json({"t": "attach", "pass": token})
+            assert ws.receive_json() == {"t": "go"}
+            ws.send_json({"t": "offer", "sdp": OFFER})
+            offer = net.receive_json()
+            slow = True
+            began = time.monotonic()
+            net.send_json({"t": "poke"})
+            net.send_json({"t": "answer", "id": offer["id"], "sdp": ANSWER})
+            assert ws.receive_json() == {"t": "answer", "sdp": ANSWER}
+            assert time.monotonic() - began < 2
+
+
+def test_many_attaches_with_one_pass_are_not_counted(client: TestClient) -> None:
+    token = open_pass(client)
+    with agent(client):
+        for _ in range(40):
+            with client.websocket_connect("/machine/desktop/ws", headers=WS) as ws:
+                ws.send_json({"t": "attach", "pass": token})
+                assert ws.receive_json() == {"t": "go"}
+
+
 # ---- the pass's life -----------------------------------------------------------------------------
 
 
@@ -804,3 +855,28 @@ def test_going_live_and_leaving_live_each_push_once(
         c.get("/machine/desktop", headers=GOOD)
         time.sleep(0.2)
     assert len(sent) == 2
+
+
+def test_one_unreadable_read_does_not_stop_the_desk_following_a_session(
+    make: Callable[..., object], world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(desktop, "STATUS_EVERY_S", 0.05)
+    sent: list[Alert] = []
+
+    async def notify(alert: Alert) -> int:
+        sent.append(alert)
+        return 1
+
+    with make(notify=notify) as c:  # type: ignore[attr-defined]
+        world.status("live", since=77)
+        c.get("/machine/desktop", headers=GOOD)
+        wait_for(lambda: len(sent) == 1)
+        calls = len(world.sc_calls())
+        (world.root / "public" / "status.json").write_text("{")
+        wait_for(lambda: len(world.sc_calls()) >= calls + 3)  # read as unknown, more than once
+        world.status("idle", since=90)
+        wait_for(lambda: len(sent) == 2)  # nobody loaded the page: the poller saw it
+        calls = len(world.sc_calls())
+        time.sleep(0.4)
+        assert len(world.sc_calls()) <= calls + 1  # and stopped once the agent was idle
+    assert [a.title for a in sent] == ["Desktop opened", "Desktop closed"]

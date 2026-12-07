@@ -27,11 +27,6 @@ DESKTOP_SCRIPT_CSP_HASH = (
     "sha256-" + base64.b64encode(hashlib.sha256(DESKTOP_SCRIPT.encode()).digest()).decode()
 )
 
-TAILNET_RANGES = ("100.64.0.0/10",)
-# Only with HIVE_GATEWAY_DESKTOP_AUTH=dev-none (a throwaway desk, never the live port): a
-# test agent on this host or the LAN answers from an address outside the tailnet.
-DEV_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
-
 # (tile, what it opens); the order is the order on the page and the tile's number.
 TILES = (
     ("Unlock the PC", "The lock screen, to sign in."),
@@ -285,7 +280,6 @@ def render_desktop(ctx: Ctx, view: DesktopView | None) -> str:
             "<button type=button class='btn btn--s btn--danger' data-op=off>"
             "<span class=tile__go>Turn the desktop off</span></button>"
         )
-    ranges = TAILNET_RANGES + (DEV_RANGES if view.dev else ())
     keys = "".join(
         f"<button type=button data-{attr}={value}"
         + (" aria-pressed=false" if attr == "mod" else "")
@@ -298,7 +292,7 @@ def render_desktop(ctx: Ctx, view: DesktopView | None) -> str:
     )
     body = (
         f"{head}<div class='pgb dsk' id=dsk data-on=1 data-identity='{esc(view.identity)}' "
-        f"data-dev={'1' if view.dev else '0'} data-ranges='{esc(' '.join(ranges))}' "
+        f"data-dev={'1' if view.dev else '0'} "
         f"data-csrf='{esc(ctx.csrf)}' data-state='{esc(view.state)}'>"
         f"<p class=ddev id=dsk-dev{'' if view.dev else ' hidden'}>DEV: no passkey. "
         "This desk skips the passkey; it is a throwaway test desk.</p>"
