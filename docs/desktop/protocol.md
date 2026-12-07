@@ -1139,13 +1139,19 @@ be set from the desk.
 
 ### 12.1 The agent's log
 
-`C:\ProgramData\HiveDesktop\audit.log` and the Windows Event Log. One line per event:
-a UTC time, an event word, then `key=value` pairs from fixed sets.
+`C:\ProgramData\HiveDesktop\audit.log` is the full record, with one line per event:
+a UTC time, an event word, then `key=value` pairs from fixed sets. The Windows Event Log
+mirrors only these event words, with no keys: `service-start`, `service-stop`, `arm`
+(only when the agent armed), `disarm`, `session-start`, `session-end`, `off` and
+`console-off`. It never carries a device label, session id, screen state, tile or path.
+Other accounts on the PC may be able to read the Event Log [UNSURE], so it holds nothing
+that `audit.log` restricts.
 
 | Event | Keys |
 |---|---|
 | `service-start`, `service-stop` | `version` |
 | `arm` | `result` (`armed`, `ignored-off`, `ignored-limit`) |
+| `disarm` | No keys; written when `armed` returns to `idle` after 120 s with no session |
 | `control-ignored` | `code` |
 | `device-check` | `result` (`ok`, or the failing step), `device` |
 | `sign-off` | `intent`, `result` (`ok`, or a word of [6.6](#66-the-passkey-check), or `version`, `malformed`, `state`, `tries`, `device`), `device` |
@@ -1255,5 +1261,5 @@ names the two largest and points here for the rest.
 | 3 | "The agent asks Tailscale on Windows who owns it" (9.3) | The supervisor builds the allowlist from Tailscale; OS filters enforce it bidirectionally, the net helper drops disallowed source addresses as a second layer, and the supervisor checks the address hint with its own allowlist and Tailscale | The operating system blocks unallowed peers before the helper; a helper-reported address is never authorization evidence. |
 | 4 | Passkey check with `p256`, `sha2`, `ciborium` (5.1) | No CBOR: the public key comes from `getPublicKey()` and is proved by an assertion; the client data is checked without a JSON parser | Fewer parsers in a SYSTEM process. |
 | 5 | Sessions are "extended by one touch" (D6) | One **passkey** touch | The plan says "tap" for the screen and "touch" for the passkey throughout. A tap would let anyone holding the unlocked iPad extend. |
-| 6 | The agent's log is "administrators-only", and "the Desktop tab shows the agent's last entries" (9.7) | Only SYSTEM and administrators can write the log; SYSTEM, administrators and the captain's account can read it | The desk runs as the captain and has to read the log to show it; no other account can read it. The log holds the events of [section 12](#12-audit) and never a keystroke, text or picture. |
+| 6 | The agent's log is "administrators-only", and "the Desktop tab shows the agent's last entries" (9.7) | Only SYSTEM and administrators can write the log; SYSTEM, administrators and the captain's account can read it. The Windows Event Log carries only the coarse event words. | The desk runs as the captain and has to read the log to show it; no other account can read it. The log holds the events of [section 12](#12-audit) and never a keystroke, text or picture. |
 | 7 | The net helper passes "small fixed-size input messages" to the session helper, which "checks again" (3.2, 9.5) | The supervisor opens every sealed message and passes input on to the session helper | One holder of the session keys. A session helper that has to be started again (sign-out, a crash) does not break the connection, and no counter is ever used twice with one key. |
