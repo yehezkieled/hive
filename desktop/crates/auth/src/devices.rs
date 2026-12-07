@@ -603,8 +603,8 @@ mod tests {
         let line = text.lines().nth(1).unwrap().to_string();
         for broken in [
             String::new(),
-            format!("{HEADER}"),
-            format!("hive-desktop devices 2\n"),
+            HEADER.to_string(),
+            "hive-desktop devices 2\n".to_string(),
             text.replace('\t', " "),
             text.trim_end().to_string(),
             format!("{text}\n"),
