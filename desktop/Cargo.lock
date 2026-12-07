@@ -608,6 +608,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-auth-console"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-auth",
+ "windows-sys",
+]
+
+[[package]]
 name = "hive-desktop-client"
 version = "0.1.0"
 dependencies = [
@@ -714,6 +722,7 @@ name = "hive-desktop-test-agent"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "hive-desktop-auth",
  "hive-desktop-client",
  "hive-desktop-desklink",
  "hive-desktop-keys",

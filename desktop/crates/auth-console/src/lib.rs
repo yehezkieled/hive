@@ -1,0 +1,104 @@
+//! The raised console at the PC that confirms an enrolment (protocol.md section 6.8,
+//! steps 6 and 7).
+//!
+//! `hive-desktop.exe enrol` runs in a console the captain raised at the PC. When a device
+//! has proved its passkey, the supervisor gives the console the [`Prompt`]: the device's
+//! Tailscale name, its owner, the passkey's fingerprint and whether it is new. The
+//! console shows it and waits up to 2 minutes for him to type `yes`. Nothing in WSL and
+//! nothing in his unraised Windows session can answer it.
+//!
+//! - [`LineConsole`] is the portable part: it shows the prompt, throws away anything typed
+//!   before it, and reads one line with a deadline. Tested on Linux.
+//! - `RaisedConsole` (Windows only) wraps it with the checks only Windows can make: the
+//!   process is elevated, its input is a real console and not a pipe or a file, and the
+//!   console's input buffer is flushed before each question.
+//!
+//! How the console and the supervisor talk (the administrators-only pipe of section 10.2)
+//! is the session lane's; this crate is what runs at the console's end of it.
+
+use std::io::{BufRead, Write};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::time::Duration;
+
+pub use hive_desktop_auth::enrol::{Confirm, Decision, Prompt, is_yes};
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{NotRaised, RaisedConsole};
+
+/// A console that reads lines on its own thread, so a question can time out.
+///
+/// The reader thread lives as long as the input does. A line typed while no question is
+/// open is thrown away when the next question opens, so typing ahead cannot answer it.
+#[derive(Debug)]
+pub struct LineConsole<W: Write> {
+    lines: Receiver<String>,
+    out: W,
+}
+
+impl<W: Write> LineConsole<W> {
+    /// A console reading lines from `input` and writing to `out`.
+    pub fn new<R: BufRead + Send + 'static>(input: R, out: W) -> LineConsole<W> {
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut input = input;
+            loop {
+                let mut line = String::new();
+                match input.read_line(&mut line) {
+                    // The end of the input, or an error: the channel closes.
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {
+                        if send.send(line).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        LineConsole { lines, out }
+    }
+
+    /// Throws away every line typed so far.
+    pub fn discard_typed_ahead(&mut self) {
+        while let Ok(_line) = self.lines.try_recv() {}
+    }
+
+    /// Asks: shows the prompt and returns the answer to it.
+    fn ask(&mut self, prompt: &Prompt, within: Duration) -> Decision {
+        self.discard_typed_ahead();
+        let shown = prompt
+            .lines()
+            .iter()
+            .try_for_each(|line| writeln!(self.out, "{line}"))
+            .and_then(|()| write!(self.out, "> "))
+            .and_then(|()| self.out.flush());
+        if shown.is_err() {
+            // A question the captain cannot see cannot be answered yes.
+            return Decision::No;
+        }
+        let decision = match self.lines.recv_timeout(within) {
+            Ok(line) if is_yes(&line) => Decision::Yes,
+            Ok(_) | Err(RecvTimeoutError::Disconnected) => Decision::No,
+            Err(RecvTimeoutError::Timeout) => Decision::TimedOut,
+        };
+        let said = match decision {
+            Decision::Yes => "Enrolled.",
+            Decision::No => "Not enrolled.",
+            Decision::TimedOut => "\nNo answer in time: not enrolled.",
+        };
+        let _ = writeln!(self.out, "{said}");
+        decision
+    }
+
+    /// Whether the input has ended: no answer can come any more.
+    pub fn input_ended(&self) -> bool {
+        matches!(self.lines.try_recv(), Err(TryRecvError::Disconnected))
+    }
+}
+
+impl<W: Write> Confirm for LineConsole<W> {
+    fn confirm(&mut self, prompt: &Prompt, within: Duration) -> Decision {
+        self.ask(prompt, within)
+    }
+}

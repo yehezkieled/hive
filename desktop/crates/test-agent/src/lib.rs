@@ -17,4 +17,4 @@ pub mod config;
 pub mod encode;
 pub mod pattern;
 
-pub use agent::{Credential, Device, PasskeyCheck, Settings, TestAgent};
+pub use agent::{Credential, Device, PasskeyCheck, Settings, TestAgent, WebAuthnCheck};
