@@ -847,14 +847,8 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 host.to_net(ToNet::LinkAckResult(ok));
             }
             FromNet::PeerUp { conn, addr, .. } => {
-                if matches!(
-                    self.conns.get(&conn),
-                    Some(Conn {
-                        phase: Phase::Enrolling(_),
-                        ..
-                    })
-                ) {
-                    return self.finish_enrolment(now, conn, false, host);
+                if self.ends_what_it_carries(now, conn, host) {
+                    return;
                 }
                 self.conns.insert(
                     conn,
@@ -891,6 +885,27 @@ impl<P: PasskeyCheck> Supervisor<P> {
         });
     }
 
+    /// A connection that carries the live session or the pending enrolment is never reset
+    /// under it: the session ends (4.4 reason 9) or the enrolment ends unenrolled. Says
+    /// whether it carried either.
+    fn ends_what_it_carries(&mut self, now: Now, conn: u32, host: &mut impl Host) -> bool {
+        if self.state == State::Live && self.session_conn() == Some(conn) {
+            self.end_session(now, EndReason::Protocol, host);
+            return true;
+        }
+        if matches!(
+            self.conns.get(&conn),
+            Some(Conn {
+                phase: Phase::Enrolling(_),
+                ..
+            })
+        ) {
+            self.finish_enrolment(now, conn, false, host);
+            return true;
+        }
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,
@@ -902,11 +917,8 @@ impl<P: PasskeyCheck> Supervisor<P> {
         device: DeviceRef,
         host: &mut impl Host,
     ) {
-        if self
-            .pending_enrolment()
-            .is_some_and(|(pending, _)| pending == conn)
-        {
-            return self.finish_enrolment(now, conn, false, host);
+        if self.ends_what_it_carries(now, conn, host) {
+            return;
         }
         if let Ok(bytes) = FromAgent::Refuse(reason).encode() {
             self.send_plain(conn, bytes, host);

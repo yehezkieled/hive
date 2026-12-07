@@ -97,23 +97,21 @@ fn run(
     };
     match command {
         Command::Off => {
-            let text = match outcome(link.ask(Request::Off)?)? {
-                Outcome::Done => {
+            let (text, code) = match outcome(link.ask(Request::Off)?)? {
+                Outcome::Done => (
                     "The agent is off: any session has ended and the PC is locked. \
-                     Only `hive-desktop.exe on`, raised at this PC, turns it back on."
-                }
-                Outcome::Already => "The agent is already off.",
-                Outcome::State => "Off is accepted only from a raised console at this PC.",
-                Outcome::NoSuch | Outcome::Failed => {
-                    w(
-                        out,
-                        "The off marker could not be stored; the agent is unchanged.",
-                    )?;
-                    return Ok(1);
-                }
+                     Only `hive-desktop.exe on`, raised at this PC, turns it back on.",
+                    0,
+                ),
+                Outcome::Already => ("The agent is already off.", 0),
+                Outcome::State => ("Off is accepted only from a raised console at this PC.", 1),
+                Outcome::NoSuch | Outcome::Failed => (
+                    "The off marker could not be stored; the agent is unchanged.",
+                    1,
+                ),
             };
             w(out, text)?;
-            Ok(0)
+            Ok(code)
         }
         Command::On => {
             let (text, code) = match outcome(link.ask(Request::On)?)? {
@@ -329,8 +327,12 @@ mod tests {
         let (code, _, text) = talk(Command::On, vec![Reply::Outcome(Outcome::State)], "");
         assert_eq!(code, 1);
         assert!(text.contains("at this PC"));
-        let (code, _, _) = talk(Command::Off, vec![Reply::Outcome(Outcome::Failed)], "");
+        let (code, _, text) = talk(Command::Off, vec![Reply::Outcome(Outcome::State)], "");
         assert_eq!(code, 1);
+        assert!(text.contains("at this PC"));
+        let (code, _, text) = talk(Command::Off, vec![Reply::Outcome(Outcome::Failed)], "");
+        assert_eq!(code, 1);
+        assert!(text.contains("could not be stored"));
         let (code, _, text) = talk(Command::Off, vec![], "");
         assert_eq!(code, 1);
         assert!(text.contains("pipe closed"));

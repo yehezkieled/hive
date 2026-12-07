@@ -73,16 +73,70 @@ mod tests {
 
     const SID: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
 
+    /// One access entry of an SDDL access list.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Ace {
+        allow: bool,
+        inherited_by_children: bool,
+        rights: String,
+        trustee: String,
+    }
+
+    /// Reads an SDDL access list into whether it is protected and its entries.
+    fn read(sddl: &str) -> (bool, Vec<Ace>) {
+        let dacl = sddl.strip_prefix("D:").expect("an access list");
+        let (flags, entries) = dacl.split_at(dacl.find('(').expect("an entry"));
+        let aces = entries
+            .strip_suffix(')')
+            .expect("a closed entry")
+            .split(')')
+            .map(|entry| {
+                let fields: Vec<&str> = entry
+                    .strip_prefix('(')
+                    .expect("an opened entry")
+                    .split(';')
+                    .collect();
+                let [kind, flags, rights, "", "", trustee] = fields[..] else {
+                    panic!("{entry}");
+                };
+                assert!(flags.is_empty() || flags == "OICI", "{entry}");
+                Ace {
+                    allow: kind == "A",
+                    inherited_by_children: flags == "OICI",
+                    rights: rights.into(),
+                    trustee: trustee.into(),
+                }
+            })
+            .collect();
+        (flags == "P", aces)
+    }
+
+    /// Who an access list lets write and who it lets read, when every entry allows.
+    fn writers_and_readers(aces: &[Ace]) -> (Vec<&str>, Vec<&str>) {
+        let mut writers = Vec::new();
+        let mut readers = Vec::new();
+        for ace in aces {
+            assert!(ace.allow, "{ace:?}");
+            match ace.rights.as_str() {
+                "FA" => {
+                    writers.push(ace.trustee.as_str());
+                    readers.push(ace.trustee.as_str());
+                }
+                "FR" => readers.push(ace.trustee.as_str()),
+                other => panic!("a right this module does not use: {other}"),
+            }
+        }
+        (writers, readers)
+    }
+
     #[test]
     fn the_audit_log_is_read_by_three_and_written_by_two() {
-        let sddl = audit_log_sddl(SID).unwrap();
-        assert_eq!(sddl, format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{SID})"));
-        // Write rights only for SYSTEM and administrators.
-        assert_eq!(sddl.matches(";FA;").count(), 2);
-        // Nothing for everyone, users, or authenticated users.
-        for group in [";WD)", ";BU)", ";AU)", ";IU)"] {
-            assert!(!sddl.contains(group), "{group}");
-        }
+        let (protected, aces) = read(&audit_log_sddl(SID).unwrap());
+        assert!(protected);
+        assert!(aces.iter().all(|a| !a.inherited_by_children));
+        let (writers, readers) = writers_and_readers(&aces);
+        assert_eq!(writers, ["SY", "BA"]);
+        assert_eq!(readers, ["SY", "BA", SID]);
     }
 
     #[test]
@@ -104,10 +158,18 @@ mod tests {
     }
 
     #[test]
-    fn folder_lists_are_protected() {
-        for sddl in [ADMIN_ONLY, SECRET, PUBLIC, &pairing_sddl(SID).unwrap()] {
-            assert!(sddl.starts_with("D:P("), "{sddl}");
+    fn folder_lists_are_protected_and_grant_what_section_10_3_says() {
+        let pairing = pairing_sddl(SID).unwrap();
+        for (sddl, writers, readers) in [
+            (ADMIN_ONLY, vec!["SY", "BA"], vec!["SY", "BA"]),
+            (SECRET, vec!["SY"], vec!["SY", "BA"]),
+            (PUBLIC, vec!["SY", "BA"], vec!["SY", "BA", "WD"]),
+            (&pairing, vec!["SY", "BA"], vec!["SY", "BA", SID]),
+        ] {
+            let (protected, aces) = read(sddl);
+            assert!(protected, "{sddl}");
+            assert!(aces.iter().all(|a| a.inherited_by_children), "{sddl}");
+            assert_eq!(writers_and_readers(&aces), (writers, readers), "{sddl}");
         }
-        assert!(!SECRET.contains(";FA;;;BA)"));
     }
 }

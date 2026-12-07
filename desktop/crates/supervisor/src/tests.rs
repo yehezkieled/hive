@@ -1327,6 +1327,62 @@ fn a_second_sign_off_replaces_the_first_connection() {
     assert!(w.ended().is_none());
 }
 
+fn ends_live_session_in_order(w: &mut World, c: &mut Client) {
+    assert_eq!(w.auth_to(c), [AuthS2c::End(EndReason::Protocol)]);
+    let did = w.win.take();
+    let end_client = did
+        .iter()
+        .position(|d| matches!(d, Did::Net(ToNet::Out { .. })));
+    let lock = did
+        .iter()
+        .position(|d| *d == Did::Session(ToSession::End(EndReason::Protocol)));
+    let stop_net = did.iter().position(|d| *d == Did::StopNet);
+    assert!(
+        end_client.is_some() && end_client < lock && lock < stop_net,
+        "{did:?}"
+    );
+    assert_eq!(w.sup.state(), State::Ending);
+    w.sup.locked(w.t, true, &mut w.win);
+    assert_eq!(
+        w.ended(),
+        Some((EndReason::Protocol, LockResult::Confirmed))
+    );
+    assert_eq!(w.sup.state(), State::Idle);
+}
+
+#[test]
+fn a_second_hello_on_the_session_connection_ends_the_session() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.win.take();
+    let hello = Client::new(1, Intent::Open)
+        .hello
+        .encode()
+        .try_into()
+        .unwrap();
+    w.net(FromNet::Hello { conn: 1, hello });
+    ends_live_session_in_order(&mut w, &mut c);
+}
+
+#[test]
+fn a_stray_assertion_on_the_session_connection_ends_the_session() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.win.take();
+    let assertion = c.assertion(0xA1, &c.th);
+    w.net(FromNet::Assert { conn: 1, assertion });
+    ends_live_session_in_order(&mut w, &mut c);
+}
+
+#[test]
+fn the_session_connection_number_given_again_ends_the_session() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.win.take();
+    w.peer_up(1, PHONE);
+    ends_live_session_in_order(&mut w, &mut c);
+}
+
 #[test]
 fn silence_after_a_drop_ends_the_session() {
     let mut w = World::new();
