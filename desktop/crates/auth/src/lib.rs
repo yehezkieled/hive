@@ -27,7 +27,7 @@ pub mod rules;
 pub mod soft;
 
 pub use devices::{DeviceList, Label, NodeId, Record};
-pub use enrol::{Confirm, Decision, Enrolment, Prompt};
+pub use enrol::{Confirm, ConfirmCode, Decision, Enrolment, Prompt};
 pub use passkey::{Accepted, Answer, Refusal, Site, Verified, check};
 
 /// Base64url without padding, as WebAuthn writes a challenge into the client data.

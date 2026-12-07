@@ -182,7 +182,7 @@ Captain, at the PC with the iPad in hand.
 2. On the iPad: Desktop, **Set up this device**. Face ID or Touch ID, twice for a new
    passkey.
 3. The console shows the iPad's Tailscale name and a fingerprint. The iPad shows the same
-   fingerprint. He compares them and types `yes`.
+   fingerprint. He compares them and types the code the console shows.
 4. `hive-desktop.exe devices` lists the iPad.
 5. He repeats 1 to 3 once and types `no`: nothing is added.
 6. Worker, meanwhile, from WSL and from an unraised Windows prompt: runs

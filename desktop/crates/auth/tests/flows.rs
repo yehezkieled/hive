@@ -67,10 +67,11 @@ fn client_data_may_go_on_after_the_prefix_only_with_a_comma() {
     let pk = passkey(1, b"cred");
     // Re-sign the same authenticator data over a changed client data: the passkey signs
     // whatever the browser gives it, and only the prefix rule decides.
-    let resign = |tail: &[u8]| {
+    let mut signer = passkey(1, b"cred");
+    let mut resign = |tail: &[u8]| {
         let mut data = site().client_data_prefix(&c);
         data.extend_from_slice(tail);
-        sign_with(&[1; 32], b"cred", &data)
+        signer.sign_client_data(data)
     };
     assert_eq!(
         run(
@@ -85,36 +86,6 @@ fn client_data_may_go_on_after_the_prefix_only_with_a_comma() {
     assert_eq!(run(&pk, 0, &c, &resign(b"e}")), Err(Refusal::ClientData));
     assert_eq!(run(&pk, 0, &c, &resign(b"")), Err(Refusal::ClientData));
     assert_eq!(run(&pk, 0, &c, &resign(b" }")), Err(Refusal::ClientData));
-}
-
-/// An answer over arbitrary client data, as a browser that wrote it would get.
-fn sign_with(private: &[u8; 32], id: &[u8], client_data: &[u8]) -> Assertion {
-    use p256::ecdsa::signature::Signer;
-    let key = p256::ecdsa::SigningKey::from_slice(private).unwrap();
-    let mut auth = hive_desktop_keys::sha256(b"desk.example.ts.net").to_vec();
-    auth.push(FLAG_UP | FLAG_UV);
-    auth.extend_from_slice(&[0; 4]);
-    let mut signed = auth.clone();
-    signed.extend_from_slice(&hive_desktop_keys::sha256(client_data));
-    let sig: p256::ecdsa::Signature = key.sign(&signed);
-    let raw = sig.to_bytes();
-    let mut der = vec![0x30, 0];
-    for half in [&raw[..32], &raw[32..]] {
-        let start = half.iter().position(|&b| b != 0).unwrap();
-        let mut v = half[start..].to_vec();
-        if v[0] & 0x80 != 0 {
-            v.insert(0, 0);
-        }
-        der.extend([0x02, v.len() as u8]);
-        der.extend(v);
-    }
-    der[1] = (der.len() - 2) as u8;
-    Assertion {
-        credential_id: id.to_vec(),
-        authenticator_data: auth,
-        client_data_json: client_data.to_vec(),
-        signature: der,
-    }
 }
 
 #[test]

@@ -23,7 +23,7 @@ pub mod limits {
     pub const FAILED_TOUCHES: u8 = 3;
     /// The enrolment window, opened at the PC.
     pub const ENROL_WINDOW: Duration = Duration::from_secs(10 * 60);
-    /// How long the console waits for the captain's `yes`.
+    /// How long the console waits for the captain to type its code.
     pub const CONSOLE_ANSWER: Duration = Duration::from_secs(2 * 60);
 }
 

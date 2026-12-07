@@ -604,7 +604,6 @@ dependencies = [
  "hive-desktop-vectors",
  "hive-desktop-wire",
  "p256",
- "sha2",
 ]
 
 [[package]]

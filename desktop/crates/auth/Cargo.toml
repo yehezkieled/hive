@@ -15,7 +15,6 @@ soft-passkey = []
 hive-desktop-keys.workspace = true
 hive-desktop-wire.workspace = true
 p256.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 hive-desktop-vectors.workspace = true

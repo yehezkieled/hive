@@ -109,7 +109,7 @@ the arm code to the service, and read the status file and the audit log.
 | Send packets that claim the iPad's tailnet address | The operating-system filters bind the net helper's UDP exchange to allowlisted addresses on the Tailscale interface in both directions; WSL cannot open a path to an unallowed address through the helper. The helper's address report is only a hint, which the supervisor checks against its own allowlist and Tailscale Whois. Checkpoint 2 tries an unenrolled source and helper egress to an unallowed address. |
 | Pose as the agent on the desk link (it has the pairing key) | It can answer an offer with its own answer. The client then meets a "PC" that cannot sign with the agent identity key, says "This is not your PC's agent", and never asks for the passkey. Net effect: a refused session. |
 | Replay or reuse a passkey answer | Every answer signs a value that covers both sides' fresh keys and nonces, the agent's identity and the origin. It fits one connection once. |
-| Enrol its own device or passkey | Enrolment opens only from a raised console at the PC and ends with the captain typing `yes` in that console. |
+| Enrol its own device or passkey | Enrolment opens only from a raised console at the PC and ends with the captain typing, in that console, the fresh code it shows. |
 | Turn the agent off for good while he is abroad | A hard-off through the desk needs a passkey touch, and the console `off` needs a raised console, which this attacker does not have. Stopping the service (`sc.exe stop`) it can do; that is denial of service, and `sc.exe start` or a fleet-up run undoes it. |
 | Read the secrets | The identity private key and the enrolled list are readable only by SYSTEM and administrators. |
 | Change the program, the settings, the app list or the log | All are writable only by SYSTEM and administrators. |
@@ -222,7 +222,7 @@ checkpoint script in [checkpoints.md](checkpoints.md).
 | S9 | The agent starts nothing with its own SYSTEM rights except its own helpers, from its own install folder. Tile actions run with the signed-in user's token. | 10.1, 10.6 | Code review; checkpoint 4, script 4.1 |
 | S10 | No byte from the network becomes part of a command line, a path or a file name. | 8.3, 10.6 | Code review; checkpoint 4, script 4.5 |
 | S11 | Every session ends with the PC locked, whatever the reason, including a crashed helper. | 4.4 | Supervisor tests for every end reason; checkpoint 2, scripts 2.4 and 2.7 |
-| S12 | Enrolment needs a raised console at the PC and the captain typing `yes` there. | 6.8 | Checkpoint 2, script 2.1 |
+| S12 | Enrolment needs a raised console at the PC and the captain typing there the fresh code it shows. | 6.8 | Checkpoint 2, script 2.1 |
 | S13 | Every desk or network hard-off needs a passkey touch, so an unraised program cannot lock him out while away. Raised-console `off` at the PC needs no passkey, so a lost iPad cannot prevent it; the command only turns the agent off. An unraised command is refused. Only raised-console `on` returns it to idle. An administrator at the PC can already stop or remove the service. | 4.1, 4.2, 6.4, 10.2 | Checkpoint 2, script 2.8 |
 | S14 | Between sessions only the supervisor runs: no helper, no port, no socket, no parser of outside data. | 4.1, 4.2 | Checkpoint 2, script 2.5 |
 | S15 | SYSTEM processes read nothing that the captain's user can write. | 10.3 | Installer test of every access list; code review |
