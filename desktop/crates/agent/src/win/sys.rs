@@ -21,7 +21,9 @@ use windows_sys::Win32::System::RemoteDesktop::{
     WTS_CURRENT_SERVER_HANDLE, WTS_SESSIONSTATE_LOCK, WTSFreeMemory, WTSGetActiveConsoleSessionId,
     WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 /// A string as a NUL-terminated UTF-16 buffer.
 pub fn wide(text: &str) -> Vec<u16> {
@@ -179,10 +181,28 @@ pub fn session_locked(session: u32) -> bool {
 
 /// Whether this process runs as LocalSystem.
 pub fn running_as_system() -> bool {
+    // SAFETY: no arguments; the pseudo-handle of the current process is always valid and
+    // needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    runs_as_system(process)
+}
+
+/// Whether the process with this id runs as LocalSystem. A process that cannot be opened
+/// or asked counts as not.
+pub fn process_is_system(pid: u32) -> bool {
+    // SAFETY: no pointers are passed; the handle returned, if any, is owned below and
+    // closed when dropped.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    owned(process).is_ok_and(|process| runs_as_system(process.as_raw_handle()))
+}
+
+/// Whether the user of `process`'s token is LocalSystem. The handle must be open with the
+/// right to query the process.
+fn runs_as_system(process: HANDLE) -> bool {
     let mut token: HANDLE = null_mut();
-    // SAFETY: the pseudo-handle of the current process needs no closing; `token` is a
+    // SAFETY: the caller's handle is open for the duration of the call; `token` is a
     // valid out pointer.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return false;
     }
     let Ok(token) = owned(token) else {

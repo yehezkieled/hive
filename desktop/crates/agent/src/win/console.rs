@@ -1,12 +1,15 @@
 //! The raised console's pipe (protocol.md section 10.2): only SYSTEM and administrators
-//! with a raised token can open it, and only from this PC. The service serves one client
-//! at a time; `off` and `on` are refused unless the client sits in the session that owns
-//! the PC's own screen.
+//! with a raised token can open it, and only from this PC. The service makes the pipe as
+//! the first of its name or not at all, and serves one connection at a time; a command
+//! opens a connection for each request and closes it after the reply, so a command that
+//! waits (for a device, or for the captain's `yes`) never keeps another out. The service
+//! tells the supervisor whether the client sits in the session that owns the PC's own
+//! screen; the client talks only to a pipe whose server runs as LocalSystem.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
@@ -21,11 +24,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientSessionId,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    PIPE_WAIT,
 };
 
 use super::service::Ev;
-use super::sys::{SecurityDescriptor, console_session, last_code, owned, wide};
+use super::sys::{SecurityDescriptor, console_session, last_code, owned, process_is_system, wide};
 use crate::cli::{self, Command, Link};
 use crate::paths;
 
@@ -36,11 +40,9 @@ const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
 /// How long a request waits for the supervisor.
 const REPLY_WAIT: Duration = Duration::from_secs(30);
 
-/// Starts the pipe's server thread. If the pipe cannot be made (another process already
-/// holds the name) the console is unavailable and the service runs on without it.
-pub fn serve(events: Sender<Ev>) {
+/// Starts the server thread of the pipe [`create`] made.
+pub fn serve(pipe: OwnedHandle, events: Sender<Ev>) {
     thread::spawn(move || {
-        let Ok(pipe) = create() else { return };
         let mut pipe = File::from(pipe);
         loop {
             // SAFETY: the pipe handle is open and in blocking mode; no overlapped I/O.
@@ -57,7 +59,9 @@ pub fn serve(events: Sender<Ev>) {
     });
 }
 
-fn create() -> io::Result<std::os::windows::io::OwnedHandle> {
+/// Makes the pipe. Fails when it cannot be made, which includes another process already
+/// holding the name: the service then has no console, and the supervisor is told so.
+pub fn create() -> io::Result<OwnedHandle> {
     let sd = SecurityDescriptor::from_sddl(PIPE_SDDL)?;
     let attributes = sd.attributes(false);
     let name = wide(paths::CONSOLE_PIPE);
@@ -107,32 +111,32 @@ fn serve_client(pipe: &mut File, at_console: bool, events: &Sender<Ev>) -> io::R
     }
 }
 
-/// The command's side of the pipe.
-struct PipeLink {
-    pipe: File,
-    deframer: Deframer,
-}
+/// The command's side of the pipe: one connection for each request.
+struct PipeLink;
 
 impl Link for PipeLink {
     fn ask(&mut self, request: Request) -> Result<Reply, String> {
+        let mut pipe = open()?;
         let lost = |e: io::Error| format!("the service closed the pipe: {e}");
-        self.pipe.write_all(&request.encode()).map_err(lost)?;
+        pipe.write_all(&request.encode()).map_err(lost)?;
+        let mut deframer = Deframer::new(CONSOLE_FRAME_MAX);
         let mut buffer = [0u8; 4096];
         loop {
-            if let Some(frame) = self.deframer.next_frame().map_err(|e| format!("{e:?}"))? {
+            if let Some(frame) = deframer.next_frame().map_err(|e| format!("{e:?}"))? {
                 return Reply::decode(&frame).map_err(|e| format!("{e:?}"));
             }
-            let n = self.pipe.read(&mut buffer).map_err(lost)?;
+            let n = pipe.read(&mut buffer).map_err(lost)?;
             if n == 0 {
                 return Err("the service closed the pipe".into());
             }
-            self.deframer.push(&buffer[..n]);
+            deframer.push(&buffer[..n]);
         }
     }
 }
 
-/// Runs a raised console command against the service.
-pub fn client(command: Command) -> i32 {
+/// Opens the pipe, waiting up to 5 s while another command's request is being served, and
+/// checks who serves it before anything is sent.
+fn open() -> Result<File, String> {
     let mut tries = 0;
     let pipe = loop {
         // Identification only: the service may learn who connected but cannot act as
@@ -144,32 +148,47 @@ pub fn client(command: Command) -> i32 {
             .open(paths::CONSOLE_PIPE);
         match opened {
             Ok(pipe) => break pipe,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && tries < 10 => {
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && tries < 50 => {
                 tries += 1;
-                thread::sleep(Duration::from_millis(500));
+                thread::sleep(Duration::from_millis(100));
             }
             Err(e) => {
-                let why = match e.raw_os_error().map(|c| c as u32) {
+                return Err(match e.raw_os_error().map(|c| c as u32) {
                     Some(ERROR_ACCESS_DENIED) => {
                         "this command needs a raised console: run it as administrator".into()
                     }
                     Some(ERROR_FILE_NOT_FOUND) => "the HiveDesktop service is not running".into(),
                     Some(ERROR_PIPE_BUSY) => "another console command is running".into(),
                     _ => e.to_string(),
-                };
-                eprintln!("hive-desktop: {why}");
-                return 1;
+                });
             }
         }
     };
-    let mut link = PipeLink {
-        pipe,
-        deframer: Deframer::new(CONSOLE_FRAME_MAX),
-    };
+    if !served_by_system(&pipe) {
+        return Err(
+            "the console pipe is not served by the HiveDesktop service; nothing was sent \
+             and nothing changed"
+                .into(),
+        );
+    }
+    Ok(pipe)
+}
+
+/// Whether the process that made the pipe runs as LocalSystem. Any program can make a
+/// pipe of this name while the service is stopped; only the service is believed.
+fn served_by_system(pipe: &File) -> bool {
+    let mut pid = 0u32;
+    // SAFETY: the pipe handle is open; `pid` is a valid out pointer.
+    let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) };
+    ok != 0 && process_is_system(pid)
+}
+
+/// Runs a raised console command against the service.
+pub fn client(command: Command) -> i32 {
     let stdin = io::stdin();
     cli::console(
         command,
-        &mut link,
+        &mut PipeLink,
         &mut stdin.lock(),
         &mut io::stdout(),
         &mut || thread::sleep(Duration::from_secs(1)),

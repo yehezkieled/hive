@@ -105,6 +105,13 @@ pub mod limits {
     pub const EARLY_FRAMES: u8 = 16;
     /// `ptr` frames that do not open in a session before it ends with reason 9.
     pub const PTR_FAILURES: u32 = 100;
+    /// Connections the net helper may keep: one signed off, one signing off.
+    pub const CONNECTIONS: usize = 2;
+    /// Refused sign-offs logged in any [`REFUSAL_PERIOD_MS`]; further ones are refused
+    /// the same way but not logged.
+    pub const REFUSALS_LOGGED: usize = 20;
+    /// The period logged refusals are counted over.
+    pub const REFUSAL_PERIOD_MS: u64 = 60_000;
 }
 
 use limits::*;
@@ -330,6 +337,9 @@ pub struct Boot<P> {
     /// Whether the session that owns the screen is locked now (Windows' own answer; after
     /// this, [`Supervisor::locked`] keeps it current).
     pub locked: bool,
+    /// Whether the raised console's pipe is served. Without it nobody could turn the agent
+    /// off at the PC, so the agent faults with `settings` and does not arm.
+    pub console: bool,
     /// The agent's version, for the status file and the audit log.
     pub version: &'static str,
 }
@@ -354,6 +364,7 @@ pub struct Supervisor<P: PasskeyCheck> {
     link: Option<([u8; 32], [u8; 32])>,
     conns: BTreeMap<u32, Conn>,
     hellos: VecDeque<u64>,
+    refusals: VecDeque<u64>,
     session: Option<Session>,
     ending: Option<Ending>,
     locked: bool,
@@ -364,6 +375,7 @@ pub struct Supervisor<P: PasskeyCheck> {
     enrol_status: Option<EnrolStatus>,
     /// An audit line, the `off` marker or a passkey counter could not be written (12.4).
     unwritable: bool,
+    console_served: bool,
 }
 
 fn next_gen(g: u16) -> u16 {
@@ -403,6 +415,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             devices,
             off,
             locked,
+            console,
             version,
         } = boot;
         let mut s = Supervisor {
@@ -424,6 +437,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             link: None,
             conns: BTreeMap::new(),
             hellos: VecDeque::new(),
+            refusals: VecDeque::new(),
             session: None,
             ending: None,
             locked,
@@ -433,11 +447,16 @@ impl<P: PasskeyCheck> Supervisor<P> {
             restarts_net: VecDeque::new(),
             enrol_status: None,
             unwritable: false,
+            console_served: console,
         };
         // A filter left behind by a crash of the service is removed before anything else.
         host.remove_filters();
         s.audit(now, host, Event::ServiceStart);
-        s.publish(now, host);
+        if console || off {
+            s.publish(now, host);
+        } else {
+            s.fault(now, FaultWord::Settings, host);
+        }
         s.fail_closed(now, host);
         s
     }
@@ -540,7 +559,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
         match self.state {
             State::Off => self.audit(now, host, Event::Arm(ArmResult::IgnoredOff)),
             State::Idle | State::Fault => {
-                if !self.writable(now, host) {
+                if !self.console_served || !self.writable(now, host) {
                     return;
                 }
                 if within(&mut self.arms, now.mono_ms, ARM_PERIOD_MS) >= ARMS {
@@ -620,8 +639,24 @@ impl<P: PasskeyCheck> Supervisor<P> {
     // ---- the raised console (10.2) ---------------------------------------------------
 
     /// A request from the raised console. The Windows layer accepts the pipe only from an
-    /// administrator's raised token, and `off` and `on` only from the PC's own console.
-    pub fn console(&mut self, now: Now, request: Request, host: &mut impl Host) -> Reply {
+    /// administrator's raised token, and says whether the client sits in the session that
+    /// owns the PC's own screen (`at_pc`). `off`, `on`, `enrol` and the enrolment answer
+    /// are refused from anywhere else; `devices` and `revoke`, which can only show or
+    /// remove access, are not.
+    pub fn console(
+        &mut self,
+        now: Now,
+        request: Request,
+        at_pc: bool,
+        host: &mut impl Host,
+    ) -> Reply {
+        let at_pc_only = matches!(
+            request,
+            Request::Off | Request::On | Request::Enrol | Request::EnrolAnswer(_)
+        );
+        if at_pc_only && !at_pc {
+            return Reply::Outcome(Outcome::State);
+        }
         match request {
             Request::Off => Reply::Outcome(self.console_off(now, host)),
             Request::On => Reply::Outcome(if self.state == State::Off {
@@ -850,6 +885,12 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 if self.ends_what_it_carries(now, conn, host) {
                     return;
                 }
+                if !self.conns.contains_key(&conn) && self.conns.len() >= CONNECTIONS {
+                    // The helper keeps at most two (10.4): one that reports more is
+                    // not doing its job, and is treated as one that stopped.
+                    host.stop_net_helper();
+                    return self.net_helper_exited(now, host);
+                }
                 self.conns.insert(
                     conn,
                     Conn {
@@ -924,19 +965,19 @@ impl<P: PasskeyCheck> Supervisor<P> {
             self.send_plain(conn, bytes, host);
         }
         host.to_net(ToNet::PeerDrop(conn));
-        if let Some(c) = self.conns.get_mut(&conn) {
-            c.phase = Phase::Open;
-            c.hello_seen = true;
+        self.conns.remove(&conn);
+        if within(&mut self.refusals, now.mono_ms, REFUSAL_PERIOD_MS) < REFUSALS_LOGGED {
+            self.refusals.push_back(now.mono_ms);
+            self.audit(
+                now,
+                host,
+                Event::SignOff {
+                    intent,
+                    result,
+                    device,
+                },
+            );
         }
-        self.audit(
-            now,
-            host,
-            Event::SignOff {
-                intent,
-                result,
-                device,
-            },
-        );
     }
 
     fn peer_device(&self, peer: &Peer) -> DeviceRef {

@@ -319,7 +319,17 @@ impl World {
         World::on(Win::new(), devices, off, locked)
     }
 
-    fn on(mut win: Win, devices: Vec<DeviceRecord>, off: bool, locked: bool) -> World {
+    fn on(win: Win, devices: Vec<DeviceRecord>, off: bool, locked: bool) -> World {
+        World::boot(win, devices, off, locked, true)
+    }
+
+    fn boot(
+        mut win: Win,
+        devices: Vec<DeviceRecord>,
+        off: bool,
+        locked: bool,
+        console: bool,
+    ) -> World {
         let t = Now {
             mono_ms: 10 * MINUTE,
             unix_ms: 1_796_600_000_000,
@@ -336,6 +346,7 @@ impl World {
                 devices,
                 off,
                 locked,
+                console,
                 version: "0.1.0",
             },
             &mut win,
@@ -367,7 +378,12 @@ impl World {
     }
 
     fn console(&mut self, request: Request) -> Reply {
-        self.sup.console(self.t, request, &mut self.win)
+        self.sup.console(self.t, request, true, &mut self.win)
+    }
+
+    /// A raised console in another session than the one that owns the PC's screen.
+    fn console_elsewhere(&mut self, request: Request) -> Reply {
+        self.sup.console(self.t, request, false, &mut self.win)
     }
 
     /// The unsealed messages sent to a connection since the last take.
@@ -682,6 +698,192 @@ fn off_ignores_arming_and_only_the_raised_console_turns_it_on() {
     assert_eq!(w.console(Request::On), Reply::Outcome(Outcome::Already));
 }
 
+#[test]
+fn without_the_console_pipe_the_agent_faults_and_cannot_be_armed() {
+    let devices = vec![device("iPad", "ipad", 0xA1)];
+    let mut w = World::boot(Win::new(), devices.clone(), false, false, false);
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"settings\""));
+    assert!(w.win.audits().contains(&Event::Fault(FaultWord::Settings)));
+    w.win.take();
+    for _ in 0..3 {
+        w.arm();
+        w.later(SECOND);
+    }
+    assert_eq!(w.sup.state(), State::Fault);
+    let did = w.win.take();
+    assert!(!did.iter().any(|d| matches!(
+        d,
+        Did::Filters(_) | Did::StartNet | Did::StartSession | Did::Net(_)
+    )));
+
+    // An agent that was turned off stays off, and still ignores every arm.
+    let mut w = World::boot(Win::new(), devices, true, false, false);
+    assert_eq!(w.sup.state(), State::Off);
+    w.arm();
+    assert_eq!(w.sup.state(), State::Off);
+}
+
+#[test]
+fn off_on_and_enrolment_are_refused_from_a_console_that_is_not_at_the_pc() {
+    let mut w = World::with(
+        vec![device("iPad", "ipad", 0xA1), device("Phone", "phone", 0xB2)],
+        false,
+        false,
+    );
+    w.win.take();
+    let refused = Reply::Outcome(Outcome::State);
+    assert_eq!(w.console_elsewhere(Request::Enrol), refused);
+    assert_eq!(w.console_elsewhere(Request::Off), refused);
+    assert_eq!(w.sup.state(), State::Idle);
+    assert_eq!(w.win.take(), []);
+
+    // An enrolment opened at the PC cannot be answered from elsewhere.
+    assert_eq!(w.console(Request::Enrol), Reply::Outcome(Outcome::Done));
+    let mut c = Client::new(1, Intent::Enrol);
+    w.peer_up(1, PHONE);
+    assert_eq!(w.hello(&mut c), None);
+    w.assert(&mut c, 0xB2);
+    assert!(matches!(
+        w.console_elsewhere(Request::EnrolPoll),
+        Reply::Enrol(EnrolState::Pending(_))
+    ));
+    for yes in [true, false] {
+        assert_eq!(w.console_elsewhere(Request::EnrolAnswer(yes)), refused);
+    }
+    assert_eq!(w.sup.state(), State::Enrol);
+    assert_eq!(w.sup.devices().len(), 2);
+    assert_eq!(
+        w.console(Request::EnrolAnswer(false)),
+        Reply::Outcome(Outcome::Done)
+    );
+
+    // Listing and removing access is allowed from any raised console.
+    assert!(matches!(
+        w.console_elsewhere(Request::Devices),
+        Reply::Devices(rows) if rows.len() == 2
+    ));
+    assert_eq!(
+        w.console_elsewhere(Request::Revoke(2)),
+        Reply::Outcome(Outcome::Done)
+    );
+    assert_eq!(w.sup.devices().len(), 1);
+
+    // `on` too is for the PC's own console only.
+    assert_eq!(w.console(Request::Off), Reply::Outcome(Outcome::Done));
+    assert_eq!(w.console_elsewhere(Request::On), refused);
+    assert_eq!(w.sup.state(), State::Off);
+}
+
+// ---- what the net helper can make the supervisor keep or write (10.4) ----------------
+
+#[test]
+fn a_third_connection_is_a_net_helper_fault() {
+    let mut w = World::new();
+    w.arm();
+    w.peer_up(1, IPAD);
+    w.peer_up(2, IPAD);
+    // The same number again takes no new place.
+    w.peer_up(2, IPAD);
+    w.win.take();
+    w.peer_up(3, IPAD);
+    let did = w.win.take();
+    let stopped = did.iter().position(|d| *d == Did::StopNet).unwrap();
+    let started = did.iter().position(|d| *d == Did::StartNet).unwrap();
+    assert!(stopped < started);
+    assert_eq!(w.sup.state(), State::Armed);
+    // The connections of the helper that was stopped are forgotten.
+    let mut c = Client::new(1, Intent::Open);
+    assert_eq!(w.hello(&mut c), Some(RefuseReason::NotNow));
+
+    // A helper that keeps doing it is not started a fourth time (4.6).
+    for round in 0..3 {
+        for conn in 1..=3 {
+            w.peer_up(conn, IPAD);
+        }
+        let more = round < 2;
+        assert_eq!(w.sup.state() == State::Armed, more, "round {round}");
+    }
+    assert_eq!(w.sup.state(), State::Fault);
+    assert!(w.win.status().contains("\"fault\":\"helper\""));
+}
+
+#[test]
+fn a_third_connection_during_a_session_restarts_the_net_helper() {
+    let mut w = World::new();
+    let _c = w.open();
+    w.peer_up(7, IPAD);
+    w.win.take();
+    w.peer_up(8, IPAD);
+    assert_eq!(w.sup.state(), State::Live);
+    assert!(w.win.to_session().contains(&ToSession::Detached));
+    assert!(w.win.audits().iter().any(|e| matches!(
+        e,
+        Event::HelperRestart {
+            role: Role::Net,
+            started: true,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn refused_sign_offs_are_logged_at_most_20_times_a_minute() {
+    let mut w = World::new();
+    w.arm();
+    w.win.take();
+    let refusals = |w: &World| {
+        w.win
+            .audits()
+            .iter()
+            .filter(|e| matches!(e, Event::SignOff { .. }))
+            .count()
+    };
+    // Records for connections the supervisor was never told of, and for one it knows.
+    for conn in 0..500u32 {
+        let c = Client::new(1000 + conn, Intent::Open);
+        w.net(FromNet::Hello {
+            conn: c.conn,
+            hello: c.hello.encode().try_into().unwrap(),
+        });
+        w.net(FromNet::Bad {
+            conn: 1000 + conn,
+            channel: Channel::Auth,
+            why: Bad::Malformed,
+        });
+        w.net(FromNet::Assert {
+            conn: 1000 + conn,
+            assertion: c.assertion(0xA1, &[0; 32]),
+        });
+        w.peer_up(1, IPAD);
+        w.net(FromNet::Bad {
+            conn: 1,
+            channel: Channel::Auth,
+            why: Bad::Malformed,
+        });
+    }
+    assert_eq!(refusals(&w), 20);
+    // Each was still refused and dropped.
+    let drops = w
+        .win
+        .to_net()
+        .iter()
+        .filter(|r| matches!(r, ToNet::PeerDrop(_)))
+        .count();
+    assert_eq!(drops, 2000);
+    assert_eq!(w.sup.state(), State::Armed);
+
+    // A minute later refusals are logged again.
+    w.win.take();
+    w.later(MINUTE);
+    w.net(FromNet::Bad {
+        conn: 1,
+        channel: Channel::Auth,
+        why: Bad::Malformed,
+    });
+    assert_eq!(refusals(&w), 1);
+}
+
 // ---- the desk link (10.4) ------------------------------------------------------------
 
 #[test]
@@ -822,6 +1024,7 @@ fn hellos_are_limited_per_connection_and_per_arm_window() {
         assert_eq!(w.hello(&mut c), None, "conn {conn}");
     }
     let mut c = Client::new(4, Intent::Open);
+    w.net(FromNet::PeerDown { conn: 2 });
     w.peer_up(4, IPAD);
     assert_eq!(w.hello(&mut c), Some(RefuseReason::NotNow));
     assert!(w.win.audits().iter().any(|e| matches!(

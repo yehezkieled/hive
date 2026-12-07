@@ -112,8 +112,13 @@ PC, stops the helpers, removes the filters, stores the `off` marker and logs
 enrol. Only `hive-desktop.exe on`, raised at the PC, returns it to `idle`; it does not
 arm. Both are refused from any other session, such as Remote Desktop.
 
-The other raised commands are `enrol` (shows the device's name, owner and passkey code,
-then asks for `yes`), `devices` and `revoke <n>`. `version` and `status` need nothing.
+`enrol` (shows the device's name, owner and passkey code, then asks for `yes`) is also
+for a raised console at the PC only. `devices` and `revoke <n>` work from any raised
+console. `version` and `status` need nothing.
+
+A raised command sends nothing unless the pipe it opened is served by the service
+itself (a LocalSystem process), and the service faults with `settings` and does not arm
+if it cannot make that pipe.
 
 ## Build and test
 

@@ -191,7 +191,8 @@ fn enrol(
         Reply::Outcome(Outcome::State) => {
             w(
                 out,
-                "Enrolment opens only while the agent is idle, with no session.",
+                "Enrolment opens only from a raised console at this PC, while the agent \
+                 is idle with no session.",
             )?;
             return Ok(1);
         }
@@ -391,6 +392,7 @@ mod tests {
         assert!(text.contains("Too late"));
         let (code, _, text) = talk(Command::Enrol, vec![Reply::Outcome(Outcome::State)], "");
         assert_eq!(code, 1);
-        assert!(text.contains("only while the agent is idle"));
+        assert!(text.contains("at this PC"));
+        assert!(text.contains("idle"));
     }
 }

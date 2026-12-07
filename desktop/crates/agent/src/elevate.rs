@@ -5,7 +5,9 @@
 //! has it call `Start-Process -Verb RunAs`. The script is passed as `-EncodedCommand`
 //! (base64 of UTF-16LE), so no quoting of the command line is involved; inside the script
 //! the program and its arguments, which come only from the settings file, are single-quoted
-//! PowerShell strings, in which the only special character is `'` itself.
+//! PowerShell strings, in which the only special characters are `'` itself and the four
+//! typographic quotes PowerShell reads as `'` (U+2018, U+2019, U+201A, U+201B); each is
+//! written twice.
 
 /// The arguments for `powershell.exe` that start `program` with `args` elevated.
 pub fn runas_arguments(program: &str, args: &str) -> String {
@@ -23,7 +25,16 @@ pub fn runas_arguments(program: &str, args: &str) -> String {
 
 /// A PowerShell single-quoted string.
 fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -107,6 +118,19 @@ mod tests {
         assert_eq!(
             decode(&runas_arguments(r"C:\wt.exe", "")),
             r"Start-Process -FilePath 'C:\wt.exe' -Verb RunAs"
+        );
+    }
+
+    #[test]
+    fn typographic_quotes_cannot_end_the_string() {
+        let a = runas_arguments(
+            "C:\\Users\\O\u{2019}Brien\\app.exe",
+            "\u{2018}a\u{201A}b\u{201B} ; calc",
+        );
+        assert_eq!(
+            decode(&a),
+            "Start-Process -FilePath 'C:\\Users\\O\u{2019}\u{2019}Brien\\app.exe' -Verb RunAs \
+             -ArgumentList '\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B} ; calc'"
         );
     }
 }

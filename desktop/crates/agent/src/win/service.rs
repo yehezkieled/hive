@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hive_desktop_audit::{AuditLog, Event, FaultWord};
 use hive_desktop_keys::IdentityKey;
-use hive_desktop_pipe::console::{Outcome, Reply, Request};
+use hive_desktop_pipe::console::{Reply, Request};
 use hive_desktop_pipe::session::FromSession;
 use hive_desktop_supervisor::files::{Settings, devices_from_json, status_json};
 use hive_desktop_supervisor::{Boot, NoPasskeyCheck, Now, State, Supervisor};
@@ -173,7 +173,7 @@ fn read(path: &str) -> Result<String, String> {
 
 /// Reads everything the supervisor starts from. Any error is a `settings` fault: the
 /// agent does not run on a guess.
-fn boot(locked: bool) -> Result<Boot<NoPasskeyCheck>, String> {
+fn boot(locked: bool, console: bool) -> Result<Boot<NoPasskeyCheck>, String> {
     let settings = Settings::from_json(&read(paths::SETTINGS)?).map_err(|e| e.to_string())?;
     let devices = match std::fs::read_to_string(paths::DEVICES) {
         Ok(text) => devices_from_json(&text).map_err(|e| e.to_string())?,
@@ -198,6 +198,7 @@ fn boot(locked: bool) -> Result<Boot<NoPasskeyCheck>, String> {
             Ok(false)
         ),
         locked,
+        console,
         version: VERSION,
     })
 }
@@ -208,7 +209,10 @@ fn serve(reporter: &mut Reporter, sender: Sender<Ev>, events: Receiver<Ev>) {
     let locked = console.is_some_and(session_locked);
     // Without its files or its audit log the agent does not run (12.4). The log's access
     // rule names the captain's account, which the settings give.
-    let boot = boot(locked).ok();
+    // The raised console's pipe is made before anything else is decided: an agent that
+    // cannot be turned off at the PC faults and does not arm (10.2).
+    let pipe = super::console::create().ok();
+    let boot = boot(locked, pipe.is_some()).ok();
     let audit = boot
         .as_ref()
         .and_then(|boot| open_audit_log(&boot.settings.owner_sid).ok())
@@ -222,7 +226,9 @@ fn serve(reporter: &mut Reporter, sender: Sender<Ev>, events: Receiver<Ev>) {
     if console.is_none() {
         sup.screen_owner(clock.now(), false, &mut host);
     }
-    super::console::serve(sender);
+    if let Some(pipe) = pipe {
+        super::console::serve(pipe, sender);
+    }
     reporter.report(
         SERVICE_RUNNING,
         SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE,
@@ -279,13 +285,7 @@ fn handle(
             }
         }
         Ev::Console(request, at_console, reply) => {
-            // `off` and `on` are for a raised console at the PC itself (10.2).
-            let answer = if matches!(request, Request::Off | Request::On) && !at_console {
-                Reply::Outcome(Outcome::State)
-            } else {
-                sup.console(now, request, host)
-            };
-            let _ = reply.send(answer);
+            let _ = reply.send(sup.console(now, request, at_console, host));
         }
         Ev::Session(generation, record) => {
             if host.is_session(generation) {
