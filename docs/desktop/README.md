@@ -5,9 +5,11 @@ inside the desk's Machine page, from an iPad, over the tailnet, also while the P
 locked. It is a Rust program on Windows (`hive-desktop.exe`), a tab in the desk and a
 written protocol between them.
 
-**Nothing is built yet.** This directory is stage 0 of the build: the one protocol every
-lane builds against, what it has to be safe against, how the picture adapts to the link,
-and the script for each checkpoint. The decision behind it is
+**The Windows program is not built yet.** This directory is stage 0 of the build: the one
+protocol every lane builds against, what it has to be safe against, how the picture adapts
+to the link, and the script for each checkpoint. The code built against it so far is the
+Rust workspace in [`desktop/`](../../desktop/README.md), which lists its crates. The
+decision behind it is
 [ADR 0037](../adr/0037-native-remote-desktop-windows-side-trust-anchor.md).
 
 Status: draft, 2026-12-07. Not yet reviewed by the security lane. Anything not checked

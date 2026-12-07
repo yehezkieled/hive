@@ -1,0 +1,107 @@
+# desktop/: the native remote desktop's Rust workspace
+
+The code behind the Machine page's Desktop tab. The build contract is
+[`docs/desktop/`](../docs/desktop/README.md): `protocol.md` for every byte and rule,
+`ladder.md` for picture quality, `threat-model.md`, `checkpoints.md`. This file says
+what each crate is, where it runs, and how to build and test it.
+
+## Crates
+
+Each crate is small and owns one part of the contract. A lane adds its own crates beside
+these and does not need to change them.
+
+**Portable.** These build and are tested on Linux. CI runs them on every pull request.
+
+| Crate | What it is | Contract |
+|---|---|---|
+| `vectors` | Loads `docs/desktop/vectors/v1.json` for the byte-exact tests | `vectors/` |
+| `wire` | Every message's bytes: sign-off, the sealed messages, the positions | protocol.md 6.3, 8 |
+| `seal` | Sealed frames: AES-256-GCM per channel and direction, the counters | protocol.md 7 |
+| `keys` | Sign-off's transcript, key schedule, identity signature, touch challenges, the desk link's proof | protocol.md 5.3, 6.2, 6.5, 6.7, 6.8 |
+| `ladder` | The quality ladder as a pure function: rung, frame rate and bitrate from the link | ladder.md 2 to 5, 8 |
+| `rtc` | The transport: WebRTC (`str0m`, sans-IO) on one UDP port, ICE-lite, the offer and answer rules; an agent end and a client end | protocol.md 5.4, 9 |
+| `desklink` | The agent's websocket to the desk on loopback, proven with the pairing key; carries offers and answers | protocol.md 5.3 |
+| `client` | A scripted client: what the page does, in Rust, for tests and the simulator | protocol.md 6.4, 8 |
+| `test-agent` | The Linux test agent: serves a test picture through the real protocol | protocol.md 13 |
+| `netsim` | The network simulator: two ends over emulated links, in virtual time; profiles A, B and C | ladder.md 7 |
+
+When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
+an oversized picture. The test agent exposes this as `TestAgent::no_rung_fits` and logs
+the condition. Protocol v1 has no message to tell the client; that remains open.
+
+**Windows-only.** None yet. The Windows agent's crates come with lanes D (media) and E
+(session). The Windows program is cross-built on this host from WSL with
+[`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.
+Nothing here is built on, copied to or run on the PC.
+
+## Build and test
+
+The toolchain is pinned in `rust-toolchain.toml`; `rustup` picks it up.
+
+```sh
+cd desktop
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
+These are the three steps of the `desktop` job in `.github/workflows/ci.yml`.
+`--all-features` turns on `insecure-dev` for the tests (see below). Dependencies build
+optimised even in debug builds, so the simulator's minutes of virtual time run in
+about a second.
+
+House rules, set in the workspace's `Cargo.toml`: `unsafe` is forbidden. A Windows crate
+that needs it overrides that for itself, and every `unsafe` block carries a `SAFETY:`
+comment saying why it is sound (clippy's `undocumented_unsafe_blocks` is an error).
+
+## The test agent
+
+`hive-desktop-test-agent` serves a test picture: 12 coloured blocks that a click moves on
+by one colour, the last keys and text typed, and a frame counter. It does so through the
+real transport, sign-off and sealed messages, so the desk's client can be built and
+tested against it without the PC.
+
+```sh
+cargo run -p hive-desktop-test-agent -- new-key identity.key   # prints the public key to pin
+cargo run -p hive-desktop-test-agent -- agent.json
+```
+
+The `new-key` command will not overwrite an existing key file. On Unix it creates the
+file with mode 600.
+
+`agent.json` is read strictly: an unknown key is an error. The format is documented in
+`crates/test-agent/src/config.rs`. Its `desk` entry is optional; without it nothing
+can send the agent an offer.
+
+Features:
+
+- `h264` (on by default) encodes with OpenH264.
+- `insecure-dev` accepts `DEV_ASSERT` (type `07`) in place of a passkey (protocol.md
+  13). Never build a program for real use with it.
+
+Without `insecure-dev`, the passkey check is a hook, `PasskeyCheck`. Until the auth
+lane's check is plugged in, it refuses every passkey.
+
+## The simulator's bars
+
+`cargo test -p hive-desktop-netsim --release --test bars -- --nocapture` prints what
+each profile saw. ladder.md section 7 has the profiles and bars. The measurement's
+assumptions are at the top of `crates/netsim/tests/bars.rs`: show delay, encode delay,
+how often to ask for a key frame, warm-up. Results on this host:
+
+| Profile | Rung after warm-up | Tap-to-screen p50 / p95 | Bars |
+|---|---|---|---|
+| A. Jakarta fibre | 1 | 164 / 225 ms | Met |
+| B. Hotel wifi, relayed | 2 | 254 / 433 ms | Rung and freezes met; **tap p95 under 350 ms not met** |
+| C. Mobile data, relayed | 3 | (not a bar) | Met: back within about 2 s of each blackout |
+
+B's tap bar is the one ladder.md proposes, not one from the plan. Its test is ignored
+and kept so it can be run. The tail comes from loss recovery at a 180 ms round trip:
+
+- A press lost on the way waits for the data channel to send it again.
+- A video packet lost on the way waits for a NACK and the resend, and frames after it
+  wait behind it.
+
+Nothing in protocol v1 or the ladder shortens that. The bar is not lowered to make the
+test pass: tuning the simulator and the design to meet it is open follow-up work for
+lane J (link testing).

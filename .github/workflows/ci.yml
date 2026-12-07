@@ -60,3 +60,31 @@ jobs:
 
       - name: Two-home contract test
         run: uv run pytest tests/firstmate_contract -m firstmate_contract --no-cov -p no:cacheprovider -v
+
+  # The native remote desktop's Rust workspace (desktop/README.md). Only the portable
+  # crates run here, on Linux; the Windows program is cross-built elsewhere.
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      # The toolchain and its components come from desktop/rust-toolchain.toml.
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace --all-features

@@ -14,6 +14,10 @@ The ladder runs inside the agent, in the session helper (it owns the encoder). I
 written as a pure function of its inputs, with no Windows call in it, so it is tested on
 Linux in CI and is the same code in the Linux test agent.
 
+If `max_decode_pixels` is below the encoded size of every allowed rung, the ladder returns
+no picture. The agent sends no video until a later input allows a rung again. It does not
+send a new protocol message; telling the client about this condition remains open.
+
 ## 1. What the ladder decides
 
 | Decision | Reaches the client as |
@@ -161,8 +165,11 @@ rung it had.
 
 **Asking the link for more.** A bandwidth estimate only grows if something is sent to
 test it. The transport is told the bitrate in use and the bitrate wanted (the ceiling
-rung's upper bound), and sends padding to probe towards it. `[UNSURE]` how `str0m` is
-driven for this; lane C settles it and may change this paragraph.
+rung's upper bound), and sends padding to probe towards it. With `str0m` this is one
+call each tick, `rtc.bwe().set_bitrate(minimum, desired)`: `minimum` is the encoder's
+bitrate now, which padding tops the sent rate up to, and `desired` is the ceiling rung's
+upper bound, which a raise above the estimate probes towards (`hive-desktop-rtc`,
+`Agent::set_bitrate`).
 
 **Changing the encoder.** Bitrate and frame rate change without restarting the encoder
 (NVIDIA's `NvEncReconfigureEncoder`, per the plan). The bitrate is changed only when it
@@ -267,7 +274,7 @@ rung, frame rate and bitrate, run on Linux:
 | 4 | The largest picture and the H.264 level the iPad decodes over WebRTC | Stage 0 iPad probe |
 | 5 | Whether the encoder can invalidate references (rule 3) from a SYSTEM-token process | Lane D, at checkpoint 2 |
 | 6 | Whether the bitrate need falls in step with the pixel count (the `f` factor) | Stage 3, on text |
-| 7 | How `str0m` is told to probe for more | Lane C |
+| 7 | ~~How `str0m` is told to probe for more~~ Settled: see "Asking the link for more" in section 4 | Lane C |
 | 8 | The lowest-rung floor and link-budget policy | Stage 3 simulator; bring it to the captain only if the picture is unusable |
 
 Not in version 1: the agent does not know how many pixels the client's screen can show,

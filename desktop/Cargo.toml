@@ -1,0 +1,65 @@
+# The Desktop's Rust workspace: the protocol, the transport and the tools that test them.
+# Which crates are portable (built and tested on Linux in CI) and which are Windows-only
+# is listed in README.md. Each lane adds its crates under crates/ beside these.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+# Our own crates.
+hive-desktop-vectors = { path = "crates/vectors" }
+hive-desktop-wire = { path = "crates/wire" }
+hive-desktop-seal = { path = "crates/seal" }
+hive-desktop-keys = { path = "crates/keys" }
+hive-desktop-ladder = { path = "crates/ladder" }
+hive-desktop-rtc = { path = "crates/rtc" }
+hive-desktop-desklink = { path = "crates/desklink" }
+hive-desktop-client = { path = "crates/client" }
+hive-desktop-test-agent = { path = "crates/test-agent" }
+hive-desktop-netsim = { path = "crates/netsim" }
+
+# Cryptography: RustCrypto only, the same versions str0m's rust-crypto backend uses.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa", "std"] }
+sha2 = "0.11.1"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+getrandom = "0.4.3"
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+# WebRTC. The crypto backend is chosen per target in crates/rtc.
+str0m = { version = "0.26.0", default-features = false }
+str0m-netem = "0.5.0"
+
+# Test agent and tools.
+openh264 = "0.9.10"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+hex = "0.4.3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# Windows crates that need `unsafe` override `unsafe_code` locally; this keeps the
+# house rule that every unsafe block says why it is sound.
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+# The simulator pushes minutes of encrypted video through str0m in virtual time; debug
+# builds of the dependencies are too slow for that. Our own crates stay debug.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = 1

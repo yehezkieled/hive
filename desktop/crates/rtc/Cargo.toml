@@ -1,0 +1,22 @@
+[package]
+name = "hive-desktop-rtc"
+description = "The picture's transport: WebRTC (str0m) on one UDP port, ICE-lite, with the offer and answer rules of protocol.md section 5.4."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-wire.workspace = true
+
+# The same str0m on every platform, with the platform's crypto: RustCrypto off Windows,
+# the Windows crypto API on it. Default features are off: they pull in aws-lc-rs and the
+# examples' web server.
+[target.'cfg(not(windows))'.dependencies]
+str0m = { workspace = true, features = ["rust-crypto"] }
+
+[target.'cfg(windows)'.dependencies]
+str0m = { workspace = true, features = ["wincrypto"] }
+
+[lints]
+workspace = true

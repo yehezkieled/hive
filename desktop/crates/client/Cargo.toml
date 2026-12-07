@@ -1,0 +1,21 @@
+[package]
+name = "hive-desktop-client"
+description = "A scripted client: the page's side of sign-off and the sealed messages, over the transport's client end, for tests and the simulator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Send DEV_ASSERT (type 07) in place of a passkey answer, for a test agent built with the
+# same feature (protocol.md section 13).
+insecure-dev = []
+
+[dependencies]
+hive-desktop-wire.workspace = true
+hive-desktop-seal.workspace = true
+hive-desktop-keys.workspace = true
+hive-desktop-rtc.workspace = true
+
+[lints]
+workspace = true

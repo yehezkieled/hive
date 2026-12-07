@@ -167,4 +167,5 @@ src/hive/
 - [`docs/archive/`](docs/archive/) — retired roadmap, sprints, and tickets 001–067
 - [`docs/adr/`](docs/adr/) — architecture decisions
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — install + ops runbook
+- [`desktop/README.md`](desktop/README.md) — the native remote desktop's Rust workspace: crates, build and test
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — what shipped, when
