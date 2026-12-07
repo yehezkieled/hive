@@ -18,7 +18,7 @@
 //! is the session lane's; this crate is what runs at the console's end of it.
 
 use std::io::{BufRead, Write};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 pub use hive_desktop_auth::enrol::{Confirm, ConfirmCode, Decision, Prompt};
@@ -97,11 +97,6 @@ impl<W: Write> LineConsole<W> {
         };
         let _ = writeln!(self.out, "{said}");
         decision
-    }
-
-    /// Whether the input has ended: no answer can come any more.
-    pub fn input_ended(&self) -> bool {
-        matches!(self.lines.try_recv(), Err(TryRecvError::Disconnected))
     }
 }
 

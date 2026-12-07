@@ -451,6 +451,9 @@ impl TestAgent {
         if hello.intent == Intent::Enrol {
             return self.refuse(now, conn, RefuseReason::EnrolClosed, "enrol-closed");
         }
+        if !self.hellos.allows(now, HelloWindow::Live) {
+            return self.refuse(now, conn, RefuseReason::NotNow, "hello-rate");
+        }
         let busy = self
             .conns
             .values()
@@ -464,9 +467,6 @@ impl TestAgent {
         let Some(device) = device else {
             return self.refuse(now, conn, RefuseReason::Refused, "device");
         };
-        if !self.hellos.try_answer(now, HelloWindow::Live) {
-            return self.refuse(now, conn, RefuseReason::NotNow, "hello-rate");
-        }
         let (Ok(eph), Ok(server_nonce)) = (Ephemeral::generate(), keys::random::<32>()) else {
             return self.refuse(now, conn, RefuseReason::Refused, "random");
         };
@@ -493,6 +493,7 @@ impl TestAgent {
         let Ok(bytes) = FromAgent::Challenge(challenge).encode() else {
             return self.refuse(now, conn, RefuseReason::Refused, "challenge");
         };
+        self.hellos.count(now);
         self.send_plain(conn, &bytes);
         if let Some(c) = self.conns.get_mut(&conn) {
             c.phase = Phase::Challenged(Box::new(Challenged {

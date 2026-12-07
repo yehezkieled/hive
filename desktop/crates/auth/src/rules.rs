@@ -5,7 +5,7 @@
 //! Time is passed in, never read here, so every rule is tested in virtual time.
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The numbers of section 11 that these rules keep.
 pub mod limits {
@@ -54,8 +54,9 @@ impl HelloLimit {
         HelloLimit::default()
     }
 
-    /// Whether a `HELLO` may be answered now; when it may, it is counted.
-    pub fn try_answer(&mut self, now: Instant, window: HelloWindow) -> bool {
+    /// Whether a `HELLO` may be answered now. It is not counted: [`HelloLimit::count`]
+    /// does that, once the `HELLO` is answered with a `CHALLENGE`.
+    pub fn allows(&mut self, now: Instant, window: HelloWindow) -> bool {
         // Nothing older than the longest window can count again.
         let keep = limits::ARM_WINDOW.max(limits::HELLO_LIVE_WINDOW);
         while self
@@ -73,11 +74,12 @@ impl HelloLimit {
                 .filter(|t| now.saturating_duration_since(**t) < limits::HELLO_LIVE_WINDOW)
                 .count(),
         };
-        if counted >= limits::HELLOS {
-            return false;
-        }
+        counted < limits::HELLOS
+    }
+
+    /// Counts a `HELLO` answered now with a `CHALLENGE`.
+    pub fn count(&mut self, now: Instant) {
         self.answered.push_back(now);
-        true
     }
 }
 
@@ -104,12 +106,7 @@ impl<T> Pending<T> {
 
     /// Holds `value` for [`limits::CHALLENGE`] from `now`, replacing anything held.
     pub fn set(&mut self, now: Instant, value: T) {
-        self.set_for(now, limits::CHALLENGE, value);
-    }
-
-    /// Holds `value` for `life` from `now`, replacing anything held.
-    pub fn set_for(&mut self, now: Instant, life: Duration, value: T) {
-        self.slot = Some((value, now + life));
+        self.slot = Some((value, now + limits::CHALLENGE));
     }
 
     /// The value, if it is still good; it is gone afterwards either way.
@@ -159,25 +156,52 @@ impl TouchFailures {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     const S: Duration = Duration::from_secs(1);
+
+    /// A `HELLO` at `now`: answered and counted if the limit allows it.
+    fn hello(limit: &mut HelloLimit, now: Instant, window: HelloWindow) -> bool {
+        let allowed = limit.allows(now, window);
+        if allowed {
+            limit.count(now);
+        }
+        allowed
+    }
+
+    #[test]
+    fn only_a_counted_hello_uses_the_limit() {
+        let t0 = Instant::now();
+        let mut limit = HelloLimit::new();
+        // Asking does not count, however often: a HELLO refused later for another reason
+        // leaves the limit as it was.
+        for _ in 0..10 {
+            assert!(limit.allows(t0, HelloWindow::Live));
+        }
+        for _ in 0..3 {
+            limit.count(t0);
+        }
+        assert!(!limit.allows(t0, HelloWindow::Live));
+        assert!(!limit.allows(t0, HelloWindow::Armed { since: t0 }));
+    }
 
     #[test]
     fn three_hellos_per_arm_window() {
         let t0 = Instant::now();
         let mut limit = HelloLimit::new();
         let armed = HelloWindow::Armed { since: t0 };
-        assert!(limit.try_answer(t0, armed));
-        assert!(limit.try_answer(t0 + 50 * S, armed));
-        assert!(limit.try_answer(t0 + 100 * S, armed));
+        assert!(hello(&mut limit, t0, armed));
+        assert!(hello(&mut limit, t0 + 50 * S, armed));
+        assert!(hello(&mut limit, t0 + 100 * S, armed));
         // Not reset by time inside the arm window: the window is the arm.
-        assert!(!limit.try_answer(t0 + 119 * S, armed));
+        assert!(!hello(&mut limit, t0 + 119 * S, armed));
         // A new arm is a new window.
         let rearmed = HelloWindow::Armed {
             since: t0 + 200 * S,
         };
-        assert!(limit.try_answer(t0 + 200 * S, rearmed));
+        assert!(hello(&mut limit, t0 + 200 * S, rearmed));
     }
 
     #[test]
@@ -185,12 +209,12 @@ mod tests {
         let t0 = Instant::now();
         let mut limit = HelloLimit::new();
         for i in 0..3 {
-            assert!(limit.try_answer(t0 + i * S, HelloWindow::Live));
+            assert!(hello(&mut limit, t0 + i * S, HelloWindow::Live));
         }
-        assert!(!limit.try_answer(t0 + 59 * S, HelloWindow::Live));
+        assert!(!hello(&mut limit, t0 + 59 * S, HelloWindow::Live));
         // A refusal is not counted: once the first ages out, one more is answered.
-        assert!(limit.try_answer(t0 + 60 * S, HelloWindow::Live));
-        assert!(!limit.try_answer(t0 + 60 * S, HelloWindow::Live));
+        assert!(hello(&mut limit, t0 + 60 * S, HelloWindow::Live));
+        assert!(!hello(&mut limit, t0 + 60 * S, HelloWindow::Live));
     }
 
     #[test]
@@ -199,10 +223,10 @@ mod tests {
         let t0 = Instant::now();
         let mut limit = HelloLimit::new();
         let armed = HelloWindow::Armed { since: t0 };
-        assert!(limit.try_answer(t0, armed));
-        assert!(limit.try_answer(t0 + 5 * S, armed));
-        assert!(limit.try_answer(t0 + 10 * S, HelloWindow::Live));
-        assert!(!limit.try_answer(t0 + 20 * S, HelloWindow::Live));
+        assert!(hello(&mut limit, t0, armed));
+        assert!(hello(&mut limit, t0 + 5 * S, armed));
+        assert!(hello(&mut limit, t0 + 10 * S, HelloWindow::Live));
+        assert!(!hello(&mut limit, t0 + 20 * S, HelloWindow::Live));
     }
 
     #[test]

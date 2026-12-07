@@ -231,7 +231,6 @@ fn silence_times_out_and_closed_input_refuses() {
     let (mut console, captain) = open();
     let (decision, captain) = ask(&mut console, captain, Duration::from_millis(100), |_, _| {});
     assert_eq!(decision, Decision::TimedOut);
-    assert!(!console.input_ended());
     drop(captain);
 
     let mut console = LineConsole::new(Cursor::new(Vec::new()), Vec::new());
