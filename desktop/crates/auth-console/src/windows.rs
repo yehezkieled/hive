@@ -70,6 +70,12 @@ impl RaisedConsole {
             console: LineConsole::new(stdin, std::io::stdout()),
         })
     }
+
+    /// Says how storing the device went, after the captain typed the code: "Enrolled."
+    /// once it is stored, or that it is not enrolled and why.
+    pub fn report<E: std::fmt::Display>(&mut self, stored: Result<(), E>) {
+        self.console.report(stored);
+    }
 }
 
 impl Confirm for RaisedConsole {
