@@ -86,7 +86,7 @@ loses focus or is hidden are released at once.
 | The desk could not record the attempt, so nothing was opened. | `desktop-opens` could not be written. | Check `HIVE_GATEWAY_DATA_DIR`. |
 | The PC’s desktop agent did not answer in time. Nothing was opened. | The agent did not link to the desk within 8 s of the arm. | Check the agent at the PC. |
 | The PC’s answer did not come from a tailnet address, so nothing was opened. | The agent offered anything but one UDP host candidate in `100.64.0.0/10`. | Check Tailscale on the PC. |
-| This is not your PC’s agent. Nothing was opened and no passkey was asked for. | The challenge was not signed by the identity key the desk holds. | Stop. Check the PC before trying again. |
+| This is not your PC’s agent. No passkey was asked for. … | The challenge was not signed by the identity key the desk holds. | Stop. Check the PC before trying again. |
 | This confirmation is in use in another tab. | One pass, one connection. | Tap the tile again in this tab. |
 
 ## How the desk does it

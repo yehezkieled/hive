@@ -237,7 +237,7 @@
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m || typeof m.t !== 'string') return;
       if (m.t === 'wait') { overlay('Waking the PC’s desktop agent…'); return; }
-      if (m.t === 'go') { offer(s).catch(function () { fail('This browser could not start the connection.'); }); return; }
+      if (m.t === 'go') { offer(s).catch(function () { if (S === s) fail('This browser could not start the connection.'); }); return; }
       if (m.t === 'answer' && typeof m.sdp === 'string') {
         answered = true;
         var ok = P.checkAnswer(m.sdp);
@@ -245,7 +245,7 @@
         s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).then(function () {
           overlay('Connecting to the PC…');
           try { ws.close(); } catch (e) { /* done with it */ }
-        }, function () { fail('The PC’s answer could not be used.'); });
+        }, function () { if (S === s) fail('The PC’s answer could not be used.'); });
         return;
       }
       if (m.t === 'end') { s.endText = typeof m.text === 'string' ? m.text : ''; s.endWord = m.reason; }
@@ -362,7 +362,7 @@
     if (!(await P.verifyIdentity(identity, ch.identitySig, t))) {
       s.closed = true;
       teardown();
-      return toGate('This is not your PC’s agent. Nothing was opened and no passkey was asked for.');
+      return toGate('This is not your PC’s agent. No passkey was asked for. ' + left());
     }
     var th = await P.sha256(t);
     s.th = th;
@@ -395,7 +395,7 @@
 
   function signoffFailed(s, e) {
     if (S !== s) return;
-    if (e && e.name === 'NotAllowedError') return toGate('The passkey was not used, so nothing was opened.');
+    if (e && e.name === 'NotAllowedError') return toGate('The passkey was not used. ' + left());
     if (e && e.message === 'timeout') return fail('The PC did not answer the sign-off in time.');
     fail('The sign-off with the PC did not finish.');
   }
@@ -584,8 +584,13 @@
     setTimeout(function () { if (S === s) toGate('The connection broke a protocol rule and was closed. The PC locks within a minute.'); }, 300);
   }
 
+  function left() {
+    return session ? 'The desktop stays open on the PC until it locks itself, within a minute.' : 'Nothing was opened.';
+  }
+
+  // A try that did not reach the PC: while coming back it is tried again, else it ends at the tiles.
   function fail(text) {
-    teardown();
+    if (comingBack && session && pass) return again();
     toGate(text);
   }
 
@@ -593,21 +598,24 @@
   function lost(s) {
     if (S !== s || s.closed) return;
     s.closed = true;
-    if (!session || !pass) return fail(s.endText || 'The connection to the PC was lost. Nothing was opened.');
+    if (!session || !pass) return toGate(s.endText || 'The connection to the PC was lost. Nothing was opened.');
     if (!comingBack) comingBack = Date.now();
+    again();
+  }
+  function again() {
     if (Date.now() - comingBack > 50000) return toGate('The connection was lost for too long. The PC locks itself; tap a tile to open it again.');
     teardown();
     overlay('Connection lost. Coming back…');
     show('back', 'The desktop stays open for 60 s while this reconnects.');
     pending = null;
-    setTimeout(function () { if (pass && session) connect(); }, 1200);
+    setTimeout(function () { if (pass && session && !S) connect(); }, 1200);
   }
 
   // ---- sending ------------------------------------------------------------------------------
   function auth(b) { if (S && S.tx && !S.closed) S.tx.auth.push(b); }
-  function ctl(b) { if (S && S.tx && !S.closed) S.tx.ctl.push(b); }
-  function ptr(b) { if (S && S.tx && !S.closed) S.tx.ptr.push(b); }
-  function ready() { return !!(S && S.tx && !S.closed && screen); }
+  function ctl(b) { if (S && S.sealedReady && !S.closed) S.tx.ctl.push(b); }
+  function ptr(b) { if (S && S.sealedReady && !S.closed) S.tx.ptr.push(b); }
+  function ready() { return !!(S && S.sealedReady && !S.closed && screen); }
 
   // Input on a secure screen needs a recent passkey touch: ask for one instead of sending.
   function mayInput() {
@@ -906,7 +914,7 @@
     keysEl.querySelectorAll('[data-mod]').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
   }
   function release() {
-    if (S && S.tx && !S.closed) ctl(P.enc.release());
+    ctl(P.enc.release());
     held = {};
     mouseDown = 0;
     unlatch();
@@ -1037,7 +1045,7 @@
     if (e.target.closest('#dsk-apps-close')) appsEl.hidden = true;
   });
   $('dsk-close').addEventListener('click', function () {
-    if (!S || !S.tx) return toGate('Closed. Nothing was opened.');
+    if (!S || !S.tx) return toGate('Closed. ' + left());
     var s = S;
     auth(P.enc.close());
     overlay('Closing and locking the PC…');
