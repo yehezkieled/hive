@@ -119,10 +119,11 @@ every tick:
         rung = next rung up
         frames = the new rung's lowest rate
 
-  if path is a shared relay and rung < 2:
-      rung = 2
-      frames = 30
-  else if path is a shared relay and rung == 2:
+  if path is a shared relay and rung < ceiling:
+      rung = ceiling
+      frames = the new rung's lowest rate
+
+  if path is a shared relay and rung == 2:
       frames = 30
 
   if now - last_down >= 300 s:  hold = 20 s
@@ -246,7 +247,8 @@ rung, frame rate and bitrate, run on Linux:
 5. The start: rung 3 first; rung 1 within 3 s on a 50 Mbit/s link.
 6. A shared relay path never goes above rung 2 or 30 frames/s, including when the path
    changes from direct while at Sharp, entering Standard from Sharp or raising its rate;
-   a change to a direct path lifts the ceiling.
+   it still reaches rungs 3 and 4 when their lower bounds require them. A change to a
+   direct path lifts the ceiling.
 7. The focus region uses bounds scaled by `f`.
 8. Below `lo(4)` the frame rate falls towards 5 and the bitrate never exceeds `A`.
 9. Wild values from the net helper (zero, huge, changing every tick) are clamped and

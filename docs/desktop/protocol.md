@@ -23,9 +23,9 @@ These are the rules the rest of the document exists to keep. Each has a number i
    checked the device and the passkey itself.
 2. Nothing running as the captain's user, in WSL or in Windows, can pass those checks or
    forge input, even if it controls the desk.
-3. The part of the agent that reads packets from the network never holds the keys that
-   input is sealed with. A flaw in it shows an attacker the picture at worst; it does not
-   hand over the keyboard.
+3. The part of the agent that reads packets from the network holds none of the agent's
+   keys. A flaw in it shows an attacker the picture at worst; it does not hand over the
+   keyboard.
 4. The client can send positions, keys, text to type and a tile number. It cannot send a
    path, a command or a script, and the agent never starts anything with its own SYSTEM
    rights.
@@ -74,7 +74,7 @@ These are the rules the rest of the document exists to keep. Each has a number i
 |---|---|---|---|
 | Supervisor | LocalSystem service | Everything the agent decides | - |
 | Session helper | SYSTEM token, screen session | Screen, input, lock, tile actions | Deciding who may connect |
-| Net helper | Low-rights account | Parsing bounded network messages; moving bytes | Authorization, keys, or anything its reports claim |
+| Net helper | Low-rights account | Parsing bounded network messages; moving bytes | Authorization, agent keys, or anything its reports claim |
 | Desk | The captain's user, in WSL | Serving the page; relaying offer and answer; the outer two taps | Deciding who may connect. Anything running as the captain can imitate or change it. |
 | Client page | The browser, from the desk's origin | Holding the session keys and the keyboard during a session (the risk that stays: [threat-model.md](threat-model.md#6-the-risk-that-stays)) | - |
 | Tailscale on Windows | Its own SYSTEM service | Saying which device owns a tailnet address | - |
@@ -84,7 +84,10 @@ helper. It sends typed, fixed-layout records to the supervisor; the supervisor c
 their lengths again and performs every cryptographic and authorization check itself.
 For sealed frames the helper sends the typed header and ciphertext, and the supervisor
 authenticates the frame before reading its contents. No network-provided self-describing
-format is decoded as SYSTEM.
+format is decoded as SYSTEM. The supervisor computes the desk-link proof and expected
+ack, then verifies the desk's ack; the helper receives no pairing key. The helper's
+WebRTC DTLS key pair and per-connection SRTP keys protect picture transport only, do
+not start a session and authorize nothing.
 
 Two paths, as in the build plan:
 
@@ -293,8 +296,12 @@ proof = HMAC-SHA-256(pairing_key, "hive-desktop/1 link" 00 || desk_nonce || agen
 ack   = HMAC-SHA-256(pairing_key, "hive-desktop/1 link-ack" 00 || agent_nonce || desk_nonce)
 ```
 
-Both nonces are 32 random bytes. Each side compares in constant time and closes on a
-mismatch. One link at a time: a newer link that proves itself replaces the older. While
+Both nonces are 32 random bytes. The supervisor generates `agent_nonce`, computes
+`proof`, and checks the desk's `ack` in constant time; it tells the helper only whether
+the ack was accepted. The helper passes fixed 32-byte nonce and ack values to the
+supervisor and relays the returned agent nonce and proof. It cannot ask the supervisor
+to compute an ack or any other value. The desk is proven only after the supervisor
+accepts the ack. One link at a time: a newer link that proves itself replaces the older. While
 the net helper runs it keeps the link up: after a drop it tries again every 2 s. An
 unknown `t`, an extra key or a message over 32 KiB closes the link.
 
@@ -935,7 +942,7 @@ changes by a pull request to this document.
 |---|---|---|
 | Supervisor | Start helpers only from its own install folder, with only the pipe handles they need; consume typed, bounded records and recheck every length; perform all cryptographic checks | Open a socket; read a datagram, SDP or JSON from the desk; decode network messages; interpret a `ctl` or `ptr` message before authenticating its sealed frame; start anything but its own helpers |
 | Session helper | Start tile actions with the signed-in user's token; drop input by the rules of [8.6](#86-positions-and-gen) | Open a socket; hold a session key; start anything with its own token; accept a path or command from any message |
-| Net helper | Parse bounded HELLO, ASSERT, ENROL_KEY and development-only DEV_ASSERT messages; convert signatures to fixed 64-byte `r || s`; emit typed, length-checked records; send the fixed-size ENROL_PROVE nonce as a typed record; pass sealed frames as typed headers and bytes; drop addresses outside the allowlist; bind only the tailnet address | Run as SYSTEM or as the captain; hold a session key; change OS packet filters; authorize a device; touch the screen, input or files |
+| Net helper | Parse bounded HELLO, ASSERT, ENROL_KEY and development-only DEV_ASSERT messages; convert signatures to fixed 64-byte `r || s`; emit typed, fixed-size records; pass the desk-link nonce and ack as fixed 32-byte records; relay the supervisor's agent nonce and proof; pass sealed frames in fixed-size records; drop addresses outside the allowlist; bind only the tailnet address | Run as SYSTEM or as the captain; hold any agent key; change OS packet filters; authorize a device; touch the screen, input or files |
 
 ### 10.2 The command line
 
@@ -960,7 +967,7 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 | `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\devices\` | Enrolled devices and passkey public keys; the `off` marker | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\secret\` | The agent identity private key | SYSTEM | SYSTEM, administrators |
-| `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account |
+| `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account |
 | `C:\ProgramData\HiveDesktop\public\` | `status.json`, `identity.pub` | SYSTEM, administrators | Everyone |
 | `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | Everyone |
 
@@ -970,19 +977,24 @@ keystroke, clipboard text or anything from the screen ([section 12](#12-audit)).
 ### 10.4 Pipes
 
 Three pipes, made by the supervisor and handed to the helpers as inherited handles, not
-by name. Each carries frames of `u32` length, `u8` type, body. Each record has a fixed
-layout: connection numbers and variable-field lengths are `u32`, channels and record
-types are `u8`, counters are `u64`, IPv4 addresses are 4 bytes and ports are `u16`.
-Variable-length fields use a length followed by exactly that many bytes; the net helper
-checks the corresponding bounds in section 6 and the supervisor reads fields at fixed
-offsets and checks them again before use. No pipe record contains DER, JSON, CBOR or
+by name. Each carries frames of `u32` length, `u8` type, body. Every record from the net
+helper to the supervisor has one fixed total size for its type. Fields are at fixed
+offsets: connection numbers and field lengths are `u32`, channels and record types are
+`u8`, counters are `u64`, IPv4 addresses are 4 bytes and ports are `u16`. A variable
+field has a length followed by a zero-padded slot at its section 6 or 7 maximum; the
+helper checks the bound when decoding, and the supervisor checks it again before use.
+No record size depends on network input. No pipe record contains DER, JSON, CBOR or
 another self-describing network value.
 
 **Supervisor and net helper** (frames of at most 64 KiB)
 
 | Direction | Message | Body |
 |---|---|---|
-| To helper | `START` | Tailnet address, UDP port, the allowlist, the desk's address, the pairing key |
+| To helper | `START` | Tailnet address, UDP port, the allowlist and the desk's address; no agent key |
+| From helper | `RX_LINK_NONCE` | Desk nonce, exactly 32 bytes |
+| To helper | `LINK_PROOF` | Agent nonce and proof, exactly 32 bytes each |
+| From helper | `RX_LINK_ACK` | Desk ack, exactly 32 bytes |
+| To helper | `LINK_ACK_RESULT` | One byte: accepted (`1`) or refused (`0`) |
 | To helper | `OUT` | Connection number, channel, bytes to send |
 | To helper | `PEER_OK` | Connection number: send the picture to this one |
 | To helper | `PEER_DROP` | Connection number |
@@ -990,13 +1002,13 @@ another self-describing network value.
 | To helper | `POKE_DESK` | None: send `poke` on the desk link |
 | To helper | `STOP` | None |
 | From helper | `LISTENING` | None: the port is bound |
-| From helper | `LINK` | 1 up, 0 down |
+| From helper | `LINK` | 1 up, 0 down; `1` only after the supervisor accepts the desk's ack |
 | From helper | `PEER_UP` | Connection number, remote-address hint and port; never authorization evidence |
 | From helper | `RX_HELLO` | Connection number and fixed 100-byte HELLO fields |
-| From helper | `RX_ASSERT` | Connection number; credential id (length 1–255), authenticator data (1–256), client data (1–1024), each as `u32` length plus bytes; fixed 64-byte `r || s` signature |
-| From helper | `RX_ENROL_KEY` | Connection number; credential id (`u32` length 1–255 plus bytes); fixed 65-byte public point |
+| From helper | `RX_ASSERT` | Connection number; credential id (length 1–255 plus 255-byte zero-padded slot), authenticator data (length 1–256 plus 256-byte slot), client data (length 1–1024 plus 1024-byte slot); fixed 64-byte `r || s` signature |
+| From helper | `RX_ENROL_KEY` | Connection number; credential id (length 1–255 plus 255-byte zero-padded slot); fixed 65-byte public point |
 | From helper | `RX_DEV_ASSERT` | Connection number; development builds only, no body |
-| From helper | `RX_SEALED` | Connection number, channel, counter, checked ciphertext length, ciphertext and 16-byte tag; supervisor authenticates before opening contents |
+| From helper | `RX_SEALED` | Connection number, channel, counter, ciphertext length, 16,616-byte zero-padded ciphertext slot and 16-byte tag; supervisor checks length and authenticates before opening contents |
 | From helper | `PEER_DOWN` | Connection number |
 
 The net helper keeps at most two connections: the one that is signed off and one that is

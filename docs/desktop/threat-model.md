@@ -164,15 +164,20 @@ change the filters; it also drops other source addresses itself.
 - **Can** see and change the picture. **Can** drop, delay and reorder messages, end the
   session, lie to the desk over the link, and report the wrong address for one of two
   enrolled devices (which can make the audit name the wrong device).
-- **Cannot** read or forge input, tile requests or passkey exchanges: it holds no session
-  key and sealed frames are authenticated by the supervisor before their contents are
-  read. It cannot hand SYSTEM a format to decode: all unsealed messages are parsed at
-  low rights into typed, bounded records, whose lengths the supervisor checks again.
+- **Cannot** read or forge session input or tile requests: it holds no session key and
+  sealed frames are authenticated by the supervisor before their contents are
+  read. It holds none of the agent's keys, including the pairing key; its DTLS key pair
+  and per-connection SRTP keys protect picture transport only, do not start a session
+  and authorize nothing. It can ask the supervisor for the labelled desk-link proof,
+  but receives no ack computation and cannot use the supervisor to compute another
+  value. It cannot hand SYSTEM a format to decode: all unsealed messages are parsed at
+  low rights into typed, fixed-size records, whose lengths the supervisor checks again.
   It cannot admit an unenrolled device, including one holding a synced copy of the
-  passkey: the supervisor checks the reported address only as a hint against its own
-  allowlist and Tailscale Whois. **Cannot** start a session: the supervisor does that
-  after its own checks. **Cannot** touch the screen, input, enrolled list, identity key
-  or OS filters: it runs at low rights without those handles.
+  passkey: operating-system filters enforce the allowlist in both directions, and the
+  supervisor checks the reported address only as a hint against its own allowlist and
+  Tailscale Whois. **Cannot** start a session: the supervisor does that after its own
+  checks. **Cannot** touch the screen, input, enrolled list, identity key or OS filters:
+  it runs at low rights without those handles.
 - **Left:** a false picture could try to trick the captain into a tap. So the client draws
   "admin prompt", "locked" and "input closed" from sealed messages, never from the picture
   ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)), and input on a
@@ -208,7 +213,7 @@ checkpoint script in [checkpoints.md](checkpoints.md).
 |---|---|---|---|
 | S1 | No frame leaves the PC and no input is accepted before the supervisor has checked the device and the passkey. The session helper does not exist before that. | 6.1, 6.4 | Unit tests on the supervisor's state machine; checkpoint 2, script 2.6 |
 | S2 | Nothing running as the captain's user, in WSL or in Windows, can start a session, enrol a device, or answer a secure screen. | 4.2, 5.3, 6.8, 6.9, 10.3 | Checkpoint 2, script 2.6; the final review |
-| S3 | The net helper parses unsealed network messages at low rights and never holds a session key. It sends bounded typed records; the supervisor rechecks lengths and performs all cryptographic checks. Sealed frames are authenticated before their contents are read. | 6.4, 6.5, 7, 10.1, 10.4 | Code review; a test that the net-helper build has no access to the key type |
+| S3 | The net helper parses unsealed network messages at low rights and holds none of the agent's keys. Its DTLS key pair and per-connection SRTP keys protect picture transport only; they do not start a session or authorize anything. It sends fixed-size typed records; the supervisor rechecks lengths, computes the desk-link proof and expected ack, verifies the desk's ack, and performs all cryptographic checks. Sealed frames are authenticated before their contents are read. | 5.3, 6.4, 6.5, 7, 10.1, 10.4 | Code review; a test that the net-helper build has no access to the agent-key type |
 | S4 | A passkey answer is valid for one connection, once: it signs a hash that covers both fresh keys, both nonces, the agent's identity and the origin. | 6.2, 6.6 | Vector tests (`refused_assertions`); checkpoint 2 |
 | S5 | The client verifies the agent's identity signature before it asks for the passkey. | 6.4 step 5 | Client unit test; test agent with a wrong key |
 | S6 | Operating-system packet filters permit the net-helper process to exchange UDP only with allowlisted addresses on the Tailscale interface in both directions and its loopback desk link; the helper also drops disallowed sources. The supervisor checks its own allowlist and verifies the address hint with Tailscale: same user, no tags, not shared in, never the PC itself. `[UNSURE]` WFP mechanism. | 6.9 | Checkpoint 2, script 2.6 |

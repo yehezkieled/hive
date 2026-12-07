@@ -62,7 +62,11 @@ Machine page (tabs Health, Terminal, Desktop; the Desktop tab opens with six til
 - **What the keyboard sends is sealed past the network part.** After sign-off every
   message between the page and the agent is encrypted and authenticated between the
   page and the supervisor. The net helper, which parses what arrives from the network,
-  holds no key: a flaw in it can expose the picture but cannot hand over the keyboard.
+  holds none of the agent's keys. Its DTLS key pair and per-connection SRTP keys protect
+  picture transport only; they do not start a session and authorize nothing. The
+  supervisor computes the desk-link proof and expected ack, verifies the desk's ack,
+  and gives no pairing key to the helper. A flaw in the helper can expose the picture
+  but cannot hand over the keyboard.
 - **Full control, by a fixed vocabulary.** The page can send positions, keys, text to
   type and a tile number. It cannot send a path, a command or a script. The agent starts
   nothing with its own SYSTEM rights: tiles run as the signed-in user from a list only
@@ -115,7 +119,7 @@ Machine page (tabs Health, Terminal, Desktop; the Desktop tab opens with six til
   [`protocol.md`](../desktop/protocol.md#appendix-where-this-differs-from-the-build-plan).
   The largest: arming is a Windows service control code, so the idle agent has no socket
   and reads nothing the desk wrote; and sign-off is a key exchange that ends in the
-  supervisor, so the low-rights helper never holds a key.
+  supervisor, so the low-rights helper never holds an agent key.
 - **Much is not proven yet**, and each item has a test before the stage that depends on
   it: iPad Safari reaching the PC's port through Tailscale, passkeys inside the Home
   Screen app, typing a Windows Hello PIN by injected keys, capture with the monitor
