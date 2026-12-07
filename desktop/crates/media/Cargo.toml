@@ -1,0 +1,14 @@
+[package]
+name = "hive-desktop-media"
+description = "The agent's picture, portable: capture and encoder traits, the picture loop with its ladder, key-frame and frame-rate rules, the view and focus region, pointer shapes, and the software colour conversion (protocol.md 8.5, 9; ladder.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-wire.workspace = true
+hive-desktop-ladder.workspace = true
+
+[lints]
+workspace = true

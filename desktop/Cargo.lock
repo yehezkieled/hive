@@ -641,6 +641,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-media"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-ladder",
+ "hive-desktop-wire",
+]
+
+[[package]]
 name = "hive-desktop-netsim"
 version = "0.1.0"
 dependencies = [
