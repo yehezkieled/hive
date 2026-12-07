@@ -24,6 +24,7 @@ hive-desktop-client = { path = "crates/client" }
 hive-desktop-test-agent = { path = "crates/test-agent" }
 hive-desktop-netsim = { path = "crates/netsim" }
 hive-desktop-media = { path = "crates/media" }
+hive-desktop-softenc = { path = "crates/softenc" }
 
 # Cryptography: RustCrypto only, the same versions str0m's rust-crypto backend uses.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
@@ -46,6 +47,9 @@ tungstenite = { version = "0.30.0", default-features = false, features = ["hands
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
 hex = "0.4.3"
+
+# The Windows agent.
+windows = "0.62.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -88,3 +88,28 @@ jobs:
 
       - name: Test
         run: cargo test --locked --workspace --all-features
+
+  # Decision D5 (docs/desktop/README.md): the Windows program is built on the host with
+  # cargo-xwin; a Windows runner only tests. This lints and tests the picture's crates,
+  # the Windows-only one included, on Windows.
+  desktop-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Lint
+        run: cargo clippy --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win --all-features

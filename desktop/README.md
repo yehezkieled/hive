@@ -24,15 +24,51 @@ these and does not need to change them.
 | `client` | A scripted client: what the page does, in Rust, for tests and the simulator | protocol.md 6.4, 8 |
 | `test-agent` | The Linux test agent: serves a test picture through the real protocol | protocol.md 13 |
 | `netsim` | The network simulator: two ends over emulated links, in virtual time; profiles A, B and C | ladder.md 7 |
+| `media` | The agent's picture as a state machine: the capture and encoder traits, when to encode, key frames, the view and `gen`, `SCREEN`, the pointer's shapes; scaling and BT.709 conversion; fakes for tests | protocol.md 8.5, 9, 10.4; ladder.md 4, 5 |
+| `softenc` | The software H.264 encoder (OpenH264, built from source) behind `media`'s encoder trait: the fallback when NVENC is missing | protocol.md 9 |
 
 When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
 an oversized picture. The test agent exposes this as `TestAgent::no_rung_fits` and logs
 the condition. Protocol v1 has no message to tell the client; that remains open.
 
-**Windows-only.** None yet. The Windows agent's crates come with lanes D (media) and E
-(session). The Windows program is cross-built on this host from WSL with
+**Windows-only.** These build only for Windows; elsewhere they are empty. The session
+lane (E) adds its crates here.
+
+| Crate | What it is | Contract |
+|---|---|---|
+| `media-win` | `media`'s traits on Windows: desktop duplication with the pointer, crop, scale and BT.709 NV12 on the card's video processor, NVENC (loaded by full path from the system folder), and the choice between NVENC and `softenc` | protocol.md 9; threat-model.md S24 |
+
+`media-win`'s NVENC bindings (`src/nvenc/sys.rs`) are generated from `nvEncodeAPI.h` of
+FFmpeg's [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers), tag
+`n12.0.16.1` (NVENC API 12.0, MIT), with bindgen 0.73.2. To regenerate them, with a
+libclang that has the Windows target (LLVM 21 here) and an empty `stdlib.h` in a folder
+`fake/`:
+
+```sh
+bindgen nvEncodeAPI.h \
+  --allowlist-type '_?NV_ENC.*|NV_ENCODE_API_FUNCTION_LIST|NVENCSTATUS|PNVENCODEAPIGETMAXSUPPORTEDVERSION|PNVENCODEAPICREATEINSTANCE|GUID|NVENC_RECT' \
+  --allowlist-var 'NVENCAPI_(MAJOR|MINOR)_VERSION' \
+  --no-doc-comments --use-core --default-enum-style consts --no-prepend-enum-name \
+  --rust-target 1.82 -- --target=x86_64-pc-windows-msvc -U_WIN32 -U_MSC_VER \
+  -D__GNUC__=4 -ffreestanding -Ifake -isystem <clang's own include folder>
+```
+
+then run `rustfmt` on the output and put the header's notice back on top.
+
+The Windows program is cross-built on this host from WSL with
 [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.
-Nothing here is built on, copied to or run on the PC.
+It needs `clang-cl`, `lld-link` and `llvm-ar` on `PATH` (an LLVM of 19 or later;
+OpenH264 is compiled from source):
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+cargo xwin clippy --target x86_64-pc-windows-msvc -p hive-desktop-media-win --all-targets -- -D warnings
+cargo xwin build --target x86_64-pc-windows-msvc -p hive-desktop-media-win
+```
+
+Nothing here is built on, copied to or run on the PC. CI's `desktop-windows` job lints
+and tests `media`, `softenc` and `media-win` on a Windows runner (decision D5: a Windows
+runner only tests); the runner has no NVIDIA card, so it runs the unit tests, not NVENC.
 
 ## Build and test
 
