@@ -251,23 +251,23 @@ const page = () => ({
   if (scenario === 'disconnected-blip' || scenario === 'disconnected-drop' || scenario === 'disconnected-past-the-budget') {
     const state = (st) => { first.connectionState = st; first.onconnectionstatechange(); };
     state('disconnected');
-    await advance(3000);
+    await advance(10000);
+    out.disconnected = page();
     if (scenario === 'disconnected-blip') {
       state('connected');
-      await advance(10000);
+      await advance(60000);
       out.after = page();
     } else {
-      await advance(1000 + 1200);
-      out.lost = page();
-      // The browser only calls it failed long after; the come-back is timed from the drop.
-      await advance(25000);
+      await advance(5000);
       state('failed');
+      await advance(1200);
+      out.lost = page();
       if (scenario === 'disconnected-drop') {
         await accept(await signOff(1));
         out.back = page();
       } else {
-        await advance(21000);
-        sockets[sockets.length - 1].onclose({ code: 1006 });
+        await advance(31000);
+        sockets[1].onclose({ code: 1006 });
         await advance(1200);
         out.failed = page();
       }
@@ -326,7 +326,7 @@ const page = () => ({
     await accept(await signOff(2));
     out.back = page();
   } else if (scenario === 'desk-fails-past-the-budget') {
-    await advance(50000);
+    await advance(45000);
     sockets[1].onclose({ code: 1006 });
     await advance(1200);
     out.failed = page();

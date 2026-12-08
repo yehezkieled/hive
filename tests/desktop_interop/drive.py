@@ -1,8 +1,8 @@
 """Drives the desk's Desktop page in Chrome against the Rust test agent, over the Chrome
 DevTools Protocol with trusted input: two taps, offer and answer through the desk, ICE to
 the ICE-lite agent, sign-off (a virtual-authenticator passkey, or DEV_ASSERT on a dev-none
-desk), the picture, a click and three keys, Extend (a fresh passkey touch), a 12 s network
-drop that comes back to the same session, and Close.
+desk), the picture, a click and three keys, Extend (a fresh passkey touch), a network drop
+until the browser calls the connection failed that comes back to the same session, and Close.
 
 Writes ``result.json`` and screenshots into the run folder and exits 0 only when every step
 passed.
@@ -266,8 +266,10 @@ async def main() -> int:
                 note=st["note"],
             )
 
-        # The network goes for 12 s (protocol.md 4.5): the page notices, comes back once it
-        # returns, and the agent carries the same session on (one passkey touch).
+        # The network goes (protocol.md 4.5): the browser reports 'disconnected', then
+        # 'failed' (about 17 s in Chrome), so it stays down until the page is coming back,
+        # and at least 12 s. The page comes back once it returns, timed from the
+        # 'disconnected', and the agent carries the same session on (one passkey touch).
         loop = asyncio.get_running_loop()
         link(False)
         t0 = loop.time()
@@ -278,7 +280,7 @@ async def main() -> int:
         st, back = await until(c, lambda s: (s["w"] or 0) > 0 and s["bar"] == "live", 45)
         await c.shot("05-came-back")
         step(
-            "a 12 s drop comes back to the same session",
+            "a network drop comes back to the same session",
             lost and back and "came_back=true" in agent_log(),
             noticed_after_s=noticed,
             live_after_s=round(loop.time() - t0, 1),

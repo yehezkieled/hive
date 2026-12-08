@@ -61,7 +61,7 @@
   var shapes = {}, shapeId = -1, cursorOn = false;
   var apps = null, mode = 'mouse', zoom = 1, panX = 0, panY = 0;
   var latched = {}, held = {}, mouseDown = 0, comingBack = 0, touchWait = false;
-  var DROP_WAIT = 4000, COME_BACK = 50000; // ms: a 'disconnected' this long is a drop; how long to try
+  var COME_BACK = 45000; // ms after the drop to keep trying to come back
   try { var saved = JSON.parse(sessionStorage.getItem('hive-desktop-apps') || 'null'); if (Array.isArray(saved)) apps = saved; } catch (e) { /* none kept */ }
 
   function note(t, keep) {
@@ -215,7 +215,6 @@
     clearInterval(s.keepalive);
     clearInterval(s.stats);
     clearTimeout(s.linkTest);
-    clearTimeout(s.dropWait);
     if (s.ws) { try { s.ws.close(); } catch (e) { /* gone */ } }
     try { s.pc.close(); } catch (e) { /* gone */ }
     video.srcObject = null;
@@ -315,16 +314,11 @@
       if (S !== s) return;
       var st = pc.connectionState;
       if (st === 'failed' || st === 'closed') return lost(s);
-      if (st === 'connected') { s.dropAt = 0; clearTimeout(s.dropWait); return; }
-      // A lost network shows here as 'disconnected' within seconds, and as 'failed' only
-      // well after (17 s in Chrome in tests/desktop_interop). A short blip mends itself, so
-      // wait DROP_WAIT; then come back, timing the grace from the drop, not from 'failed'.
-      if (st === 'disconnected' && !s.dropAt) {
-        s.dropAt = Date.now();
-        s.dropWait = setTimeout(function () {
-          if (S === s && pc.connectionState === 'disconnected') lost(s);
-        }, DROP_WAIT);
-      }
+      // A lost network shows here as 'disconnected' a few seconds after it goes, and as
+      // 'failed' only well after (17 s in Chrome in tests/desktop_interop). A blip is left
+      // for ICE to mend; the come-back after a 'failed' is timed from the 'disconnected'.
+      if (st === 'connected') s.dropAt = 0;
+      else if (st === 'disconnected' && !s.dropAt) s.dropAt = Date.now();
     };
     return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
       var sdp = pc.localDescription.sdp;
@@ -625,9 +619,10 @@
     if (!comingBack) comingBack = s.dropAt || Date.now();
     again();
   }
-  // The agent ends the session 60 s after the last auth message it got, and a keepalive
-  // goes every 5 s, so the drop is at most 5 s after it: trying for COME_BACK after the
-  // drop leaves the last try time to sign off.
+  // The agent ends the session 60 s after the last auth message it got. A keepalive goes
+  // every 5 s and 'disconnected' is reported a few seconds after the network goes, so the
+  // drop is seen up to about 10 s after that message: trying for COME_BACK (45 s) after
+  // the drop leaves the last try time to sign off.
   function again() {
     if (Date.now() - comingBack > COME_BACK) return toGate('The connection was lost for too long. The PC locks itself; tap a tile to open it again.');
     teardown();

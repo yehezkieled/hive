@@ -72,7 +72,7 @@ def test_a_come_back_tries_again_when_the_desk_closes_the_set_up_websocket() -> 
     assert out["back"] == {"gate": False, "note": "", "state": "Live", "sockets": 3}
 
 
-def test_a_come_back_gives_up_after_50_seconds() -> None:
+def test_a_come_back_gives_up_after_45_seconds() -> None:
     out = play("desk-fails-past-the-budget")
     assert out["failed"] == {
         "gate": True,
@@ -83,25 +83,31 @@ def test_a_come_back_gives_up_after_50_seconds() -> None:
     }
 
 
-def test_a_short_disconnected_blip_is_left_to_mend() -> None:
-    """The browser says 'disconnected' for a moment on a weak link; that is not a drop."""
+def test_a_disconnected_blip_that_mends_stays_live_with_no_new_connection() -> None:
+    """A weak link reads 'disconnected' for a while; ICE mends it with no passkey touch."""
     out = play("disconnected-blip")
+    assert out["disconnected"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
     assert out["after"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
 
 
-def test_a_connection_disconnected_for_4_seconds_comes_back_at_once() -> None:
-    """A lost network reads 'failed' only well after 'disconnected'; coming back starts 4 s
-    after 'disconnected' (4.5)."""
+def test_a_connection_disconnected_then_failed_comes_back() -> None:
+    """'failed' follows 'disconnected' well after the network goes; then it comes back (4.5)."""
     out = play("disconnected-drop")
-    assert out["back"]["state"] == "Live"
+    assert out["disconnected"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
+    assert out["back"] == {"gate": False, "note": "", "state": "Live", "sockets": 2}
 
 
-def test_the_come_back_is_timed_from_the_drop_not_from_failed() -> None:
-    """The agent's 60 s run from the drop, so the page stops 50 s after it, not 50 s after
-    the browser calls the connection failed (4.5)."""
+def test_the_come_back_gives_up_45_seconds_after_the_drop_not_after_failed() -> None:
+    """The agent's 60 s run from the drop, so the page stops 45 s after 'disconnected',
+    not 45 s after the browser calls the connection failed (4.5)."""
     out = play("disconnected-past-the-budget")
-    assert out["failed"]["gate"] is True
-    assert "too long" in out["failed"]["note"]
+    assert out["failed"] == {
+        "gate": True,
+        "note": "The connection was lost for too long. "
+        "The PC locks itself; tap a tile to open it again.",
+        "state": "Not open",
+        "sockets": 2,
+    }
 
 
 def test_close_while_coming_back_says_the_desktop_is_still_open_on_the_pc() -> None:
