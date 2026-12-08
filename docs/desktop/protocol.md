@@ -1196,7 +1196,7 @@ the connection, at most 4 MiB, at most 5 s:
 
 | Request | Used for |
 |---|---|
-| `GET /localapi/v0/status` | Arming (steps 1 to 3), and the path of a session's device |
+| `GET /localapi/v0/status` | Arming (steps 1 to 3), and read again before each 60 s recheck; the path of a session's device comes from the last one read (a sign-off sees the path at arming, a recheck the current one), so whois itself is one exchange |
 | `GET /localapi/v0/whois?addr=<a.b.c.d>` | Steps 6 and 7, at sign-off and every 60 s; the address is formatted by the supervisor from four bytes |
 
 The response must be a `200` whose body is complete by its `Content-Length` or its

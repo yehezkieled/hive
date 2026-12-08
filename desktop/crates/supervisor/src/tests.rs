@@ -51,6 +51,8 @@ struct Win {
     /// Every frame sent to a client, never taken: clients open them in order.
     outs: Vec<(u32, Channel, Vec<u8>)>,
     tailnet: Option<Status>,
+    /// What `tailnet()` last returned: whois takes the path from it, as on Windows.
+    last_status: Option<Status>,
     filters_ok: bool,
     net_ok: bool,
     session_ok: bool,
@@ -85,6 +87,7 @@ impl Win {
                 self_node: peer("pc", [100, 64, 0, 1]),
                 peers: vec![peer("ipad", IPAD), peer("phone", PHONE)],
             }),
+            last_status: None,
             filters_ok: true,
             net_ok: true,
             session_ok: true,
@@ -178,11 +181,18 @@ impl Host for Win {
         self.did.push(Did::RemoveFilters);
     }
     fn tailnet(&mut self) -> Option<Status> {
-        self.tailnet.clone()
+        self.last_status = self.tailnet.clone();
+        self.last_status.clone()
     }
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer> {
         let s = self.tailnet.as_ref()?;
-        s.peers.iter().find(|p| p.addr == addr).cloned()
+        let mut peer = s.peers.iter().find(|p| p.addr == addr).cloned()?;
+        peer.path = self
+            .last_status
+            .as_ref()
+            .and_then(|l| l.peers.iter().find(|p| p.stable_id == peer.stable_id))
+            .map_or(Path::Unknown, |p| p.path);
+        Some(peer)
     }
     fn write_status(&mut self, json: &str) {
         self.did.push(Did::Status(json.to_string()));
