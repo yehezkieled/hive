@@ -76,18 +76,18 @@ function Get-HiveDesktopLayout {
     Description  = 'The Hive desk''s remote desktop agent. Closed unless the desk arms it; see docs/desktop.'
     EventSource  = 'HiveDesktop'
     ProgramDir   = $program
-    Exe          = Join-Path $program 'hive-desktop.exe'
-    NetExe       = Join-Path $program 'hive-desktop-net.exe'
-    Script       = Join-Path $program 'HiveDesktop.ps1'
+    Exe          = "$program\hive-desktop.exe"
+    NetExe       = "$program\hive-desktop-net.exe"
+    Script       = "$program\HiveDesktop.ps1"
     DataDir      = $data
-    Settings     = Join-Path $data 'config\settings.json'
-    IdentityKey  = Join-Path $data 'secret\identity.key'
-    IdentityPub  = Join-Path $data 'public\identity.pub'
-    PairingKey   = Join-Path $data 'pairing\pairing.key'
-    Status       = Join-Path $data 'public\status.json'
-    OffMarker    = Join-Path $data 'devices\off'
-    AuditLog     = Join-Path $data 'audit.log'
-    DiagLog      = Join-Path $data 'diag.log'
+    Settings     = "$data\config\settings.json"
+    IdentityKey  = "$data\secret\identity.key"
+    IdentityPub  = "$data\public\identity.pub"
+    PairingKey   = "$data\pairing\pairing.key"
+    Status       = "$data\public\status.json"
+    OffMarker    = "$data\devices\off"
+    AuditLog     = "$data\audit.log"
+    DiagLog      = "$data\diag.log"
     # The one firewall rule there may be: the service's own, made while armed and removed
     # when it disarms or starts (protocol.md 10.8). The installer makes none.
     ArmedRule    = 'Hive Desktop net helper (armed)'
