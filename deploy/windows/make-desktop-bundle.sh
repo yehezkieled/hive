@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds hive-desktop.exe for Windows on this host and puts it, the installer script and the
-# settings in one folder for the captain's sitting at the PC (docs/desktop/install.md).
+# Builds hive-desktop.exe and its net helper for Windows on this host and puts them, the
+# installer script and the settings in one folder for the captain's sitting at the PC
+# (docs/desktop/install.md).
 #
 #   deploy/windows/make-desktop-bundle.sh <out-dir> [origin]
 #
@@ -21,12 +22,21 @@ if [[ ! $origin =~ ^https://([a-z0-9.-]+)(:[0-9]{1,5})?$ ]]; then
 fi
 host=${BASH_REMATCH[1]}
 
-# The release build, default features only: never insecure-dev (protocol.md 13).
-(cd "$root/desktop" && cargo xwin build --release --locked -p hive-desktop-agent --target "$target")
-exe="$root/desktop/target/$target/release/hive-desktop.exe"
+# The release build, default features only: never insecure-dev (protocol.md 13). The net
+# helper (protocol.md 10.7) is built with it once its crate is in the workspace.
+packages=(-p hive-desktop-agent)
+programs=(hive-desktop.exe)
+if [[ -f "$root/desktop/crates/net/Cargo.toml" ]]; then
+  packages+=(-p hive-desktop-net)
+  programs+=(hive-desktop-net.exe)
+else
+  echo "make-desktop-bundle: no net helper crate yet: the bundle installs, but cannot open a session" >&2
+fi
+(cd "$root/desktop" && cargo xwin build --release --locked "${packages[@]}" --target "$target")
 
 mkdir -p "$out"
-cp "$exe" "$out/hive-desktop.exe"
+rm -f "$out/hive-desktop-net.exe"
+for p in "${programs[@]}"; do cp "$root/desktop/target/$target/release/$p" "$out/$p"; done
 cp "$here/HiveDesktop.ps1" "$out/HiveDesktop.ps1"
 python3 - "$here/desktop-settings.json" "$out/desktop-settings.json" "$origin" "$host" <<'PY'
 import json, sys
@@ -37,6 +47,6 @@ with open(dst, "w", encoding="utf-8", newline="\r\n") as f:
     json.dump(s, f, indent=2)
     f.write("\n")
 PY
-(cd "$out" && sha256sum hive-desktop.exe HiveDesktop.ps1 desktop-settings.json > SHA256SUMS)
+(cd "$out" && sha256sum "${programs[@]}" HiveDesktop.ps1 desktop-settings.json > SHA256SUMS)
 echo "bundle: $out"
 cat "$out/SHA256SUMS"
