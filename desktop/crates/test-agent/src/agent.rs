@@ -1099,6 +1099,7 @@ impl TestAgent {
             v.keyframe = false;
             v.last_keyframe = Some(now);
         }
+        let small = !self.settings.moving && !keyframe;
         if self.settings.moving {
             self.pattern.advance();
         }
@@ -1108,6 +1109,7 @@ impl TestAgent {
             keyframe,
             kbps: decision.encoder_kbps.max(1),
             fps: decision.fps,
+            small,
         };
         let capture_us = now.saturating_duration_since(self.t0).as_micros() as u64;
         match self.encoder.encode(&self.pattern, request) {

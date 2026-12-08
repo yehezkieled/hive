@@ -556,7 +556,7 @@ fn an_estimate_that_settled_low_is_probed_for_the_next_rung() {
     assert_eq!(p.desired_kbps, need.ceil() as u32, "probe towards Standard");
     // Enough is sent for the estimate to grow to the need (at most 1.5 times what is sent).
     assert!(f64::from(p.padding_kbps) * tuning.estimate_growth >= need);
-    // A probe that does not reach the rung stops after its 10 s and waits.
+    // A probe that does not reach the rung stops after its 15 s (probe_ms) and waits.
     let len = probing.len() as u64 * TICK;
     assert!(len <= tuning.probe_ms + TICK, "probed for {len} ms");
     let last = d.last().unwrap();

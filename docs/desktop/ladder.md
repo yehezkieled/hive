@@ -170,6 +170,13 @@ rates, `padding` and `desired`; with `str0m` this is `rtc.bwe().set_bitrate(padd
 desired)` (`hive-desktop-rtc`, `Agent::set_bitrate`). Padding tops the sent rate up to
 `padding`; a raise of `desired` above the estimate makes `str0m` probe towards it.
 
+**The installed agent does not do this yet.** Only the test agent and the simulator
+call `Agent::set_bitrate`. On the PC the session helper works out `padding` and
+`desired` and only logs them: protocol v1 has no record that takes them to the net
+helper, which never calls `set_bitrate`, so there `str0m` pads nothing and probes for
+nothing, and the estimate can stay where it first settled. A pipe record for it is the
+next change.
+
 - Normally `padding` is the encoder's bitrate and `desired` is `min(A, hi(rung))`, so
   `str0m`'s own probes, which burst above the estimate, run only when asked for.
 - A **probe** for the next rung up runs when the estimate is under what that rung needs
@@ -180,20 +187,28 @@ desired)` (`hive-desktop-rtc`, `Agent::set_bitrate`). Padding tops the sent rate
   `need`, through the dwell, because without padding the estimate falls back before the
   step up.
 - A probe ends with the step up; or, when the estimate falls by 10% or more in a tick,
-  the link loses 1% or more, or 15 s pass, it stops and the next one waits: 20 s, then
-  twice as long each time up to 160 s. A change of rung, either way, starts the wait
-  again at 20 s from then at most, since failed probes for one rung say nothing about
-  another.
+  the link loses 1% or more, or 15 s pass, it stops and the next one waits: 40 s after
+  the first failed probe, then twice as long each time up to 160 s. A change of rung,
+  either way, cuts the wait to at most 20 s from then, since failed probes for one rung
+  say nothing about another.
 - While the picture is still, the transport pads nothing up to `padding`. It pads again
-  only after frames have come for 1 s without a gap of 1 s: `str0m` pads by sending the
-  last video packet again, and after the one small frame a tap on a still screen makes,
-  that is a flood of tiny packets.
+  only after frames have come for 1 s without a gap of 1 s and carried at least
+  100 kbit/s over the last second. `str0m` pads by sending the last video packet again,
+  and after the small frames a tap, typing in a shell or a blinking caret make, that is a
+  flood of tiny packets; such frames, however often, are not motion.
 - While the picture is still, the estimate the ladder reads is no lower than it was while
-  the picture last moved, unless the link loses 5% or more; and at the first frame after
-  a still spell, if the estimate has halved, `str0m`'s estimator starts again from that
-  value. A picture that sends almost nothing drives the estimate down (on a jittery link
+  the picture last moved, unless the link has lost 5% or more for 2 s (a quiet picture
+  sends so few packets that one report's loss is noisy: on a link losing 2%, single
+  reports reach 5%). At the first frame after a still spell, if the estimate has fallen,
+  `str0m`'s estimator starts again from that value; otherwise its pacer holds back an
+  encoder set from the held estimate, the queue reads as overuse, and the estimate falls
+  on down. A picture that sends almost nothing drives the estimate down (on a jittery link
   delay noise counts as overuse, which cuts the estimate to 85% of what was acknowledged),
   and that fall says nothing about the link.
+- The risk this takes: the held estimate does not age. If the link gets slower during a
+  long still spell and loses less than 5%, the picture comes back at the old rate and
+  only a queue over 250 ms or loss brings the rung down. The simulator's links do not
+  change during still spells, so no test covers it.
 
 **Changing the encoder.** Bitrate and frame rate change without restarting the encoder
 (NVIDIA's `NvEncReconfigureEncoder`, per the plan). The bitrate is raised only when the

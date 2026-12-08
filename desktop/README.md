@@ -219,6 +219,12 @@ Nothing in protocol v1 or the ladder shortens that. The desk hides part of it: t
 pointer is drawn in the browser, not in the picture.
 
 `crates/netsim/tests/ladder.rs` runs the ladder against the profiles: a still picture
-sends no frames and a tap on it does not upset the link estimate; the picture stays
-within its budget on A and C; frame rate falls before size when the link shrinks, and
-the picture climbs back when it grows.
+sends no frames, and neither a tap on it nor typing on it upsets the link estimate or
+sets off padding; the picture stays within its budget on A and C; frame rate falls before
+size when the link shrinks, and the picture climbs back when it grows. These runs use
+seed 1 only; the budget and frame-rate runs do not yet hold on seeds 2 and 3.
+
+The simulator and the test agent probe the link for more (ladder.md section 4, "Asking
+the link for more"); **the installed agent does not yet**: its net helper never calls
+`Agent::set_bitrate`, because protocol v1 has no pipe record to carry the rates from the
+session helper. The numbers above are for the transport as the simulator drives it.

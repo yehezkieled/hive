@@ -13,9 +13,10 @@
 //! - The link is padded up to the encoder's bitrate only while the picture moves: after
 //!   [`STILL_AFTER`] with no frame, the padding stops, so a still screen sends almost
 //!   nothing (ladder.md section 5, rule 1). It comes back only once frames have come for
-//!   [`STILL_AFTER`] without a break: str0m pads by sending the last video packet again,
-//!   and after the one small frame a tap on a still screen makes, that packet is a few
-//!   dozen bytes, which floods a slow link with thousands of packets a second.
+//!   [`STILL_AFTER`] without a break and carried at least [`MOVING_FLOOR_KBPS`]: str0m
+//!   pads by sending the last video packet again, and after the small frames a tap or
+//!   typing on a still screen makes, that packet is a few dozen bytes, which floods a slow
+//!   link with thousands of packets a second.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
@@ -45,9 +46,23 @@ pub const MAX_CONNECTIONS: usize = 2;
 /// ladder allows (5 frames/s), so a moving picture never counts as still.
 pub const STILL_AFTER: Duration = Duration::from_secs(1);
 
+/// The least the picture sends over the last [`STILL_AFTER`] for it to count as moving,
+/// kbit/s. Far below the lowest rung (Survival, 500 kbit/s), far above typing in a shell
+/// or a blinking caret, whose frames are a few hundred bytes.
+pub const MOVING_FLOOR_KBPS: u32 = 100;
+
+/// [`MOVING_FLOOR_KBPS`] over [`STILL_AFTER`], in bytes.
+const MOVING_FLOOR_BYTES: usize =
+    (MOVING_FLOOR_KBPS as u128 * STILL_AFTER.as_millis() / 8) as usize;
+
 /// Loss, per thousand packets, at or above which a fall of the estimate while the picture
-/// is quiet is believed.
+/// is quiet is believed, once it has lasted [`QUIET_LOSS_FOR`].
 pub const QUIET_LOSS_PERMILLE: u16 = 50;
+
+/// How long loss must stay at [`QUIET_LOSS_PERMILLE`] or more before a fall of the estimate
+/// while the picture is quiet is believed. A quiet picture sends a hundred or so packets a
+/// second, so one report's loss is noisy: on a link losing 2%, single reports reach 5%.
+pub const QUIET_LOSS_FOR: Duration = Duration::from_secs(2);
 
 /// The agent transport's settings.
 #[derive(Debug, Clone)]
@@ -220,23 +235,57 @@ struct Conn {
     desired_kbps: u32,
     /// When the last frame was handed over.
     last_frame: Option<Instant>,
+    /// When each frame of the last [`STILL_AFTER`] was handed over, and its size, oldest
+    /// first.
+    recent: VecDeque<(Instant, usize)>,
     /// When the frames now coming started, with no gap of [`STILL_AFTER`] since.
     moving_since: Option<Instant>,
     /// The link estimate while the picture last moved and was padded, kbit/s.
     moving_kbps: Option<u32>,
     /// Whether str0m is now told to pad up to `minimum_kbps` (the picture moves).
     padding: bool,
+    /// Since when every loss report has been at [`QUIET_LOSS_PERMILLE`] or more.
+    lossy_since: Option<Instant>,
 }
 
 impl Conn {
-    /// Whether the picture has moved within [`STILL_AFTER`] of `now`, and has kept moving
-    /// for [`STILL_AFTER`]: only then is it padded.
+    /// Whether the picture has moved within [`STILL_AFTER`] of `now`, has kept moving for
+    /// [`STILL_AFTER`], and has sent at least [`MOVING_FLOOR_KBPS`] over it: only then is
+    /// it padded. Small frames, however often, are not motion.
     fn moving(&self, now: Instant) -> bool {
         self.last_frame
             .is_some_and(|t| now.saturating_duration_since(t) < STILL_AFTER)
             && self
                 .moving_since
                 .is_some_and(|t| now.saturating_duration_since(t) >= STILL_AFTER)
+            && self.sent_within(now) >= MOVING_FLOOR_BYTES
+    }
+
+    /// Bytes of picture handed over in the [`STILL_AFTER`] before `now`.
+    fn sent_within(&self, now: Instant) -> usize {
+        self.recent
+            .iter()
+            .filter(|(t, _)| now.saturating_duration_since(*t) < STILL_AFTER)
+            .map(|(_, n)| n)
+            .sum()
+    }
+
+    /// Forgets what is older than [`STILL_AFTER`]: frames that no longer count, and a run
+    /// of frames a gap has ended.
+    fn tidy(&mut self, now: Instant) {
+        while self
+            .recent
+            .front()
+            .is_some_and(|(t, _)| now.saturating_duration_since(*t) >= STILL_AFTER)
+        {
+            self.recent.pop_front();
+        }
+        if self
+            .last_frame
+            .is_none_or(|t| now.saturating_duration_since(t) >= STILL_AFTER)
+        {
+            self.moving_since = None;
+        }
     }
 
     /// The estimate the ladder is given: while the picture is quiet (not padded) and the
@@ -244,51 +293,73 @@ impl Conn {
     /// sends almost nothing, so str0m's estimate falls towards that (delay noise on a
     /// jittery link counts as overuse, and an overuse cuts it to 85% of what was acked),
     /// and that fall says nothing about the link.
-    fn reported_kbps(&self) -> u32 {
+    fn reported_kbps(&self, now: Instant) -> u32 {
         match self.moving_kbps {
-            Some(m) if !self.padding && self.feedback.loss_permille < QUIET_LOSS_PERMILLE => {
-                self.feedback.kbps.max(m)
-            }
+            Some(m) if !self.padding && !self.lossy(now) => self.feedback.kbps.max(m),
             _ => self.feedback.kbps,
         }
     }
 
     /// At the first frame after a still spell: if the estimate fell while the picture was
     /// still, str0m starts again from the estimate it had while the picture moved, so the
-    /// pacer does not hold the frames back to a rate the link never showed.
-    fn restore_estimate(&mut self) {
+    /// pacer does not hold the frames back to a rate the link never showed. Any fall: the
+    /// ladder has been given the held estimate all along, so the encoder comes back at a
+    /// rate set from it, and a pacer below that rate builds a queue that str0m reads as
+    /// overuse, cutting the estimate further (a fall to 55% went on down to 90 kbit/s).
+    fn restore_estimate(&mut self, now: Instant) {
         if let Some(m) = self.moving_kbps
-            && self.feedback.kbps < m / 2
-            && self.feedback.loss_permille < QUIET_LOSS_PERMILLE
+            && self.feedback.kbps < m
+            && !self.lossy(now)
         {
             self.rtc.bwe().reset(Bitrate::kbps(u64::from(m)));
             self.feedback.kbps = m;
         }
     }
 
-    /// When padding next turns on or off by itself, if it would.
-    fn padding_change_at(&self) -> Option<Instant> {
+    /// Whether the link has lost [`QUIET_LOSS_PERMILLE`] or more for [`QUIET_LOSS_FOR`].
+    fn lossy(&self, now: Instant) -> bool {
+        self.lossy_since
+            .is_some_and(|t| now.saturating_duration_since(t) >= QUIET_LOSS_FOR)
+    }
+
+    /// When padding next turns on or off by itself with no new frame, if it would; never
+    /// at or before `now`.
+    fn padding_change_at(&self, now: Instant) -> Option<Instant> {
         let still_at = self.last_frame? + STILL_AFTER;
-        if self.padding {
-            return Some(still_at);
-        }
-        // Turns on a run's length after it started, if no gap has ended the run by then.
-        self.moving_since
-            .map(|t| t + STILL_AFTER)
-            .filter(|on| *on < still_at)
+        let at = if self.padding {
+            // Off when the frames still counted drop below the floor as they age out.
+            let mut left = self.sent_within(now);
+            self.recent
+                .iter()
+                .filter(|(t, _)| now.saturating_duration_since(*t) < STILL_AFTER)
+                .find_map(|(t, n)| {
+                    left -= n;
+                    (left < MOVING_FLOOR_BYTES).then_some(*t + STILL_AFTER)
+                })
+                .map_or(still_at, |off| off.min(still_at))
+        } else {
+            // On a run's length after it started, if no gap has ended the run by then and
+            // the frames then counted reach the floor.
+            let on = self.moving_since? + STILL_AFTER;
+            let sent: usize = self
+                .recent
+                .iter()
+                .filter(|(t, _)| on.saturating_duration_since(*t) < STILL_AFTER)
+                .map(|(_, n)| n)
+                .sum();
+            if on >= still_at || sent < MOVING_FLOOR_BYTES {
+                return None;
+            }
+            on
+        };
+        (at > now).then_some(at)
     }
 
     /// Tells str0m what to pad to and probe towards: the minimum only while the picture
     /// moves, nothing while it is still.
     fn apply_bitrate(&mut self, now: Instant) {
+        self.tidy(now);
         self.padding = self.moving(now);
-        // A run of frames ends with the first gap of STILL_AFTER.
-        if self
-            .last_frame
-            .is_none_or(|t| now.saturating_duration_since(t) >= STILL_AFTER)
-        {
-            self.moving_since = None;
-        }
         let minimum = if self.padding { self.minimum_kbps } else { 0 };
         self.rtc.bwe().set_bitrate(
             Bitrate::kbps(u64::from(minimum)),
@@ -422,9 +493,11 @@ impl Agent {
             minimum_kbps: 0,
             desired_kbps: 0,
             last_frame: None,
+            recent: VecDeque::new(),
             moving_since: None,
             moving_kbps: None,
             padding: false,
+            lossy_since: None,
         };
         let alive = drain(&mut conn, &mut self.out, &mut self.events, &mut self.drops);
         self.conns.push(conn);
@@ -482,9 +555,11 @@ impl Agent {
             .is_none_or(|t| now.saturating_duration_since(t) >= STILL_AFTER)
         {
             c.moving_since = Some(now);
-            c.restore_estimate();
+            c.restore_estimate(now);
         }
         c.last_frame = Some(now);
+        c.recent.push_back((now, frame.len()));
+        c.tidy(now);
         if c.padding != c.moving(now) {
             c.apply_bitrate(now);
         }
@@ -513,7 +588,7 @@ impl Agent {
     pub fn feedback(&mut self, now: Instant, conn: ConnId) -> Option<Feedback> {
         let c = self.conns.iter_mut().find(|c| c.id == conn)?;
         let mut f = c.feedback;
-        f.kbps = c.reported_kbps();
+        f.kbps = c.reported_kbps(now);
         f.queue_ms = c
             .waiting
             .front()
@@ -641,6 +716,11 @@ fn drain(
                     }
                     if let Some(loss) = s.egress_loss_fraction {
                         c.feedback.loss_permille = (loss.clamp(0.0, 1.0) * 1000.0).round() as u16;
+                        if c.feedback.loss_permille < QUIET_LOSS_PERMILLE {
+                            c.lossy_since = None;
+                        } else if c.lossy_since.is_none() {
+                            c.lossy_since = Some(s.timestamp);
+                        }
                     }
                 }
                 Event::ChannelClose(_) => return false,
@@ -702,6 +782,7 @@ impl Endpoint for Agent {
                 self.close(id);
                 continue;
             }
+            c.tidy(now);
             if c.padding != c.moving(now) {
                 c.apply_bitrate(now);
             }
@@ -721,7 +802,7 @@ impl Endpoint for Agent {
                 if !c.up {
                     wake = wake.min(c.answered + self.config.connect_timeout);
                 }
-                if let Some(t) = c.padding_change_at() {
+                if let Some(t) = self.now.and_then(|now| c.padding_change_at(now)) {
                     wake = wake.min(t);
                 }
                 wake

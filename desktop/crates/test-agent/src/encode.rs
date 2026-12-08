@@ -21,6 +21,9 @@ pub struct Request {
     pub kbps: u32,
     /// The frame rate.
     pub fps: u8,
+    /// Only a small part of an otherwise still picture changed (a tap, a key, a caret):
+    /// a real encoder's frame is then a few hundred bytes, whatever the bitrate.
+    pub small: bool,
 }
 
 /// Turns the picture into one H.264 access unit, Annex B.
@@ -61,12 +64,17 @@ pub fn keyframe_budget(kbps: u32) -> usize {
 
 const MAGIC: &[u8] = b"HVSY";
 
+/// A [`Synthetic`] frame for a small change on a still picture, in bytes.
+pub const SMALL_FRAME: usize = 300;
+
 impl Encoder for Synthetic {
     fn encode(&mut self, pattern: &Pattern, r: Request) -> Result<Vec<u8>, String> {
         let per_frame = (u64::from(r.kbps) * 1000 / 8 / u64::from(r.fps.max(1))) as usize;
         // An ordinary frame pays back at most half of itself, so the picture keeps moving.
         let size = if r.keyframe {
             (per_frame * self.keyframe_factor as usize).min(keyframe_budget(r.kbps))
+        } else if r.small {
+            SMALL_FRAME.min(per_frame)
         } else {
             per_frame - self.debt.min(per_frame / 2)
         };
@@ -177,6 +185,7 @@ mod tests {
             keyframe: false,
             kbps: 2400,
             fps: 30,
+            small: false,
         };
         let f = e.encode(&p, r).unwrap();
         assert_eq!(f.len(), 10_000);
@@ -207,6 +216,7 @@ mod tests {
             keyframe: true,
             kbps: 1200,
             fps: 15,
+            small: false,
         };
         // 300 ms at 1200 kbit/s is 45,000 bytes; an ordinary frame is 10,000.
         let sizes: Vec<usize> = (0..16)
@@ -243,6 +253,7 @@ mod tests {
             keyframe: true,
             kbps: 4000,
             fps: 30,
+            small: false,
         };
         let frame = e.encode(&p, r).unwrap();
         assert!(

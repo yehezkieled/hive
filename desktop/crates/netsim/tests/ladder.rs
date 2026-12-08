@@ -3,7 +3,7 @@
 //! going still and the link changing during the run. The driver is `harness/mod.rs`.
 //!
 //! - Nothing changes, nothing is sent: a still picture sends no frames, and a tap on it
-//!   sends the frames that show the tap.
+//!   sends the frames that show the tap. Typing on it is not motion: no padding.
 //! - The picture never uses more than the ladder allows it.
 //! - When the link shrinks, Standard first drops from 60 to 30 frames a second, and only
 //!   then does the picture get smaller; when it grows again, it climbs back.
@@ -128,6 +128,73 @@ fn a_still_picture_sends_nothing_but_the_tap() {
         "the budget after the tap fell to {after_tap} kbit/s"
     );
     // It moves again.
+    assert!(
+        out.arrived.iter().filter(|t| **t >= s(62)).count() > 100,
+        "frames after the picture moves again"
+    );
+}
+
+/// Typing in a shell on a still screen is not motion (ladder.md section 4, "Asking the
+/// link for more"): on the 220 ms relayed profile the picture goes still and a key is
+/// pressed four times a second for 15 s, each making a frame of a few hundred bytes. The
+/// link is not padded up to the encoder's bitrate (str0m would pad with resends of those
+/// small packets), and the estimate the ladder reads does not collapse, so the picture
+/// moves again at its rung.
+#[test]
+fn typing_on_a_still_screen_is_not_motion() {
+    let mut profile = Profile::c();
+    profile.blackout = None;
+    let keys = (0..60)
+        .map(|i| s(35) + Duration::from_millis(250 * i))
+        .collect();
+    let scenario = Scenario {
+        taps: Taps::At(keys),
+        motion: vec![(s(30), false), (s(60), true)],
+        ..Scenario::bars(profile, SEED, s(75))
+    };
+    let out = run(&scenario);
+    assert_eq!(out.ended, None);
+    // Every key shows, as a small frame.
+    let typed: Vec<_> = out.taps.iter().filter(|t| t.sent >= s(35)).collect();
+    assert_eq!(typed.len(), 60);
+    assert!(
+        typed.iter().all(|t| t.shown.is_some()),
+        "keys not shown: {:?}",
+        typed
+            .iter()
+            .filter(|t| t.shown.is_none())
+            .collect::<Vec<_>>()
+    );
+    // No padding up to the encoder's bitrate while typing: the keys' frames, the
+    // transport's reports and str0m's fixed keep-alive padding only.
+    for sec in 37..50 {
+        let video = out.video_bytes[sec] * 8 / 1000;
+        let wire = out.wire_bytes[sec] * 8 / 1000;
+        assert!(
+            video < 30,
+            "second {sec}: {video} kbit/s of picture for typing"
+        );
+        assert!(
+            wire < 200,
+            "second {sec}: {wire} kbit/s on the link while typing"
+        );
+    }
+    // The estimate holds: the budget never falls through the floor of Survival.
+    let before = out.decisions.iter().rev().find(|(t, _)| *t < s(36));
+    let lowest = before
+        .into_iter()
+        .chain(
+            out.decisions
+                .iter()
+                .filter(|(t, _)| *t >= s(36) && *t < s(75)),
+        )
+        .map(|(_, d)| d.target_kbps)
+        .min()
+        .unwrap();
+    assert!(
+        lowest >= 500,
+        "the budget fell to {lowest} kbit/s while typing"
+    );
     assert!(
         out.arrived.iter().filter(|t| **t >= s(62)).count() > 100,
         "frames after the picture moves again"
