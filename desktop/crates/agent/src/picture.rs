@@ -10,7 +10,8 @@
 //!   prompt) and the graphics device can be reset. The Windows layer then drops the
 //!   engine, attaches a fresh thread to the input desktop and opens another; the
 //!   [`Driver`] carries what must survive into it: the connection, its last `FEEDBACK`,
-//!   its rung, the path, and a capture clock that never goes back.
+//!   its rung (every rung resumes at itself except Sharp, which resumes at Standard), the
+//!   path, and a capture clock that never goes back.
 //! - **NVENC, then the software encoder.** A hardware encoder that fails three frames in a
 //!   row, or is lost three times in a minute, is replaced by the software one for the rest
 //!   of this helper's life.
@@ -447,7 +448,10 @@ impl Driver {
         engine.set_path(self.path);
         engine.set_desktop(self.desktop);
         if self.on {
-            // The same connection on the same link: start at the rung it had.
+            // The same connection on the same link: `Ladder::resume` starts one rung below
+            // the one given, so every rung resumes at itself except Sharp, which has no
+            // better rung and resumes at Standard. An exact-rung resume needs a public entry
+            // point in hive-desktop-ladder and is a follow-up.
             engine.attach(now, self.rung.map(|r| r.better().unwrap_or(r)));
             if let Some(f) = self.feedback {
                 engine.feedback(now, f);

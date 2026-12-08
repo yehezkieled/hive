@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::files::open_admin_log;
 use crate::paths;
@@ -19,10 +19,13 @@ use crate::paths;
 /// The size past which the log is moved aside and a new one begun.
 const MAX_BYTES: u64 = 1024 * 1024;
 
+/// How long a log that could not be opened waits before the next try.
+const RETRY: Duration = Duration::from_secs(5);
+
 /// The log, shared by the session helper's threads. Writing never fails the caller: a log
 /// that cannot be written is skipped.
 pub struct Log {
-    file: Mutex<Option<(File, u64)>>,
+    file: Mutex<(Option<(File, u64)>, Instant)>,
     pid: u32,
 }
 
@@ -30,20 +33,25 @@ impl Log {
     /// Opens the log, moving it aside first when it is full.
     pub fn open() -> Log {
         Log {
-            file: Mutex::new(open()),
+            file: Mutex::new((open(), Instant::now())),
             pid: std::process::id(),
         }
     }
 
     /// Writes one line, stamped with the time and this process.
     pub fn line(&self, text: &str) {
-        let Ok(mut file) = self.file.lock() else {
+        let Ok(mut guard) = self.file.lock() else {
             return;
         };
+        let (file, tried) = &mut *guard;
         if file.as_ref().is_some_and(|(_, size)| *size >= MAX_BYTES) {
             *file = None;
             let _ = std::fs::rename(paths::SESSION_LOG, paths::SESSION_LOG_OLD);
             *file = open();
+            *tried = Instant::now();
+        } else if file.is_none() && tried.elapsed() >= RETRY {
+            *file = open();
+            *tried = Instant::now();
         }
         let Some((f, size)) = file.as_mut() else {
             return;
