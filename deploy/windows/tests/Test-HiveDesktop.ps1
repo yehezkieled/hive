@@ -219,18 +219,27 @@ Assert-Equal '9' ((Select-HiveOwnedBy $listen @([pscustomobject]@{ Id = 9 }, [ps
 $script:diskOwner = ''
 $script:diskAccess = ''
 $script:written = @()
-function Test-Path { param([string]$LiteralPath, [string]$PathType) $true }
-function New-Item { throw 'the folder is already there: nothing is made' }
-function Get-Acl {
-  param([string]$LiteralPath)
-  $o = [pscustomobject]@{ Owner = $script:diskOwner; Access = $script:diskAccess }
-  $o | Add-Member -MemberType ScriptMethod -Name GetSecurityDescriptorSddlForm -Value {
-    param($Sections)
-    if ($Sections -eq [System.Security.AccessControl.AccessControlSections]::Owner) { $this.Owner } else { $this.Access }
+$script:pretendDisk = {
+  function Test-Path { param([string]$LiteralPath, [string]$PathType) $true }
+  function New-Item { throw 'the folder is already there: nothing is made' }
+  function Get-Acl {
+    param([string]$LiteralPath)
+    $o = [pscustomobject]@{ Owner = $script:diskOwner; Access = $script:diskAccess }
+    $o | Add-Member -MemberType ScriptMethod -Name GetSecurityDescriptorSddlForm -Value {
+      param($Sections)
+      if ($Sections -eq [System.Security.AccessControl.AccessControlSections]::Owner) { $this.Owner } else { $this.Access }
+    }
+    $o
   }
-  $o
+  function New-Object {
+    param([string]$TypeName)
+    $o = [pscustomobject]@{ Text = '' }
+    $o | Add-Member -MemberType ScriptMethod -Name SetSecurityDescriptorSddlForm -Value { param($Text, $Sections) $this.Text = $Text }
+    $o
+  }
+  function Set-Acl { param([string]$LiteralPath, $AclObject) $script:written += $AclObject.Text }
 }
-function Set-Acl { param([string]$LiteralPath, $AclObject) $script:written += $LiteralPath }
+. $script:pretendDisk
 $devicesRule = (Get-HiveDesktopFolderSddl $SID)['devices']
 $devicesPath = 'C:\ProgramData\HiveDesktop\devices'
 
@@ -240,15 +249,20 @@ try { [void](Set-HiveFolder $devicesPath $devicesRule -Data) } catch { $stopped 
 Assert-True ($stopped.Contains($devicesPath) -and $stopped.Contains($SID)) "a data folder another account made is refused: $stopped"
 Assert-Equal 0 $script:written.Count 'and its owner and rules are left as found, for the owners check to see'
 
-foreach ($ok in @('O:BA', 'O:SY')) {
-  $script:diskOwner = $ok; $script:diskAccess = $devicesRule; $script:written = @()
-  $stopped = ''
-  $changed = $null
-  try { $changed = Set-HiveFolder $devicesPath $devicesRule -Data } catch { $stopped = $_.Exception.Message }
-  Assert-Equal '' $stopped "a data folder owned by $ok is used, as on a second install"
-  Assert-False $changed "and with its rules already on it nothing is written ($ok)"
-}
-foreach ($f in @('Test-Path', 'New-Item', 'Get-Acl', 'Set-Acl')) { Remove-Item -LiteralPath "function:\$f" }
+$script:diskOwner = 'O:BA'; $script:diskAccess = $devicesRule; $script:written = @()
+$stopped = ''
+$changed = $null
+try { $changed = Set-HiveFolder $devicesPath $devicesRule -Data } catch { $stopped = $_.Exception.Message }
+Assert-Equal '' $stopped 'a data folder owned by administrators is used, as on a second install'
+Assert-False $changed 'and with its rules already on it nothing is written'
+Assert-Equal 0 $script:written.Count 'no rule is put on it again'
+
+$script:diskOwner = 'O:SY'; $script:diskAccess = $devicesRule; $script:written = @()
+$stopped = ''
+try { [void](Set-HiveFolder $devicesPath $devicesRule -Data) } catch { $stopped = $_.Exception.Message }
+Assert-Equal '' $stopped 'a data folder owned by SYSTEM is not refused'
+Assert-Equal "O:BA$devicesRule" ($script:written -join ';') 'and is given to administrators, with its rules'
+foreach ($f in @('Test-Path', 'New-Item', 'Get-Acl', 'New-Object', 'Set-Acl')) { Remove-Item -LiteralPath "function:\$f" }
 
 # ---- install: the data folder is checked again once it is made and locked down ------------------
 # Invoke-HiveInstall runs for real; only what touches Windows is replaced, by a pretend
@@ -259,7 +273,8 @@ $script:fakeRules = @{}
 $script:fakeForeign = @()
 $script:plantIn = ''
 $script:refuse = ''
-function Reset-FakeDisk { $script:log.Clear(); $script:fakeRules = @{}; $script:fakeForeign = @(); $script:plantIn = ''; $script:refuse = '' }
+$script:premade = ''
+function Reset-FakeDisk { $script:log.Clear(); $script:fakeRules = @{}; $script:fakeForeign = @(); $script:plantIn = ''; $script:refuse = ''; $script:premade = ''; $script:written = @() }
 function Assert-HiveRaised { }
 function Resolve-HiveOwnerSid([string]$Owner) { $SID }
 function Get-HiveBinaryCheck([string]$Exe) { [pscustomobject]@{ Hash = 'aa'; Version = 'hive-desktop 0.0.0' } }
@@ -267,8 +282,18 @@ function Get-HiveNetCheck([string]$NetExe) { [pscustomobject]@{ Hash = 'bb' } }
 function Get-Service { }
 function Test-HiveSameFile([string]$From, [string]$To) { $true }
 function Install-HiveProgram($L, [string]$Exe, [string]$NetExe) { 'unchanged' }
+$realSetHiveFolder = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Set-HiveFolder' }
+. ([scriptblock]::Create(($realSetHiveFolder.Extent.Text -replace '^function Set-HiveFolder\b', 'function Set-HiveFolderReal')))
 function Set-HiveFolder([string]$Path, [string]$Sddl, [switch]$Data) {
   if ($script:refuse -and $Path.EndsWith($script:refuse)) { throw 'access denied' }
+  if ($script:premade -and $Path.EndsWith($script:premade)) {
+    # Another account made this folder in the moment the data folder had only the rule it
+    # inherits. The real Set-HiveFolder meets it on the pretend disk; when it refuses the
+    # folder, the folder goes on being owned by that account, which the owners check sees.
+    $script:diskOwner = "O:$SID"; $script:diskAccess = 'D:AI(A;OICIID;0x1301bf;;;BU)'
+    . $script:pretendDisk
+    try { [void](Set-HiveFolderReal $Path $Sddl -Data:$Data) } catch { $script:fakeForeign += "$Path (owner $SID)"; throw }
+  }
   if ($script:plantIn -and $Path.EndsWith($script:plantIn) -and -not $script:fakeRules.ContainsKey($Path)) {
     # The folder exists with the rule it inherits until its own is put on it: another
     # account makes a file in it in that moment, and goes on owning the file.
@@ -279,7 +304,7 @@ function Set-HiveFolder([string]$Path, [string]$Sddl, [switch]$Data) {
   $true
 }
 function Install-HiveKeys($L, [string]$OwnerSid) {
-  [void](Set-HiveFolder (Get-HiveDataFolder $L 'secret') (Get-HiveDesktopFolderSddl $OwnerSid)['secret'])
+  [void](Set-HiveFolder (Get-HiveDataFolder $L 'secret') (Get-HiveDesktopFolderSddl $OwnerSid)['secret'] -Data)
   $script:log.Add('keys')
   @('unchanged', 'identity and pairing keys kept')
 }
@@ -311,7 +336,16 @@ $script:refuse = 'public'
 $stopped = ''
 try { Invoke-HiveInstall $samplePath 'hive-desktop.exe' 'hive-desktop-net.exe' '' } catch { $stopped = $_.Exception.Message }
 Assert-True ($stopped.Contains((Get-HiveDataFolder $lay 'public'))) "a folder that could not be locked down stops the install: $stopped"
-Assert-False ($script:log -contains 'start') 'the service is not started on a folder without its rules'
+foreach ($later in @('write', 'service', 'start')) { Assert-False ($script:log -contains $later) "after a folder without its rules nothing more is done: $later" }
+
+Reset-FakeDisk
+$script:premade = 'devices'
+$stopped = ''
+try { Invoke-HiveInstall $samplePath 'hive-desktop.exe' 'hive-desktop-net.exe' '' } catch { $stopped = $_.Exception.Message }
+Assert-True ($stopped.Contains("$devicesPath (owner $SID) is not owned by SYSTEM or administrators")) "a data folder another account made first stops the install: $stopped"
+Assert-False ($script:log -contains "lock $devicesPath") 'that folder is not taken over'
+Assert-Equal 0 $script:written.Count 'and no owner or rule is written to it'
+foreach ($later in @('write', 'service', 'start')) { Assert-False ($script:log -contains $later) "after the refused folder nothing more is done: $later" }
 
 Reset-FakeDisk
 $rules = Get-HiveDesktopFolderSddl $SID

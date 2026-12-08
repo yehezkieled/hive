@@ -71,7 +71,8 @@ def test_installer_suite_and_identity_key_halves_match(tmp_path):
     """The HiveDesktop.ps1 suite passes, and identity.pub is the public half of identity.key."""
     ec = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ec")
     out = tmp_path / "key"
-    env = {**os.environ, "HIVE_DESKTOP_KEY_OUT": str(out)}
+    wslenv = ":".join(filter(None, [os.environ.get("WSLENV"), "HIVE_DESKTOP_KEY_OUT/p"]))
+    env = {**os.environ, "HIVE_DESKTOP_KEY_OUT": str(out), "WSLENV": wslenv}
     exe = _pwsh()
     assert exe
     script = _ps_path(WIN / "tests" / "Test-HiveDesktop.ps1")
