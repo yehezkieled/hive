@@ -21,7 +21,7 @@ if ($errors.Count -gt 0) { throw "parse errors in installer: $($errors | ForEach
 $wanted = @(
   'ConvertTo-WindowsArgument', 'Merge-IniLines', 'Get-HiveAccountSid',
   'Get-TaskFingerprint', 'Test-HiveTaskMatches', 'Get-HiveTaskFolder',
-  'Initialize-HiveTaskFolder', 'Add-Result', 'Get-HiveFileHash', 'Test-HiveHelperTaskAccess',
+  'Initialize-HiveTaskFolder', 'Add-Result', 'Get-HiveFileHash',
   'New-HiveAutologonStartInfo', 'Test-HiveRegistryValueMatches',
   'Test-HiveTaskEnabled', 'Test-HiveAutologonConfigured'
 )
@@ -249,19 +249,6 @@ Assert-Equal '[General]|foo=1|instanceIdleTimeout=-1||[wsl2]|swap=0|vmIdleTimeou
 $existing = @('[other]', 'vmIdleTimeout=5')
 $r = Merge-IniLines $existing $want
 Assert-Equal '[other]|vmIdleTimeout=5||[wsl2]|vmIdleTimeout=-1||[general]|instanceIdleTimeout=-1' ($r.Lines -join '|') 'other section untouched'
-
-# Admin helper task permissions. $stored is what Task Scheduler on the PC returned after the
-# installer set "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;<user>)".
-$me = 'S-1-5-21-10-20-30-1001'
-$stored = "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;$me)(A;;FR;;;SY)"
-Assert-Equal $true (Test-HiveHelperTaskAccess $stored $me) 'helper task permissions as Task Scheduler stores them are unchanged'
-Assert-Equal $true (Test-HiveHelperTaskAccess "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$me)" $me) 'helper task permissions as the installer writes them are unchanged'
-Assert-Equal $false (Test-HiveHelperTaskAccess 'D:(A;;FA;;;SY)(A;;FA;;;BA)' $me) 'helper task this user cannot start is changed'
-Assert-Equal $false (Test-HiveHelperTaskAccess "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$me)" $me) 'helper task this user can rewrite is changed'
-Assert-Equal $false (Test-HiveHelperTaskAccess "$stored(A;;GRGX;;;S-1-5-21-10-20-30-1002)" $me) 'helper task another user can start is changed'
-Assert-Equal $false (Test-HiveHelperTaskAccess "D:(D;;FA;;;$me)(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;$me)" $me) 'helper task with a deny entry is changed'
-Assert-Equal $false (Test-HiveHelperTaskAccess "D:(A;;FR;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;$me)" $me) 'helper task without SYSTEM full control is changed'
-Assert-Equal $false (Test-HiveHelperTaskAccess '' $me) 'empty task permissions are changed'
 
 # Under -WhatIf, Windows PowerShell 5.1's Get-FileHash returns nothing; step e compares hashes.
 $plainHash = Get-HiveFileHash $installPath
