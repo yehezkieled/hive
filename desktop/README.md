@@ -194,24 +194,31 @@ counters in memory only.
 
 ## The simulator's bars
 
-`cargo test -p hive-desktop-netsim --release --test bars -- --nocapture` prints what
-each profile saw. ladder.md section 7 has the profiles and bars. The measurement's
-assumptions are at the top of `crates/netsim/tests/bars.rs`: show delay, encode delay,
-how often to ask for a key frame, warm-up. Results on this host:
+`cargo test -p hive-desktop-netsim --release --test bars -- --include-ignored --nocapture`
+prints what each profile saw. ladder.md section 7 has the profiles and bars. The runs use
+the PC's real 3440 × 1440 screen and three seeds each; a bar is asserted only where it
+holds on all of them. The measurement's assumptions are at the top of
+`crates/netsim/tests/harness/mod.rs`: show delay, encode delay, how often to ask for a key
+frame, warm-up. Results on this host:
 
 | Profile | Rung after warm-up | Tap-to-screen p50 / p95 | Bars |
 |---|---|---|---|
-| A. Jakarta fibre | 1 | 164 / 225 ms | Met |
-| B. Hotel wifi, relayed | 2 | 254 / 433 ms | Rung and freezes met; **tap p95 under 350 ms not met** |
-| C. Mobile data, relayed | 3 | (not a bar) | Met: back within about 2 s of each blackout |
+| A. Jakarta fibre, direct, 115 ms | 2, or 1 on some seeds | 170 / 270 to 290 ms | Rung met; **tap p95 under 250 ms not met** |
+| B. Hotel wifi, relayed, 180 ms | 3 | 265 / 460 to 490 ms | Rung met; **tap p95 under 350 ms not met**; one freeze of 1.0 to 1.15 s on some runs |
+| C. Mobile data, relayed, 220 ms, 2% loss, 1.5 Mbit/s | 4 | 390 to 400 / 900 to 950 ms (not a bar) | Back within 3 s of each blackout; one freeze of 1.1 to 1.7 s outside them on some runs |
 
-B's tap bar is the one ladder.md proposes, not one from the plan. Its test is ignored
-and kept so it can be run. The tail comes from loss recovery at a 180 ms round trip:
+The unmet bars are ignored tests, kept so they can be run, with the numbers measured.
+The bars are not lowered to make them pass. The tails come from loss recovery at a long
+round trip:
 
 - A press lost on the way waits for the data channel to send it again.
 - A video packet lost on the way waits for a NACK and the resend, and frames after it
-  wait behind it.
+  wait behind it. A loss the NACKs cannot repair costs a key frame.
 
-Nothing in protocol v1 or the ladder shortens that. The bar is not lowered to make the
-test pass: tuning the simulator and the design to meet it is open follow-up work for
-lane J (link testing).
+Nothing in protocol v1 or the ladder shortens that. The desk hides part of it: the
+pointer is drawn in the browser, not in the picture.
+
+`crates/netsim/tests/ladder.rs` runs the ladder against the profiles: a still picture
+sends no frames and a tap on it does not upset the link estimate; the picture stays
+within its budget on A and C; frame rate falls before size when the link shrinks, and
+the picture climbs back when it grows.

@@ -146,15 +146,32 @@ pub struct Tuning {
     pub estimate_bounds_kbps: (u32, u32),
     /// The whole screen's pixels: the bitrate bands are for this many.
     pub whole_screen_pixels: u32,
-    /// The encoder's bitrate is changed only when the target moves by this share or more.
+    /// The encoder's bitrate is raised only when the target is this share or more above
+    /// it; it is lowered at once, so it never exceeds the budget.
     pub bitrate_change: f64,
+    /// The longest a padding probe for the next rung runs, ms.
+    pub probe_ms: u64,
+    /// The wait before padding probes for the next rung again after a probe that made the
+    /// estimate fall or ran its length without reaching the rung, ms: it doubles each time
+    /// up to the second number, and returns to the first when the rung changes.
+    pub probe_wait_ms: (u64, u64),
+    /// An estimate below this share of the last tick's counts as a fall.
+    pub estimate_fall: f64,
+    /// Loss at or above this, per thousand packets, means the link is not clean: padding
+    /// probes for the next rung only after `dwell_ticks` clean ticks in a row, and a probe
+    /// running stops as on a fall.
+    pub probe_loss_permille: u16,
+    /// How many times what is sent the estimate can grow to (`str0m` grows it to at most
+    /// 1.5 times the rate acknowledged); padding probes send enough for it to reach the
+    /// next rung.
+    pub estimate_growth: f64,
 }
 
 impl Default for Tuning {
     fn default() -> Tuning {
         Tuning {
             tick_ms: 500,
-            headroom: 0.85,
+            headroom: 0.75,
             down_ticks: 2,
             queue_limit_ms: 250,
             up_margin: 1.2,
@@ -169,6 +186,11 @@ impl Default for Tuning {
             estimate_bounds_kbps: (100, 100_000),
             whole_screen_pixels: 3440 * 1440,
             bitrate_change: 0.10,
+            probe_ms: 15_000,
+            probe_wait_ms: (20_000, 160_000),
+            estimate_fall: 0.9,
+            probe_loss_permille: 10,
+            estimate_growth: 1.5,
         }
     }
 }
@@ -182,6 +204,8 @@ pub struct Input {
     pub estimate_kbps: u32,
     /// Milliseconds of picture waiting to be sent.
     pub queue_ms: u32,
+    /// The share of packets the far end reports lost, per thousand (0 when not known yet).
+    pub loss_permille: u16,
     /// The view's width and height, desktop pixels.
     pub view: (u16, u16),
     /// The path the picture takes.
@@ -199,10 +223,16 @@ pub struct Decision {
     pub fps: u8,
     /// The bitrate the picture may use now: `min(A, hi(rung))`, kbit/s.
     pub target_kbps: u32,
-    /// The bitrate the encoder is set to: the target, changed only when it moved by 10%
-    /// or more.
+    /// The bitrate the encoder is set to: never above the target. It follows the target
+    /// down at once and up only when the target is 10% or more above it.
     pub encoder_kbps: u32,
-    /// What the transport probes towards: the ceiling rung's upper bound, kbit/s.
+    /// What the transport tops the sent rate up to with padding, kbit/s: the encoder's
+    /// bitrate, or more while probing for the next rung (ladder.md section 4, "Asking the
+    /// link for more").
+    pub padding_kbps: u32,
+    /// What the transport probes towards, kbit/s: while probing for the next rung, the
+    /// estimate that rung needs; otherwise the target, so the transport's own probes, which
+    /// burst above the estimate, run only when the ladder asks for more.
     pub desired_kbps: u32,
     /// The encoded picture's size for the view.
     pub encoded: (u16, u16),
@@ -236,6 +266,16 @@ pub struct Ladder {
     next_good: u32,
     encoder_kbps: Option<u32>,
     encoded: Option<(u16, u16)>,
+    /// The estimate at the last tick, kbit/s.
+    last_estimate: Option<u32>,
+    /// Padding probes for the next rung: running since, and not before this time.
+    probing: Option<u64>,
+    probe_after_ms: u64,
+    /// Ticks in a row with loss under `probe_loss_permille`.
+    clean_ticks: u32,
+    probe_wait_ms: u64,
+    /// The rung the probes are for: their wait grows only while it stays the same.
+    probe_for: Option<Rung>,
 }
 
 impl Ladder {
@@ -251,6 +291,7 @@ impl Ladder {
 
     fn starting_at(tuning: Tuning, rung: Rung) -> Ladder {
         let hold_ms = tuning.hold_start_ms;
+        let probe_wait_ms = tuning.probe_wait_ms.0;
         Ladder {
             tuning,
             rung,
@@ -264,6 +305,12 @@ impl Ladder {
             next_good: 0,
             encoder_kbps: None,
             encoded: None,
+            last_estimate: None,
+            probing: None,
+            probe_after_ms: 0,
+            clean_ticks: 0,
+            probe_wait_ms,
+            probe_for: None,
         }
     }
 
@@ -318,6 +365,86 @@ impl Ladder {
 
     /// Runs one tick.
     pub fn tick(&mut self, input: &Input) -> Option<Decision> {
+        let decision = self.decide(input);
+        if decision.is_some() {
+            let (lo_e, hi_e) = self.tuning.estimate_bounds_kbps;
+            self.last_estimate = Some(input.estimate_kbps.clamp(lo_e, hi_e));
+        }
+        decision
+    }
+
+    /// What padding tops the sent rate up to, and what the transport probes towards
+    /// (ladder.md section 4, "Asking the link for more"). An estimate grows only to a little
+    /// more than what is sent, and the picture sends only the headroom's share of it, so
+    /// without padding the estimate would stay where it first settled. While the next rung
+    /// is out of reach and the link has not fallen or lost packets lately, padding sends
+    /// enough for the estimate to reach it. A fall or loss while probing means the link is
+    /// full, and a probe that runs its length without reaching the rung means the link has
+    /// no more: either way the probe stops and waits, longer each time.
+    fn padding(
+        &mut self,
+        input: &Input,
+        estimate: u32,
+        ceiling: Rung,
+        held: bool,
+        encoder_kbps: u32,
+        target_kbps: u32,
+    ) -> (u32, u32) {
+        let t = &self.tuning;
+        let now = input.now_ms;
+        let lossy = input.loss_permille >= t.probe_loss_permille;
+        self.clean_ticks = if lossy { 0 } else { self.clean_ticks + 1 };
+        let fell = lossy
+            || self
+                .last_estimate
+                .is_some_and(|l| f64::from(estimate) < t.estimate_fall * f64::from(l));
+        let spent = self
+            .probing
+            .is_some_and(|since| now.saturating_sub(since) >= t.probe_ms);
+        if (fell || spent) && self.probing.is_some() {
+            self.probe_wait_ms = (self.probe_wait_ms * 2).min(t.probe_wait_ms.1);
+            self.probing = None;
+            self.probe_after_ms = now + self.probe_wait_ms;
+        }
+        let next = self.rung.better().filter(|r| *r >= ceiling);
+        // Probes that failed for one rung say nothing about another: after a step either
+        // way, the wait starts again, and is no longer than its first length from now.
+        if next != self.probe_for {
+            self.probe_for = next;
+            self.probing = None;
+            self.probe_wait_ms = t.probe_wait_ms.0;
+            self.probe_after_ms = self.probe_after_ms.min(now + self.probe_wait_ms);
+        }
+        let wanted = next.map(|r| t.up_margin * band(t, r, input.view).0 / t.headroom);
+        let clean_needed = if now < t.start_ms {
+            t.start_dwell_ticks
+        } else {
+            t.dwell_ticks
+        };
+        // A probe starts only once the hold allows a step up, and runs on after the
+        // estimate reaches the need, through the dwell: without padding the estimate falls
+        // back to what the picture sends before the dwell is over. It ends with the step
+        // up, a fall or loss, or its length.
+        let may_start = self.probing.is_some()
+            || (held
+                && now >= self.probe_after_ms
+                && self.clean_ticks >= clean_needed
+                && wanted.is_some_and(|need| f64::from(estimate) < need));
+        self.probing = if may_start && wanted.is_some() {
+            Some(self.probing.unwrap_or(now))
+        } else {
+            None
+        };
+        match wanted.filter(|_| self.probing.is_some()) {
+            Some(need) => (
+                ((need / t.estimate_growth * 1.1).floor() as u32).max(encoder_kbps),
+                need.ceil() as u32,
+            ),
+            None => (encoder_kbps, target_kbps),
+        }
+    }
+
+    fn decide(&mut self, input: &Input) -> Option<Decision> {
         let t = self.tuning.clone();
         let now = input.now_ms;
         let before = (self.rung, self.fps);
@@ -434,16 +561,24 @@ impl Ladder {
         };
 
         let target_kbps = target.floor() as u32;
+        // The encoder never runs above the budget: a fall is followed at once, a rise only
+        // once it reaches 10% (ladder.md section 4, "Changing the encoder").
         let encoder_kbps = match self.encoder_kbps {
             Some(current)
-                if f64::from(target_kbps.abs_diff(current))
-                    < t.bitrate_change * f64::from(current) =>
+                if target_kbps >= current
+                    && f64::from(target_kbps - current) < t.bitrate_change * f64::from(current) =>
             {
                 current
             }
             _ => target_kbps,
         };
         self.encoder_kbps = Some(encoder_kbps);
+
+        let held = self
+            .last_down_ms
+            .is_none_or(|d| now.saturating_sub(d) >= hold);
+        let (padding_kbps, desired_kbps) =
+            self.padding(input, estimate, ceiling, held, encoder_kbps, target_kbps);
 
         let encoded = self.rung.encoded_size(input.view);
         let size_changed = self.encoded.is_some_and(|e| e != encoded);
@@ -454,7 +589,8 @@ impl Ladder {
             fps,
             target_kbps,
             encoder_kbps,
-            desired_kbps: band(ceiling).1.floor() as u32,
+            padding_kbps,
+            desired_kbps,
             encoded,
             size_changed,
             changed: before != (self.rung, self.fps),

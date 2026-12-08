@@ -127,9 +127,11 @@ pub enum Out {
     /// section 4, "Asking the link for more"). Protocol v1 has no record that takes this
     /// to the net helper.
     Bitrate {
-        /// The encoder's bitrate now, kbit/s.
+        /// What padding tops the sent rate up to: the encoder's bitrate, or more while the
+        /// ladder probes for the next rung, kbit/s.
         minimum_kbps: u32,
-        /// The ceiling rung's upper bound, kbit/s.
+        /// What the transport probes towards: the estimate the next rung needs while the
+        /// ladder probes for it, otherwise the bitrate the picture may use, kbit/s.
         desired_kbps: u32,
     },
     /// The desktop changed: the `DESKTOP` record for the supervisor.
@@ -429,6 +431,7 @@ impl<F> Picture<F> {
             now_ms: now.saturating_duration_since(c.started).as_millis() as u64,
             estimate_kbps: feedback.kbps,
             queue_ms: u32::from(feedback.queue_ms),
+            loss_permille: feedback.loss_permille,
             view: (view.width, view.height),
             path: self.path,
             max_decode_pixels: self.config.max_decode_pixels,
@@ -445,7 +448,7 @@ impl<F> Picture<F> {
                 c.no_rung = false;
                 c.decision = Some(d);
                 self.out.push_back(Out::Bitrate {
-                    minimum_kbps: d.encoder_kbps,
+                    minimum_kbps: d.padding_kbps,
                     desired_kbps: d.desired_kbps,
                 });
                 self.send_screen();

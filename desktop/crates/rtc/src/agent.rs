@@ -10,6 +10,12 @@
 //!   (section 9).
 //! - The link estimate, round trip, loss and send queue come back as [`Feedback`], which
 //!   is what the net helper's `FEEDBACK` record carries (section 10.4).
+//! - The link is padded up to the encoder's bitrate only while the picture moves: after
+//!   [`STILL_AFTER`] with no frame, the padding stops, so a still screen sends almost
+//!   nothing (ladder.md section 5, rule 1). It comes back only once frames have come for
+//!   [`STILL_AFTER`] without a break: str0m pads by sending the last video packet again,
+//!   and after the one small frame a tap on a still screen makes, that packet is a few
+//!   dozen bytes, which floods a slow link with thousands of packets a second.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
@@ -33,6 +39,15 @@ pub type ConnId = u32;
 
 /// The most connections kept at once.
 pub const MAX_CONNECTIONS: usize = 2;
+
+/// How long after the last frame the picture counts as still, and the link stops being
+/// padded up to the encoder's bitrate. Longer than a frame at the lowest frame rate the
+/// ladder allows (5 frames/s), so a moving picture never counts as still.
+pub const STILL_AFTER: Duration = Duration::from_secs(1);
+
+/// Loss, per thousand packets, at or above which a fall of the estimate while the picture
+/// is quiet is believed.
+pub const QUIET_LOSS_PERMILLE: u16 = 50;
 
 /// The agent transport's settings.
 #[derive(Debug, Clone)]
@@ -200,6 +215,86 @@ struct Conn {
     last_wire_ts: Option<u32>,
     /// When str0m next wants `handle_input(Timeout)`.
     wake: Instant,
+    /// The bitrates last asked for by [`Agent::set_bitrate`], kbit/s.
+    minimum_kbps: u32,
+    desired_kbps: u32,
+    /// When the last frame was handed over.
+    last_frame: Option<Instant>,
+    /// When the frames now coming started, with no gap of [`STILL_AFTER`] since.
+    moving_since: Option<Instant>,
+    /// The link estimate while the picture last moved and was padded, kbit/s.
+    moving_kbps: Option<u32>,
+    /// Whether str0m is now told to pad up to `minimum_kbps` (the picture moves).
+    padding: bool,
+}
+
+impl Conn {
+    /// Whether the picture has moved within [`STILL_AFTER`] of `now`, and has kept moving
+    /// for [`STILL_AFTER`]: only then is it padded.
+    fn moving(&self, now: Instant) -> bool {
+        self.last_frame
+            .is_some_and(|t| now.saturating_duration_since(t) < STILL_AFTER)
+            && self
+                .moving_since
+                .is_some_and(|t| now.saturating_duration_since(t) >= STILL_AFTER)
+    }
+
+    /// The estimate the ladder is given: while the picture is quiet (not padded) and the
+    /// link loses little, no lower than it was while the picture moved. A quiet picture
+    /// sends almost nothing, so str0m's estimate falls towards that (delay noise on a
+    /// jittery link counts as overuse, and an overuse cuts it to 85% of what was acked),
+    /// and that fall says nothing about the link.
+    fn reported_kbps(&self) -> u32 {
+        match self.moving_kbps {
+            Some(m) if !self.padding && self.feedback.loss_permille < QUIET_LOSS_PERMILLE => {
+                self.feedback.kbps.max(m)
+            }
+            _ => self.feedback.kbps,
+        }
+    }
+
+    /// At the first frame after a still spell: if the estimate fell while the picture was
+    /// still, str0m starts again from the estimate it had while the picture moved, so the
+    /// pacer does not hold the frames back to a rate the link never showed.
+    fn restore_estimate(&mut self) {
+        if let Some(m) = self.moving_kbps
+            && self.feedback.kbps < m / 2
+            && self.feedback.loss_permille < QUIET_LOSS_PERMILLE
+        {
+            self.rtc.bwe().reset(Bitrate::kbps(u64::from(m)));
+            self.feedback.kbps = m;
+        }
+    }
+
+    /// When padding next turns on or off by itself, if it would.
+    fn padding_change_at(&self) -> Option<Instant> {
+        let still_at = self.last_frame? + STILL_AFTER;
+        if self.padding {
+            return Some(still_at);
+        }
+        // Turns on a run's length after it started, if no gap has ended the run by then.
+        self.moving_since
+            .map(|t| t + STILL_AFTER)
+            .filter(|on| *on < still_at)
+    }
+
+    /// Tells str0m what to pad to and probe towards: the minimum only while the picture
+    /// moves, nothing while it is still.
+    fn apply_bitrate(&mut self, now: Instant) {
+        self.padding = self.moving(now);
+        // A run of frames ends with the first gap of STILL_AFTER.
+        if self
+            .last_frame
+            .is_none_or(|t| now.saturating_duration_since(t) >= STILL_AFTER)
+        {
+            self.moving_since = None;
+        }
+        let minimum = if self.padding { self.minimum_kbps } else { 0 };
+        self.rtc.bwe().set_bitrate(
+            Bitrate::kbps(u64::from(minimum)),
+            Bitrate::kbps(u64::from(self.desired_kbps)),
+        );
+    }
 }
 
 impl Conn {
@@ -218,6 +313,8 @@ pub struct Agent {
     out: VecDeque<Datagram>,
     events: VecDeque<AgentEvent>,
     drops: Drops,
+    /// The latest time any call gave; the transport reads no clock of its own.
+    now: Option<Instant>,
 }
 
 impl Agent {
@@ -232,6 +329,7 @@ impl Agent {
             out: VecDeque::new(),
             events: VecDeque::new(),
             drops: Drops::default(),
+            now: None,
         }
     }
 
@@ -261,6 +359,7 @@ impl Agent {
         now: Instant,
         offer: &str,
     ) -> Result<(ConnId, String), OfferRefused> {
+        self.now = Some(self.now.map_or(now, |t| t.max(now)));
         if self.conns.len() >= MAX_CONNECTIONS {
             return Err(OfferRefused::Busy);
         }
@@ -320,6 +419,12 @@ impl Agent {
             waiting: VecDeque::new(),
             last_wire_ts: None,
             wake: now,
+            minimum_kbps: 0,
+            desired_kbps: 0,
+            last_frame: None,
+            moving_since: None,
+            moving_kbps: None,
+            padding: false,
         };
         let alive = drain(&mut conn, &mut self.out, &mut self.events, &mut self.drops);
         self.conns.push(conn);
@@ -354,6 +459,7 @@ impl Agent {
         capture_us: u64,
         frame: &[u8],
     ) -> Result<(), VideoError> {
+        self.now = Some(self.now.map_or(now, |t| t.max(now)));
         let c = self
             .conns
             .iter_mut()
@@ -372,20 +478,33 @@ impl Agent {
             .write(pt, now, crate::media_time(capture_us), frame.to_vec())
             .map_err(|e| VideoError::Rejected(e.to_string()))?;
         c.waiting.push_back(now);
+        if c.last_frame
+            .is_none_or(|t| now.saturating_duration_since(t) >= STILL_AFTER)
+        {
+            c.moving_since = Some(now);
+            c.restore_estimate();
+        }
+        c.last_frame = Some(now);
+        if c.padding != c.moving(now) {
+            c.apply_bitrate(now);
+        }
         self.flush(conn);
         Ok(())
     }
 
-    /// Tells the bandwidth estimate what is in use and what is wanted: `minimum` is the
-    /// encoder's bitrate now, `desired` the ceiling rung's upper bound (ladder.md
-    /// section 4, "Asking the link for more"). str0m pads up to `minimum` when the picture
-    /// sends less, and probes towards `desired`.
+    /// Tells the bandwidth estimate what is in use and what is wanted: `minimum` is what
+    /// padding tops the sent rate up to, `desired` what the estimate probes towards (the
+    /// ladder's `padding_kbps` and `desired_kbps`, ladder.md section 4, "Asking the link
+    /// for more"). While the picture moves, str0m pads up to
+    /// `minimum` when the picture sends less, and probes towards `desired`. While it is
+    /// still (no frame for [`STILL_AFTER`]) nothing is padded up to `minimum`; the padding
+    /// comes back with the next frame.
     pub fn set_bitrate(&mut self, conn: ConnId, minimum_kbps: u32, desired_kbps: u32) {
+        let Some(now) = self.now else { return };
         if let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) {
-            c.rtc.bwe().set_bitrate(
-                Bitrate::kbps(u64::from(minimum_kbps)),
-                Bitrate::kbps(u64::from(desired_kbps)),
-            );
+            c.minimum_kbps = minimum_kbps;
+            c.desired_kbps = desired_kbps;
+            c.apply_bitrate(now);
             self.flush(conn);
         }
     }
@@ -394,6 +513,7 @@ impl Agent {
     pub fn feedback(&mut self, now: Instant, conn: ConnId) -> Option<Feedback> {
         let c = self.conns.iter_mut().find(|c| c.id == conn)?;
         let mut f = c.feedback;
+        f.kbps = c.reported_kbps();
         f.queue_ms = c
             .waiting
             .front()
@@ -511,6 +631,9 @@ fn drain(
                 }
                 Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
                     c.feedback.kbps = (estimate.as_u64() / 1000).min(u64::from(u32::MAX)) as u32;
+                    if c.padding {
+                        c.moving_kbps = Some(c.feedback.kbps);
+                    }
                 }
                 Event::PeerStats(s) => {
                     if let Some(rtt) = s.rtt {
@@ -529,6 +652,7 @@ fn drain(
 
 impl Endpoint for Agent {
     fn receive(&mut self, now: Instant, source: SocketAddr, destination: SocketAddr, data: &[u8]) {
+        self.now = Some(self.now.map_or(now, |t| t.max(now)));
         if !self.config.allowlist.contains(&source.ip()) {
             self.drops.not_allowed += 1;
             self.drops.last_not_allowed = Some(source.ip());
@@ -566,6 +690,7 @@ impl Endpoint for Agent {
     }
 
     fn handle_timeout(&mut self, now: Instant) {
+        self.now = Some(self.now.map_or(now, |t| t.max(now)));
         let ids: Vec<ConnId> = self.conns.iter().map(|c| c.id).collect();
         for id in ids {
             let Some(c) = self.conns.iter_mut().find(|c| c.id == id) else {
@@ -576,6 +701,9 @@ impl Endpoint for Agent {
             if late || c.rtc.handle_input(Input::Timeout(now)).is_err() {
                 self.close(id);
                 continue;
+            }
+            if c.padding != c.moving(now) {
+                c.apply_bitrate(now);
             }
             self.flush(id);
         }
@@ -589,11 +717,14 @@ impl Endpoint for Agent {
         self.conns
             .iter()
             .map(|c| {
-                if c.up {
-                    c.wake
-                } else {
-                    c.wake.min(c.answered + self.config.connect_timeout)
+                let mut wake = c.wake;
+                if !c.up {
+                    wake = wake.min(c.answered + self.config.connect_timeout);
                 }
+                if let Some(t) = c.padding_change_at() {
+                    wake = wake.min(t);
+                }
+                wake
             })
             .min()
     }
