@@ -140,6 +140,12 @@ Assert-False (Test-HiveKeyText '') 'an empty key is refused'
 Assert-Equal '000102ff' (ConvertTo-HiveHex ([byte[]](0, 1, 2, 255))) 'hex'
 Assert-Equal '0001ff' (ConvertTo-HiveHex (ConvertTo-HiveFixedBytes ([byte[]](1, 255)) 3)) 'left-padded to the field'
 
+# The program folder: LOCAL SERVICE (the net helper) and everyone read and run; only
+# SYSTEM and administrators write (protocol.md 10.3).
+Assert-Equal 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;WD)(A;OICI;0x1200a9;;;LS)' (Get-HiveProgramSddl) 'program folder rules'
+# The net helper's account is named by no private folder (protocol.md 10.7).
+foreach ($v in (Get-HiveDesktopFolderSddl 'S-1-5-21-1-2-3-1001').Values) { Assert-False ($v -match ';;;(LS|WD|AU|BU)\)' -and $v -notmatch '^D:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)\((A;;0x1200a9;;;WD|A;OICI;FR;;;WD)\)$') "no wide reader: $v" }
+
 # ---- the door ----------------------------------------------------------------------------------
 Assert-True (Test-HiveTailnetAddress '100.64.0.1') 'start of the tailnet range'
 Assert-True (Test-HiveTailnetAddress '100.127.255.254') 'end of the tailnet range'
@@ -155,15 +161,25 @@ Assert-Equal 'open' (Get-HiveDoorVerdict @($tail) $false 'live') 'no scoped rule
 Assert-Equal 'open' (Get-HiveDoorVerdict @($tail, $any) $true 'live') 'bound on every address: open'
 Assert-Equal 'open' (Get-HiveDoorVerdict @($tail) $true 'idle') 'bound while the agent says idle: open'
 
-$exe = 'C:\Program Files\Hive\Desktop\hive-desktop.exe'
+# The service's armed rule (protocol.md 10.8), as Get-HiveRuleView reads it.
+$net = 'C:\Program Files\Hive\Desktop\hive-desktop-net.exe'
 $rule = [pscustomobject]@{ Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'UDP'; LocalPort = @('48446')
-  RemoteAddress = @('100.64.0.0/255.192.0.0'); LocalAddress = @('100.64.0.0/10'); Program = $exe; Profile = 'Any' }
-Assert-Equal '' (@(Get-HiveRuleProblems $rule $exe 48446 '100.64.0.0/10') -join ';') 'the installed rule, as Windows prints it'
+  RemoteAddress = @('100.101.102.104', '100.70.1.2/255.255.255.255'); Program = $net; Profile = 'Any' }
+Assert-Equal '' (@(Get-HiveArmedRuleProblems $rule $net 48446) -join ';') 'the armed rule: the enrolled devices only'
+$range = $rule.PSObject.Copy(); $range.RemoteAddress = @('100.64.0.0/255.192.0.0')
+Assert-Equal '' (@(Get-HiveArmedRuleProblems $range $net 48446) -join ';') 'the tailnet range is inside the tailnet'
 $wide = $rule.PSObject.Copy(); $wide.RemoteAddress = @('Any')
-Assert-Equal "rule RemoteAddress is 'Any', not '100.64.0.0/10'" (@(Get-HiveRuleProblems $wide $exe 48446 '100.64.0.0/10') -join ';') 'a rule open to any address'
-$off = $rule.PSObject.Copy(); $off.Enabled = 'False'
-Assert-Equal 1 @(Get-HiveRuleProblems $off $exe 48446 '100.64.0.0/10').Count 'a disabled rule differs in one thing'
-Assert-Equal 'the firewall rule is missing' (@(Get-HiveRuleProblems $null $exe 48446 '100.64.0.0/10') -join ';') 'no rule'
+Assert-Equal "rule RemoteAddress has 'Any', outside the tailnet" (@(Get-HiveArmedRuleProblems $wide $net 48446) -join ';') 'a rule open to any address'
+$lan = $rule.PSObject.Copy(); $lan.RemoteAddress = @('100.101.102.104', '192.168.1.0/255.255.255.0', 'LocalSubnet')
+Assert-Equal "rule RemoteAddress has '192.168.1.0/255.255.255.0,LocalSubnet', outside the tailnet" (@(Get-HiveArmedRuleProblems $lan $net 48446) -join ';') 'a rule open to the home network'
+$none = $rule.PSObject.Copy(); $none.RemoteAddress = @()
+Assert-Equal 'rule RemoteAddress is empty' (@(Get-HiveArmedRuleProblems $none $net 48446) -join ';') 'no remote address'
+$other = $rule.PSObject.Copy(); $other.Program = 'C:\Program Files\Hive\Desktop\hive-desktop.exe'
+Assert-Equal 1 @(Get-HiveArmedRuleProblems $other $net 48446).Count 'for the wrong program'
+$tcp = $rule.PSObject.Copy(); $tcp.Protocol = 'Any'; $tcp.LocalPort = @('Any')
+Assert-Equal 2 @(Get-HiveArmedRuleProblems $tcp $net 48446).Count 'any protocol, any port'
+foreach ($e in @('100.64.0.0/10', '100.64.0.1', '100.64.0.1/32', '100.127.255.254/255.255.255.255')) { Assert-True (Test-HiveTailnetRemote $e) "tailnet remote: $e" }
+foreach ($e in @('Any', 'LocalSubnet', '100.64.0.0/9', '100.64.0.0/255.128.0.0', '0.0.0.0/0', '100.128.0.1', '10.0.0.1/32', '')) { Assert-False (Test-HiveTailnetRemote $e) "not a tailnet remote: $e" }
 
 Write-Output "passed=$script:passes failed=$script:failures"
 if ($script:failures -gt 0) { exit 1 }

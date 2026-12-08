@@ -97,10 +97,19 @@ cargo xwin build -p hive-desktop-agent --target x86_64-pc-windows-msvc --release
 ```
 
 What the agent does not do yet, and how it fails safe meanwhile: it starts no net helper
-(lane C, and its account from the installer, lane I), reads no Tailscale status (open
+(lane C; it runs as a cut-down LOCAL SERVICE, so the installer makes no account for it,
+protocol.md 10.7), reads no Tailscale status (open
 point 6) and installs no packet filters (open point 12), so arming always ends in `fault`
 with nothing listening; it accepts no passkey until the auth lane's check is wired in;
 it captures nothing (lane D); and it sends no Ctrl+Alt+Del (open point 14).
+
+### Installing it
+
+`deploy/windows/make-desktop-bundle.sh <folder> <origin>` builds the release program and
+puts it beside `deploy/windows/HiveDesktop.ps1`, the settings and their checksums. That
+script installs, updates, checks, turns off and removes the agent, raised at the PC
+([reference](../deploy/windows/README.md#the-desktop-agent-hivedesktopps1)); the captain's
+steps are [`docs/desktop/install.md`](../docs/desktop/install.md).
 
 ### Turning it off at the PC
 

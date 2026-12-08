@@ -43,6 +43,15 @@ never the address: **Off** (nothing alerts your phone when the PC goes dark), **
 not running** (no tick for two intervals: check `hive-gonedark.service`). See
 [gone-dark.md](gone-dark.md).
 
+Below that, one **Desktop agent** line (also not a link in the chain), read with an
+unraised `sc.exe query HiveDesktop` and the agent's `public/status.json`. It shows when
+the Desktop tab is switched on or the agent is installed: **Ready** (closed until a tile
+opens it), **Opening**, **Setting up a device**, **In use** (with when the session ends),
+**Closing**, **Turned off** (only `hive-desktop.exe on`, raised at the PC, turns it on),
+**Fault** with the reason in plain words, **Stopped** (its service is not running) or
+**Not installed**, plus the agent's version. Installing, updating and checking it:
+[desktop/install.md](desktop/install.md).
+
 ## Upcoming risks
 
 Sorted nearest first.

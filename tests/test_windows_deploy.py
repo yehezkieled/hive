@@ -119,6 +119,9 @@ def test_installer_paths_are_the_agents():
     assert r"'C:\Program Files\Hive\Desktop'" in ps
     assert f"'{data}'" in ps
     assert 'SERVICE: &str = "HiveDesktop"' in paths
+    assert r"'hive-desktop-net.exe'" in ps
+    if "NET_PROGRAM" in paths:  # the net helper's lanes add it (protocol.md 10.7)
+        assert r'NET_PROGRAM: &str = r"C:\Program Files\Hive\Desktop\hive-desktop-net.exe"' in paths
     assert "Service      = 'HiveDesktop'" in ps
 
 

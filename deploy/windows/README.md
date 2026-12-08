@@ -9,6 +9,9 @@ reference behind it.
 | `Install-HiveAnywhere.ps1` | The one-sitting script. Run once as administrator. Idempotent; `-WhatIf` previews. |
 | `Register-HiveWsl.ps1` | The WSL keep-alive task. The installer calls it with `-LogonOnly`. Also usable alone (see `docs/fleet-up.md`). |
 | `HiveAdminHelper.ps1` | The narrow admin helper. Copied by the installer to `C:\Program Files\Hive\AdminHelper\`. |
+| `HiveDesktop.ps1` | The remote desktop agent: `install`, `update`, `verify`, `off`, `uninstall`. Raised, except `verify`. See [below](#the-desktop-agent-hivedesktopps1). |
+| `desktop-settings.json` | The agent's settings as shipped, with a placeholder origin; `make-desktop-bundle.sh` puts the desk's own in. |
+| `make-desktop-bundle.sh` | Builds `hive-desktop.exe` and `hive-desktop-net.exe` on this host and puts them, `HiveDesktop.ps1`, the settings and `SHA256SUMS` in one folder. |
 | `tests/` | PowerShell tests (no Pester) and the shared request cases. Run by `tests/test_windows_deploy.py` when `pwsh` is installed. |
 
 ## What the installer changes
@@ -167,3 +170,87 @@ Remove-Item "$env:ProgramFiles\Hive\AdminHelper", "$env:ProgramData\HiveAdmin" -
 ```
 
 If there was no `.wslconfig` before, delete it instead of moving the backup.
+
+## The desktop agent: HiveDesktop.ps1
+
+The installer of `hive-desktop.exe`, the Desktop tab's agent, and its net helper
+`hive-desktop-net.exe` (protocol.md 10.7). The captain's steps are
+[`docs/desktop/install.md`](../../docs/desktop/install.md); the contract is
+[`docs/desktop/protocol.md`](../../docs/desktop/protocol.md) section 10. It downloads
+nothing. Every step checks first and reports `changed`, `unchanged`, `ok`, `info`,
+`skipped`, `problem` or `failed`; a failed step does not stop the others; the exit code
+is 1 if any step failed or `verify` found a problem.
+
+### `install`
+
+| Step | Change | Already right when |
+| --- | --- | --- |
+| Captain's account | The account running it; refused if another account is signed in at the screen (then `-Owner <name or SID>`). Must be an `S-1-5-21-…` user. | - |
+| Settings check | `desktop-settings.json` (or `-Settings`) against the agent's own rules (`supervisor/src/files.rs`): known keys only, https origin, `rp_id` its host, loopback desk, full program paths with no quotes, at most 16 apps. | - |
+| Program check | `hive-desktop.exe` (or `-Binary`) and `hive-desktop-net.exe` beside it against `SHA256SUMS` when present; `hive-desktop.exe version` must answer. The net helper is never run here (it refuses an administrator). Without it the install goes on with a problem: the agent cannot open a session. | - |
+| Data folder owners | Refuses to go on if anything under `C:\ProgramData\HiveDesktop` is owned by an account other than SYSTEM or administrators (one that made a file there first could change its rules later). | - |
+| Program folder | `C:\Program Files\Hive\Desktop`, owner administrators, protected: SYSTEM and administrators full, everyone and `LOCAL SERVICE` (the net helper's account) read and run. `hive-desktop.exe`, `hive-desktop-net.exe` and `HiveDesktop.ps1` copied in. If either installed program differs, the service is stopped first. | Same rules, same file hashes. |
+| Data folders | `config`, `devices` (SYSTEM, administrators), `secret` (SYSTEM writes, administrators read), `pairing` (plus the captain reads), `public` (everyone reads), the folder itself (everyone may list it). Exactly `audit/src/acl.rs`'s SDDL; a test keeps them equal. None names `LOCAL SERVICE`, so the net helper reads none of them. | Same SDDL and owner. |
+| Keys | `secret\identity.key` (P-256 private scalar, 64 hex digits) with `public\identity.pub` (`04…`, 130 hex digits and a line end), and `pairing\pairing.key` (32 random bytes, 64 hex digits). Made with the folder closed to administrators-only, then `secret` closed to SYSTEM-only writing. | Both files present and well formed: kept. |
+| Settings | `config\settings.json`: the settings file with `owner_sid` added (and `port` 48446 if absent), UTF-8 without a byte order mark. Warns when a tile's program does not exist. | Byte for byte the same. |
+| Event Log source | `HiveDesktop` in the Application log. | Exists. |
+| Service | `HiveDesktop`: `"C:\Program Files\Hive\Desktop\hive-desktop.exe" service`, LocalSystem, automatic; restart after 5 s, 5 s, 60 s on failure; rules `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCRPWPDTLOCRRC;;;<captain>)`, so no other account can query, start, stop or arm it. | Same program, start, account and rules. |
+| Firewall | No rule is made: the service adds `Hive Desktop net helper (armed)` (group `Hive Desktop`; inbound allow, UDP on its port, for `hive-desktop-net.exe`, from the enrolled devices' addresses) only while armed, and removes it (protocol.md 10.8). Any other rule naming either program or in the `Hive Desktop` group is removed. | No such other rule. |
+| Start | Starts the service; reads `public\status.json`. A `fault` is a problem. | Running. |
+| Verify | As below. | - |
+
+### `update`
+
+Checks the new `hive-desktop.exe` and `hive-desktop-net.exe` as above, stops the service
+(a live session ends and the PC locks), ends any helper left running from the program
+folder, copies the programs and the script in, starts the service and runs `verify`.
+Unchanged when both hashes are already the installed ones. Settings, keys and devices are not touched.
+
+### `verify`
+
+Changes nothing. Prints: the service (state, start, account, program) and its
+permissions; the agent's `status.json`; both programs and their hashes; each firewall
+profile; every rule for the programs or in the `Hive Desktop` group, with its port and
+addresses (the armed rule is checked against protocol.md 10.8 and is a problem while the
+agent is not armed; any other rule is a problem); the packet filters with "Hive" in
+their name (raised only, from `netsh wfp show filters`); what is bound to the UDP port
+and by which process (anything but the net helper is a problem); how many of each
+program run (a net helper while not armed is a problem); any TCP listener of either. Raised, it compares every folder's access rules and owners with the
+table above. Unraised, it tries the reads and writes threat-model S16 names: the identity
+key, device list and settings cannot be read; the pairing key, status and audit log can;
+`diag.log` cannot be read; the programs, settings, audit log, pairing key, `public` and
+`devices` cannot be written. The last lines are `door: SHUT` (nothing bound),
+`TAILNET-ONLY` (bound only on tailnet addresses while the agent is armed, enrolling or
+live, with every inbound allow for the programs limited to tailnet addresses) or `OPEN`
+(anything else), and the number of problems.
+
+### `off` (break-glass)
+
+`hive-desktop.exe off` (the agent's own: ends any session, locks the PC, stores `off`;
+refused outside the PC's own console session, and then the rest still runs), then the
+service set to Disabled and stopped, then any `Hive Desktop net helper (armed)` rule
+removed (a service stopped while armed would otherwise leave it, as a disabled service
+never starts to remove it), then `verify`.
+Undone by `install` and `hive-desktop.exe on` at the PC.
+
+### `uninstall`
+
+Stops the service (the PC locks if a session was live) and deletes it; removes every
+firewall rule for either program, in the `Hive Desktop` group or named `Hive Desktop net
+helper (armed)`, and the Event Log source; deletes the program folder (and
+`C:\Program Files\Hive` if nothing else is in it) and the data folder, after taking it
+back for administrators with `takeown` and `icacls` (administrators may only read
+`secret`). Ends by listing anything left behind, or "Removed: nothing of the Hive Desktop
+is left on this PC."
+
+### Tests
+
+`tests/Test-HiveDesktop.ps1` covers the pure parts: the SID rule, the folder and service
+SDDL and the check of the service's rules, the settings check against the agent's own
+broken cases, the settings JSON, key generation, the program folder's rules, the tailnet
+range, the door verdict and the armed rule check. `tests/test_windows_deploy.py` also checks that the folder SDDL
+and paths are `acl.rs`'s and `paths.rs`'s (the net helper's too, once `paths.rs` names it), and that `identity.pub` is the public half of
+`identity.key`. `supervisor/src/files.rs` checks that the agent reads the shipped
+settings once `owner_sid` is in. Nothing here has run on Windows yet; the open checks are
+listed at the end of `docs/desktop/install.md`.
+
