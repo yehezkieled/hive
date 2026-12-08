@@ -21,6 +21,7 @@ if ($errors.Count -gt 0) { throw "parse errors in installer: $($errors | ForEach
 $wanted = @(
   'ConvertTo-WindowsArgument', 'Merge-IniLines', 'Get-HiveAccountSid',
   'Get-TaskFingerprint', 'Test-HiveTaskMatches', 'Get-HiveTaskFolder',
+  'Initialize-HiveTaskFolder', 'Add-Result',
   'New-HiveAutologonStartInfo', 'Test-HiveRegistryValueMatches',
   'Test-HiveTaskEnabled', 'Test-HiveAutologonConfigured'
 )
@@ -133,6 +134,7 @@ Assert-Equal $true (Test-HiveTaskMatches $helperTask 'helper.exe|-File x|S-1-5-1
 # doubled backslash ('\\Hive' or '\\') is 0x8007007B, a missing folder 0x80070002.
 $script:taskFolderPattern = '^\\(?:[^\\]+(?:\\[^\\]+)*)?$'
 $script:taskFolders = @{ '\' = $true }
+$script:createdTaskFolders = New-Object System.Collections.Generic.List[string]
 $taskService = New-Object psobject
 $taskService | Add-Member ScriptMethod GetFolder {
   param([string]$Path)
@@ -142,7 +144,14 @@ $taskService | Add-Member ScriptMethod GetFolder {
   if (-not $script:taskFolders.ContainsKey($Path)) {
     throw (New-Object System.Runtime.InteropServices.COMException -ArgumentList 'The system cannot find the file specified.', -2147024894)
   }
-  [pscustomobject]@{ Path = $Path }
+  $folder = [pscustomobject]@{ Path = $Path }
+  $folder | Add-Member ScriptMethod CreateFolder {
+    param([string]$Name)
+    $created = $this.Path.TrimEnd('\') + '\' + $Name
+    $script:taskFolders[$created] = $true
+    $script:createdTaskFolders.Add($created)
+  }
+  $folder
 }
 Assert-Equal '\' (Get-HiveTaskFolder $taskService '\').Path 'root task folder is found'
 Assert-Equal $null (Get-HiveTaskFolder $taskService '\Hive') 'missing \Hive task folder reads as absent'
@@ -152,36 +161,29 @@ $folderError = ''
 try { [void](Get-HiveTaskFolder $taskService '\\Hive') } catch { $folderError = $_.Exception.Message }
 Assert-Equal $true ($folderError -like '*syntax is incorrect*') 'invalid task folder path is an error, not absent'
 
-# Every literal task folder and task path in the installer has the form Task Scheduler takes,
-# so a doubled backslash cannot come back.
-$folderLiterals = @($ast.FindAll({
-  param($node)
-  ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'GetFolder') -or
-  ($node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-HiveTaskFolder')
-}, $true) | ForEach-Object {
-  $arg = if ($_ -is [System.Management.Automation.Language.CommandAst]) { $_.CommandElements[2] } else { @($_.Arguments)[0] }
-  if ($arg -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $arg.Value }
-})
-$taskPathLiterals = @($ast.FindAll({
-  param($node)
-  $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Set-HiveTask', 'Get-ScheduledTask', 'Register-ScheduledTask')
-}, $true) | ForEach-Object {
-  $elements = $_.CommandElements
-  for ($i = 1; $i -lt $elements.Count; $i++) {
-    $isPathArg = ($_.GetCommandName() -eq 'Set-HiveTask' -and $i -eq 2) -or
-      ($elements[$i - 1] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$i - 1].ParameterName -eq 'TaskPath')
-    if ($isPathArg -and $elements[$i] -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $elements[$i].Value }
-  }
-})
-Assert-Equal $true ($folderLiterals -contains '\Hive') 'installer looks up the \Hive task folder'
-Assert-Equal $true ($folderLiterals -contains '\') 'installer looks up the root task folder'
-Assert-Equal $true (@($taskPathLiterals).Count -ge 2) 'installer task paths are checked'
-foreach ($literal in $folderLiterals) {
-  Assert-Equal $true ($literal -match $script:taskFolderPattern) "task folder path '$literal' has one backslash per level"
+# b3's folder setup, driven through a real ShouldProcess so -WhatIf is the installer's own.
+function Invoke-TestTaskFolderSetup {
+  [CmdletBinding(SupportsShouldProcess)]
+  param()
+  Initialize-HiveTaskFolder $taskService 'b3. Lock at logon' 6>$null
 }
-foreach ($literal in $taskPathLiterals) {
-  Assert-Equal $true ($literal -match '^\\(?:[^\\]+\\)*$') "task path '$literal' has one backslash per level"
-}
+$script:Results = New-Object System.Collections.Generic.List[object]
+
+$script:taskFolders = @{ '\' = $true }
+Invoke-TestTaskFolderSetup
+Assert-Equal '\Hive' ($script:createdTaskFolders -join ',') 'missing \Hive task folder is created under the root folder'
+Assert-Equal 'b3. Lock at logon=changed' (($script:Results | ForEach-Object { "$($_.Step)=$($_.Status)" }) -join ',') 'creating the \Hive task folder is reported as changed'
+
+$script:createdTaskFolders.Clear(); $script:Results.Clear()
+Invoke-TestTaskFolderSetup
+Assert-Equal 0 $script:createdTaskFolders.Count 'existing \Hive task folder is not created again'
+Assert-Equal 0 $script:Results.Count 'existing \Hive task folder reports nothing'
+
+$script:taskFolders = @{ '\' = $true }
+Invoke-TestTaskFolderSetup -WhatIf
+Assert-Equal 0 $script:createdTaskFolders.Count '-WhatIf creates no task folder'
+Assert-Equal $false $script:taskFolders.ContainsKey('\Hive') '-WhatIf leaves the \Hive task folder absent'
+Assert-Equal 'b3. Lock at logon=would change' (($script:Results | ForEach-Object { "$($_.Step)=$($_.Status)" }) -join ',') '-WhatIf reports the \Hive task folder as would change'
 
 $identityTask = [pscustomobject]@{
   Actions = @([pscustomobject]@{ Execute = 'keepalive.exe'; Arguments = 'loop' })

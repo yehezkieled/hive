@@ -185,6 +185,16 @@ function Get-HiveTaskFolder($Service, [string]$Path) {
   return $null
 }
 
+function Initialize-HiveTaskFolder($Service, [string]$Step) {
+  if (Get-HiveTaskFolder $Service '\Hive') { return }
+  if ($PSCmdlet.ShouldProcess('\Hive', 'create Task Scheduler folder')) {
+    [void]$Service.GetFolder('\').CreateFolder('Hive')
+    Add-Result $Step 'changed' "created Task Scheduler folder '\Hive'"
+  } else {
+    Add-Result $Step 'would change' "create Task Scheduler folder '\Hive'"
+  }
+}
+
 function Set-HiveTask([string]$Step, [string]$Path, [string]$Name, $Action, $Trigger, $Principal, $Settings, [string]$Expected) {
   $existing = Get-ScheduledTask -TaskPath $Path -TaskName $Name -ErrorAction SilentlyContinue
   if (Test-HiveTaskMatches $existing $Expected) {
@@ -464,14 +474,7 @@ Invoke-Step 'a. Tailscale unattended' {
   Invoke-Step 'b3. Lock at logon' {
     $svc = New-Object -ComObject 'Schedule.Service'
     $svc.Connect()
-    if (-not (Get-HiveTaskFolder $svc '\Hive')) {
-      if ($PSCmdlet.ShouldProcess('\Hive', 'create Task Scheduler folder')) {
-        [void]$svc.GetFolder('\').CreateFolder('Hive')
-        Add-Result 'b3. Lock at logon' 'changed' "created Task Scheduler folder '\Hive'"
-      } else {
-        Add-Result 'b3. Lock at logon' 'would change' "create Task Scheduler folder '\Hive'"
-      }
-    }
+    Initialize-HiveTaskFolder $svc 'b3. Lock at logon'
     $rundll = Join-Path $system32 'rundll32.exe'
     $action = New-ScheduledTaskAction -Execute $rundll -Argument 'user32.dll,LockWorkStation'
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $windowsUser
