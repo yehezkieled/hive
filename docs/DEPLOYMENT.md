@@ -1495,7 +1495,7 @@ must prove the pairing key before anything else is read (see [desktop.md](deskto
 | `HIVE_GATEWAY_HERDR` | `herdr` on `PATH`, else `~/.local/bin/herdr` (Wake firstmate and Restart session release a stale `claude` report on firstmate's one herdr pane with it; the Terminal page reads and types into that pane with it) |
 | `HIVE_GATEWAY_TERMINAL` | on (`off` removes the Terminal page's terminal, its websocket and `/vendor/`; the page then says it is switched off) |
 | `HIVE_GATEWAY_DESKTOP` | off (`on` turns on the Desktop page, `POST /act/desktop`, `/machine/desktop/ws` and the agent's link `/machine/desktop/agent`; [desktop.md](desktop.md)) |
-| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop` (the desktop agent's data folder, read only: `public/status.json`, `public/identity.pub`, and `pairing/pairing.key`, the 32 raw bytes the agent's link proves itself with) |
+| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop` (the desktop agent's data folder, read only: `public/status.json`, `public/identity.pub`, and `pairing/pairing.key`, the key the agent's link proves itself with) |
 | `HIVE_GATEWAY_DESKTOP_SC` | `sc.exe` on `PATH`, else `/mnt/c/Windows/System32/sc.exe` (reads the `HiveDesktop` service and sends it the arm code `200`; `off`, or a host without it, never arms the agent) |
 | `HIVE_GATEWAY_DESKTOP_AUTH` | unset (`dev-none` skips the passkey for a throwaway desk on its own port; the desk on `8480` refuses to start with it) |
 | `HIVE_GATEWAY_LAVISH_STATE` | `~/.lavish-axi/state.json` (Lavish session state for the Review pages list, read only; `off` hides the list) |
