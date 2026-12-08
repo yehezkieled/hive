@@ -97,7 +97,8 @@ a financial guard that the PC enforces.
 - **It is built now, and switched on in steps.** Its code and its tests do not wait for
   the lanes still in progress. Nothing of it runs on the real PC before the captain's own
   path is proven there, the channel is off as installed, and the ceiling is raised at
-  the PC one tier at a time as each tier's scripts pass.
+  the PC one tier at a time as each tier's scripts pass. The first crew code waits for
+  one thing only: his answer to the open decision below on hand-over.
 
 ## Consequences
 
@@ -128,6 +129,12 @@ a financial guard that the PC enforces.
 - **A SYSTEM process now reads more of what the user's programs supply** (window titles,
   program names, field types) to sense the screen. That is new attack surface next to
   SYSTEM rights and gets its own review.
+- **One decision is open and comes first.** "Never touch my financials" is not fully met
+  with hand-over allowed at any tier, the installed setting: a browser the crew starts at
+  tier 4 can run a page before the guard trips, and in hand-over nobody is watching. The
+  recommendation is hand-over for one-app grants only, with money kept off this PC. The
+  installed setting stays as it is until he answers, and nothing of the crew channel is
+  built until he has.
 - **He has choices to answer**, listed with a recommendation in
   [`financial-guard.md`, section 11](../desktop/financial-guard.md#11-choices-and-a-recommendation):
   keep saved cards and bank sign-ins off this PC; no browser of his for the crew, ever;

@@ -568,33 +568,78 @@
       "card": true
     },
     {
+      "name": "a first digit no card network is known to use",
+      "text": "7242 4242 4242 4245",
+      "card": true
+    },
+    {
+      "name": "after a plus sign, as a phone number is written",
+      "text": "+62 812-3456-7899",
+      "card": true
+    },
+    {
+      "name": "cut by a line break",
+      "text": "4242 4242\n4242 4242",
+      "card": true
+    },
+    {
+      "name": "cut by a carriage return and a line break",
+      "text": "4242 4242\r\n4242 4242",
+      "card": true
+    },
+    {
+      "name": "two spaces between the groups",
+      "text": "4242  4242  4242  4242",
+      "card": true
+    },
+    {
+      "name": "tabs between the groups",
+      "text": "4242\t4242\t4242\t4242",
+      "card": true
+    },
+    {
+      "name": "no-break spaces between the groups",
+      "text": "4242 4242 4242 4242",
+      "card": true
+    },
+    {
+      "name": "full stops between the groups",
+      "text": "4242.4242.4242.4242",
+      "card": true
+    },
+    {
+      "name": "a full stop and a space between the groups",
+      "text": "4242. 4242. 4242. 4242",
+      "card": true
+    },
+    {
       "name": "sixteen digits that fail the Luhn check",
       "text": "4242 4242 4242 4241",
       "card": false
     },
     {
-      "name": "a time in milliseconds",
+      "name": "a time in milliseconds that fails the Luhn check",
       "text": "1796600000000",
       "card": false
     },
     {
-      "name": "a phone number",
+      "name": "a phone number that fails the Luhn check",
       "text": "+62 812-3456-7890",
-      "card": false
-    },
-    {
-      "name": "a card number cut by a line break",
-      "text": "4242 4242\n4242 4242",
-      "card": false
-    },
-    {
-      "name": "two spaces between the groups",
-      "text": "4242  4242  4242  4242",
       "card": false
     },
     {
       "name": "a longer number that only contains one",
       "text": "94242424242424242",
+      "card": false
+    },
+    {
+      "name": "a hyphen with spaces round it",
+      "text": "4242 - 4242 - 4242 - 4242",
+      "card": false
+    },
+    {
+      "name": "slashes between the groups",
+      "text": "4242/4242/4242/4242",
       "card": false
     },
     {

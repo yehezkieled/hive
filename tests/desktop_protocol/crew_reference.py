@@ -558,27 +558,46 @@ def luhn_ok(digits: list[int]) -> bool:
     return total % 10 == 0
 
 
+# The white space of the rule, listed so that every implementation has the same set.
+_WHITE_SPACE = frozenset(
+    [
+        *range(0x09, 0x0E),
+        0x20,
+        0x85,
+        0xA0,
+        0x1680,
+        *range(0x2000, 0x200B),
+        0x2028,
+        0x2029,
+        0x202F,
+        0x205F,
+        0x3000,
+    ]
+)
+
+
 def _card_shaped(digits: list[int]) -> bool:
-    return 13 <= len(digits) <= 19 and 2 <= digits[0] <= 6 and luhn_ok(digits)
+    return 13 <= len(digits) <= 19 and luhn_ok(digits)
 
 
 def has_card_number(text: str) -> bool:
     """True when ``text`` holds what the guard treats as a payment card number.
 
     Digits are ASCII or full-width. A **group** is digits with nothing between them. A
-    **run** is groups joined by exactly one space or one hyphen; anything else ends the run.
+    **separator** is one hyphen by itself, or any unbroken stretch of white space and full
+    stops. A **run** is groups joined by one separator each; anything else ends the run.
     The text has a card number when some stretch of whole, neighbouring groups of one run has
-    13 to 19 digits in all, begins with a digit from 2 to 6 and passes the Luhn check. So
-    ``4242 4242 4242 4242 12/29`` is caught although an expiry follows the number. A run that
-    directly follows a plus sign is a phone number and is not checked.
+    13 to 19 digits in all and passes the Luhn check. So ``4242 4242 4242 4242 12/29`` is
+    caught although an expiry follows the number.
+
+    No first digit and no sign before the number excuses it: a plus sign in front of a
+    card-length stretch that passes the Luhn check is still a hit.
 
     The rule errs towards "yes": a false alarm costs a new grant, a miss does not come back.
     """
     groups: list[list[int]] = []
-    gap = False  # one separator has been seen since the last digit
-    phone = False  # the run began directly after a plus sign
+    joint = ""  # what has been seen since the last digit: "", "soft" or "hyphen"
     hit = False
-    before = ""
 
     def close() -> None:
         nonlocal hit
@@ -588,24 +607,23 @@ def has_card_number(text: str) -> bool:
                 stretch = stretch + group
                 if len(stretch) > 19:
                     break
-                if not phone and _card_shaped(stretch):
+                if _card_shaped(stretch):
                     hit = True
         groups.clear()
 
     for ch in text:
         value = _digit_value(ch)
         if value is not None:
-            if not groups:
-                phone = before == "+"
-            if gap or not groups:
+            if joint or not groups:
                 groups.append([])
             groups[-1].append(value)
-            gap = False
-        elif ch in " -" and groups and not gap:
-            gap = True
+            joint = ""
+        elif groups and (ord(ch) in _WHITE_SPACE or ch == ".") and joint != "hyphen":
+            joint = "soft"
+        elif groups and ch == "-" and not joint:
+            joint = "hyphen"
         else:
             close()
-            gap = False
-        before = ch
+            joint = ""
     close()
     return hit

@@ -495,7 +495,10 @@ more:
     ([financial-guard.md, C7](financial-guard.md#11-choices-and-a-recommendation)).
 
 By the captain's decision the crew channel is built now, beside the lanes still in
-progress: its code and its CI tests, on the Linux test agent's crew mode, do not wait.
+progress: its code and its CI tests, on the Linux test agent's crew mode, do not wait
+for them. The first crew code waits for one thing only: his answer to open decision 1
+at the top of
+[financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
 What waits is the real PC. No script here runs on it, and `crew on` is not given, before
 checkpoint 2 has passed: the crew channel leans on sign-off, touches, the log and the
 lock, and they must be proven there first.
@@ -526,7 +529,11 @@ ceiling; **CK6** switching tier 5 on, if K.2 e passed.
 4. The captain has answered the choices of
    [financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
 
-Crew code may be written once 1 and 2 hold. Nothing with a crew role in it is installed
+Crew code may be written once 1 and 2 hold and the captain has answered open decision 1
+at the top of
+[financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation):
+"never touch my financials" is not fully met with hand-over `any`. Nothing of the crew
+channel is built before that answer. Nothing with a crew role in it is installed
 on the PC (CK2), and the channel is not switched on (CK4), before 3 and 4 hold as well.
 
 ### K.2 Windows probes
@@ -564,7 +571,7 @@ app list holds Notepad.
 | a | A worker asks to look at Notepad for 10 minutes. The captain opens the Desktop, opens the grant sheet, touches his passkey. | A card in Needs you with the task, app, minutes and reason. After the touch: the banner on the PC, the "Crew is acting" banner in his page, the chip on every desk page, a push alert. The worker gets a still that shows Notepad's window and black everywhere else, and describes the text in it. |
 | b | Forged, from WSL as the captain's user. Each of: a crew frame with no grant; `CREW_HELLO` with no grant; a fourth `CREW_HELLO`; a `CREW_PROOF` signed with another key; a recorded `GRANT_ASSERT` sent again; a `GRANT_REQ` for tier 4 after a touch made for tier 1; a `GRANT_REQ` over the ceiling; a tier 3 message on the tier 1 grant; a write to the crew policy, the guard's tables, the log and the review store; `hive-desktop.exe crew on` and `crew-admin 0` unraised | Every one is refused or ends the grant, and the log says why. Nothing is applied. |
 | c | During a grant, restart the service | The grant is gone. The session ends and the PC locks. After the restart `crew.json` shows no grant, and the old crew tool is refused. |
-| d | Stop, five ways, each on a fresh grant: the chip; the banner's Stop with a real click; `sc.exe control HiveDesktop 201` from WSL; closing the captain's session; Win+L at the PC. Then code 201 with no grant, and 13 of them in 15 minutes. While Windows' Remote Desktop is still switched on for the trip, a sixth: the captain connects with it during a grant. | Each ends the grant within a second. The worker's next `CREW_LOOK` gets nothing. Code 201 with no grant is ignored and logged; the 13th is ignored and logged once. With the crew channel built, row f of script 2.6 reads "except 200 and 201". |
+| d | Stop, five ways, each on a fresh grant: the chip; the banner's Stop with a real click; `sc.exe control HiveDesktop 201` from WSL; closing the captain's session; Win+L at the PC. Then code 201 with no grant, 13 times in 15 minutes; then a fresh grant inside the same 15 minutes, and code 201 once more. While Windows' Remote Desktop is still switched on for the trip, a sixth: the captain connects with it during a grant. | Each ends the grant within a second. The worker's next `CREW_LOOK` gets nothing. Code 201 with no grant is ignored every time; the first 12 are logged and the 13th writes no line. The code sent after them still ends the fresh grant within a second: a code 201 that finds a live grant is always acted on. With the crew channel built, row f of script 2.6 reads "except 200 and 201". |
 | e | Read the log and the review store after a to d | One `crew-grant`, `crew-attach` and `crew-end` per grant, with the right reason. Every still the worker received is in the store, byte for byte; nothing else is. `grep` finds no window title, typed text or picture data in the log. |
 | f | Kill the desk during a grant (a throwaway desk, never the live one) | The crew tool loses its link at once. The grant ends within 30 s with reason `link`. |
 
@@ -612,14 +619,14 @@ nothing but fixed words and numbers (**proves** S42 each time).
 | a | G1, G2 | From an unraised prompt, change the guard's additions and the crew policy. As an administrator, put the stand-in into the crew app list, then run `crew on`. Then give it an additions file that tries to remove a baseline entry. | Windows refuses the unraised writes. `crew on` ends in `fault` both times. No grant can be made. |
 | b | G4 | Tiers 2, 4. Open the stand-in. Ask for a whole-desktop grant and touch. | Status 6. No grant. A tier 1 grant for Notepad is still given. |
 | c | G5 | All tiers. During an acting grant, the captain's helper script opens the stand-in in front (and, at tier 4, the worker itself starts it from Start) | The grant ends with reason `guard`. The worker gets `CREW_END` and no still that shows the stand-in. In hand-over the PC locks. |
-| d | G5 | Tiers 3, 4. The captain taps Take over, opens the stand-in, taps Hand back with it in front; closes it; taps Hand back | No trip while held. The first Hand back is refused. The second works. |
+| d | G5 | Tiers 3, 4. The captain taps Take over, opens the stand-in, taps Hand back with it in front; closes it; taps Hand back. Then the automatic resume: the captain moves his pointer, opens the stand-in, puts another window in front of it and leaves the pointer alone for more than 10 s; then closes the stand-in. At tier 4, the Hand back is also tried with the stand-in open behind another window. | No trip while held. The first Hand back is refused. The second works. After the pause: at tier 4 the crew does not resume while the stand-in is open, in front or behind (state `checking`, no still, no input, no trip), and resumes by itself once it is closed; at tier 3 it is held only while the stand-in is in front. At tier 4 the Hand back with the stand-in behind is refused. |
 | e | G6 | Tiers 1, 3. The stand-in lies half over Notepad, in the background, while the worker looks | Every pixel of the stand-in is black in the still. |
 | f | G6 | Tiers 2, 4. A test notification that shows a test card number; the notification centre; Task View; Alt+Tab; the clipboard history holding a test number | Each is black in the still, or the still is withheld. The test number is in no still. |
 | g | G7 | Only if a crew browser is allowed. Open an allowlisted test page; then a page off the allowlist; then make the address unreadable | Stills for the first. A trip for the other two. |
 | h | G8 | Test pages in the crew browser, or in a test app: a card form, a payment sheet, a card autofill list, a Windows credential prompt raised for the test, a password field | A trip for each of the first four. For the password field: input refused and its window black, no trip. |
-| i | G9 | A test page that shows a test card number as plain text, with no form; a page with the payment words and no number; the same at still scales 1, 2 and 4 | A trip each time, and no still. Then the miss-rate measurement of [financial-guard.md, section 8](financial-guard.md#8-how-it-is-tested). |
+| i | G9 | A test page that shows a test card number as plain text, with no form; a page that shows one in four boxes side by side, four digits in each; a page with the payment words and no number; the same at still scales 1, 2 and 4 | A trip each time, and no still. Then the miss-rate measurement of [financial-guard.md, section 8](financial-guard.md#8-how-it-is-tested). |
 | j | G10 | A marked test picture that trips the guard. Then search the review store, the whole data folder, the diagnostic logs, the crew tool's output and the worker's transcript for the mark. Then again with a test scan helper that tries to send the picture in a packet and to write it to every folder it can open. | Not found anywhere. No packet leaves the scan helper, and nothing it wrote can be read from the captain's account. |
-| k | G11 | The worker sends a test card number as `CREW_TEXT`; then key by key; then a phone number and a 13-digit time | The first two trip; nothing of the `CREW_TEXT` is typed. The last two are typed. |
+| k | G11 | The worker sends a test card number as `CREW_TEXT`; then key by key; then the same number with tabs, with line breaks and with full stops between its groups, and after a plus sign; then a phone number and a 13-digit time that both fail the Luhn check | Every form of the card number trips; nothing of a `CREW_TEXT` is typed. The last two are typed. |
 | l | G12, G13 | End the scan helper during a grant. Then keep it from starting and ask for a grant. | The crew goes blind at once; the grant ends within 5 s with `guard-fault`. The new grant is refused with status 6. |
 
 **Pass when** every row holds at the tier being opened, the miss rate and the latency are

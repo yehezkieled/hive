@@ -326,7 +326,7 @@ grant exists, and once with state 0 or 7 when none does.
 | 3 | `paused` | The captain, or a person at the PC, has the pointer |
 | 4 | `held` | The captain took over |
 | 5 | `secure` | A secure screen is showing |
-| 6 | `checking` | The financial guard is holding the crew: it cannot decide yet, or a money surface is in front while the crew is not acting |
+| 6 | `checking` | The financial guard is holding the crew: it cannot decide yet, or the resume rule does not hold ([financial-guard.md](financial-guard.md), rule G5) |
 | 7 | `ended` | The grant ended; the reason is in the next field ([8.1](#81-end-reasons)) |
 
 Flags: bit 0 hand-over allowed, bit 1 handed over, bit 2 a crew tool is signed on, bit 3
@@ -339,7 +339,7 @@ counts from this sealed message, never from the picture.
 |---|---|---|
 | 1 | `stop` | Ends the grant, reason 5 |
 | 2 | `take over` | State `held` until verb 3 |
-| 3 | `hand back` | Leaves `held`. Refused while a money surface is in front, or, for a whole-desktop tier under `money_apps = refuse`, open. |
+| 3 | `hand back` | Leaves `held`. Refused while the resume rule does not hold ([financial-guard.md](financial-guard.md), rule G5). |
 | 4 | `leave` | Hand-over ([9.2](#92-hand-over)). Honoured only when the grant's flags allow it. |
 | 5 | `off` | Ends any grant and turns the channel `off` |
 
@@ -370,8 +370,8 @@ On `GRANT_ASSERT`:
 6. **The passkey check** against the body it kept. The client cannot change the body
    after the challenge. A failure is status 5 and one failed touch.
 7. Steps 1, 3 and 4 again, since the desktop may have changed during the touch.
-8. It makes the grant: a 16-byte random grant id; the grant's end is now plus the
-   minutes. It starts the scan helper, has the session helper start the crew helper and
+8. It makes the grant: a 16-byte random grant id; the grant's end is the instant the
+   touch was verified at step 6 plus the minutes. It starts the scan helper, has the session helper start the crew helper and
    draw the banner; writes `crew-grant`; updates `crew.json`; has the net helper `poke`
    the desk; answers `GRANT_RESULT` 1.
 
@@ -379,6 +379,12 @@ A grant touch is a verified touch like any other
 ([protocol.md, 4.3](protocol.md#43-timers)): it sets the session's end to 60 minutes from
 the touch and starts a secure window. The secure window is the captain's alone. Crew
 input is closed on every secure screen, whatever the window says.
+
+The grant's end and the session's new end are counted from the same instant, and no
+grant is longer than 60 minutes, so **the grant's end is never later than the session's
+end**. When the two fall on the same instant the grant ends first, with reason 2 `time`.
+A handed-over session then ends with reason 11 `crew-end` ([9.2](#92-hand-over)); a
+session that is not handed over ends with its own reason 2.
 
 `vectors/crew-v1.json` has a whole grant (`grant`), bodies that must be refused with
 their words (`refused_grant_bodies`) and sound passkey answers that were made for
@@ -673,7 +679,13 @@ a new request and a new touch.
 nothing to parse and nothing to forge. In any state with a live grant it ends that grant
 with reason 5; with no grant it is ignored and logged. It cannot arm, start, grant or
 turn anything on. Anything running as the captain can send it, the crew included: it can
-only close. At most 12 in 15 minutes are acted on, as for arms.
+only close.
+
+A code 201 that finds a live grant is **always acted on**. No count and no limit applies
+to it: unlike an arm it opens nothing, so a limit would protect nothing and would let a
+program running as the captain use up his Stop. The only bound is on the log: at most 12
+`control-ignored` lines in 15 minutes are written for codes that found no grant, and
+further ones are ignored without a line.
 
 Stopping needs no passkey for the reason the raised-console `off` needs none
 ([threat-model.md](threat-model.md), S13): it can only close.
@@ -691,12 +703,12 @@ The default. The captain stays connected and sees the same desktop in his own pi
 
 | Question | Answer |
 |---|---|
-| Who has the pointer? | The captain, always. Any accepted input of his, from the iPad or at the PC, puts the grant in `paused` at once and for 10 s after his last input. |
+| Who has the pointer? | The captain, always. Any accepted input of his, from the iPad or at the PC, puts the grant in `paused` at once and for 10 s after his last input. It then becomes `acting` again only if the resume rule holds ([financial-guard.md](financial-guard.md), rule G5). |
 | What does the crew get while paused or held? | Nothing: no stills, no input. It is blind and still, so it never watches him type. |
 | How does he take over for longer? | **Take over** (`CREW_CTL` verb 2) holds the crew until **Hand back** (verb 3) |
 | How does the supervisor know his input? | His input from the iPad arrives through the supervisor itself. Input at the PC is seen by the session helper as input that no program injected `[UNSURE]`. |
 | An admin prompt or the lock screen appears | State `secure`: the crew is blind and still. The captain answers it or not, as today, inside his own secure window. The crew can never use that window: its input is injected by a process Windows keeps off secure screens. |
-| A money surface appears | While the crew is `acting`: a trip, the grant ends. While the crew is paused or held: the crew stays held (`checking`) until it is gone. So the captain can take over, do something of his own, close it and hand back. ([financial-guard.md](financial-guard.md), rule G5) |
+| A money surface appears | While the crew is `acting`: a trip, the grant ends. While the crew is not acting: no trip, and the crew stays blind and still (`checking`, or `held` after a take-over) until the resume rule of [financial-guard.md](financial-guard.md), rule G5, holds: nothing of money in front and, at a whole-desktop tier, no money app open at all. The rule is the same for the automatic resume after a pause, for Hand back and for every other way back to `acting`. So the captain can take over, do something of his own, close it and hand back. |
 | Whose input counts for the session's idle timer? | Only the captain's. Crew actions do not keep his session alive. |
 
 Leaving `paused`, `held`, `secure` or `checking` for `acting` adds 1 to the crew gen, so
@@ -956,7 +968,8 @@ desk, the page or the crew.
 | The guard's waits: the front window's fields; the scan helper's answer; looking at the front window again | 200 ms, then unknown; 2 s, then unknown; every 100 ms | Session helper; supervisor; session helper |
 | Window rectangles sent with a picture to be read | 64; a picture with more is withheld | Both |
 | Unreadable crew frames | 16 per grant | Supervisor |
-| Stop codes acted on | 12 per 15 minutes | Supervisor |
+| Stop code 201 with a live grant | Always acted on; no limit | Supervisor |
+| Log lines for stop codes that found no grant | 12 per 15 minutes | Supervisor |
 | Permit | One at a time; one use; 10 minutes; console answer 2 minutes | Supervisor |
 | Crew frame | 12,288 bytes | Both |
 | Still piece; still | 12,000 bytes; 8 MiB | Both |
@@ -1065,9 +1078,12 @@ recognised text in a bounded slot.
 The session helper and the scan helper share no pipe, for the reasons the two helpers of
 the captain's path share none ([protocol.md, 10.4](protocol.md#104-pipes)): the scan
 helper starts in the middle of a session, and a SYSTEM helper should not read what an
-untrusted one wrote. The supervisor checks every length of `FOUND`, applies the
-card-number rule and the payment-word rule to the text
-([financial-guard.md](financial-guard.md), rule G9), destroys the text and the pixels it
+untrusted one wrote. The supervisor checks every length of `FOUND`. It then joins the
+findings that lie on the same line into one text, by their rectangles, from left to
+right, with one space between them, and applies the card-number rule to each line's
+text, so that a card number drawn in four boxes or read as four words is one number;
+"on the same line" is defined in [financial-guard.md](financial-guard.md), rule G9. It
+applies the payment-word rule to the findings, destroys the text and the pixels it
 passed on, and writes its own `SCAN_VERDICT`. No answer within 2 s is the verdict
 unknown.
 
@@ -1096,6 +1112,16 @@ unknown.
   [financial-guard.md](financial-guard.md), needs the security lane's review.
 
 ## 15. Open points
+
+**Open decision 1, for the captain, before any crew code is written.** "Never touch my
+financials" is not fully met with hand-over `any`, the installed setting. At tier 4 the
+crew can start a browser of his, and the page it opens can load and run, signed in as
+him, before the guard trips ([financial-guard.md](financial-guard.md#r4-tier-4-the-whole-desktop), R4); in hand-over nobody is watching when that happens
+([R6](financial-guard.md#r6-hand-over)). Recommended: hand-over for one-app tiers only ([C5b](financial-guard.md#11-choices-and-a-recommendation), `handover = one-app`), together
+with keeping money off this PC (C1). The installed setting stays `any` and the ceiling
+stays 4 until he answers: it is his call. Nothing of the crew channel is built until he
+has answered it. The channel does not wait for the earlier checkpoints; its first code
+waits for this one answer.
 
 Nothing in this document has run on Windows. Each row is `[UNSURE]` until its test is
 done. The tests marked "probe" read and change nothing on the PC beyond their own

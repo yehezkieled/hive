@@ -455,8 +455,12 @@ def test_card_number_rule(vectors: dict) -> None:
     assert crew.luhn_ok([int(c) for c in "422222222222"])
     assert not crew.has_card_number("422222222222")  # 12 is too short to be one
     assert crew.luhn_ok([int(c) for c in "7242424242424245"])
-    assert not crew.has_card_number("7242 4242 4242 4245")  # passes Luhn, but begins with 7
-    assert crew.has_card_number("62 812-3456-7899")  # card-shaped when nothing says otherwise
-    assert not crew.has_card_number("+62 812-3456-7899")  # a phone number, by its plus sign
+    assert crew.has_card_number("7242 4242 4242 4245")  # no first digit excuses it
+    assert crew.has_card_number("62 812-3456-7899")
+    assert crew.has_card_number("+62 812-3456-7899")  # nor does a plus sign
+    assert crew.has_card_number("4242\t4242\u00a04242 . \n4242")  # mixed white space and stops
+    assert crew.has_card_number("4242\u30004242\u20094242\u202f4242")  # other spaces
+    assert not crew.has_card_number("4242--4242--4242--4242")  # one hyphen joins, two do not
+    assert not crew.has_card_number("4242- 4242- 4242- 4242")
     assert crew.has_card_number("card: 4242 4242 4242 4242.")
     assert crew.has_card_number("4242 4242 4242 4242 4242 4242 4242 4242")  # two in one run

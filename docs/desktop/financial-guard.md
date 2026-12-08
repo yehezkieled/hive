@@ -141,15 +141,33 @@ While the grant is `acting`:
   trip;
 - at tiers 2 and 4 under `money_apps = refuse`, a money app opening any window is a trip.
 
-While the grant is `paused`, `held` or `secure` the crew is blind and still, so there is
-nothing to trip: the guard goes on sensing, and the crew cannot become `acting` again
-while a money surface is in front (state `checking`). This is how the captain can take
-over, use his own browser, close it and hand back.
+While the grant is `waiting`, `paused`, `held`, `secure` or `checking` the crew is blind
+and still, so there is nothing to trip: the guard goes on sensing.
+
+**The resume rule.** There is one condition for a grant to become `acting`, and it is the
+same for every way in: from `waiting` when the crew tool signs on; from `paused` when the
+10 s after the last input of the captain or of a person at the PC have run out; from
+`held` on Hand back (`CREW_CTL` verb 3); from `secure` when the secure screen has gone;
+and from `checking`. The grant becomes `acting` only while all of these hold:
+
+- no money surface is the front window or has the keyboard;
+- at tiers 2 and 4 under `money_apps = refuse`, no money app has any window, in front or
+  behind;
+- the guard can decide (G12).
+
+This is G4's condition kept for the whole life of the grant, not only at the touch.
+Where it does not hold, a Hand back is refused and the grant stays `held`. Every other
+way in leads to `checking` instead, and from there the grant becomes `acting` by itself
+once the rule holds. A money app that is open behind another window holds a
+whole-desktop crew in `checking` for as long as it stays open; that is a decision, not
+"unknown", and does not start G12's 5 s. This is how the captain can take over, use his
+own browser, close it and hand back.
 
 - **Enforced by:** the session helper senses (on Windows' front-window event and by
   looking again every 100 ms); the supervisor closes the gate and ends the grant.
 - **Cannot decide:** rule G12.
-- **Proved by:** state-machine unit tests for every state; scripts K.6 c and K.6 d.
+- **Proved by:** state-machine unit tests for every state and every way into `acting`;
+  scripts K.6 c and K.6 d.
 
 ### G6. No money window and no shell surface in a still
 
@@ -210,10 +228,24 @@ As installed there is no crew browser.
 ### G9. Every still is scanned before it leaves
 
 After the masking of G6 and the checks of G7 and G8, the scan helper reads the text in
-the picture. The still is withheld and the grant trips when:
+the picture and reports findings, each a rectangle with the text read in it.
 
-- the card-number rule of [section 5](#5-the-card-number-rule) finds a hit in the text;
-  or
+**Lines.** A card number is often drawn in several boxes, or read as several words. So
+before the card-number rule is applied, the supervisor joins the findings into lines:
+
+- Two findings are **on the same line** when their rectangles overlap from top to
+  bottom by at least half the height of the shorter one. How far apart they are from
+  left to right, and which window each is in, does not matter.
+- A **line** is every finding that can be reached from another through findings on the
+  same line: if A is on the same line as B, and B as C, all three are one line.
+- A line's text is the texts of its findings from left to right by their left edge
+  (the higher top edge first where two are equal, then the order they were reported
+  in), joined with one space.
+
+The still is withheld and the grant trips when:
+
+- the card-number rule of [section 5](#5-the-card-number-rule) finds a hit in the text
+  of any line; or
 - one window holds two or more different entries of the **payment-word table** (a fixed
   list such as "card number", "expiry", "security code", "CVV", "pay now", "checkout",
   in English and Indonesian to begin with).
@@ -223,8 +255,8 @@ the picture. The still is withheld and the grant trips when:
   that verdict alone; the supervisor ends the grant.
 - **Cannot decide:** no answer from the scan helper within 2 s withholds the still and
   counts towards G12. A scan helper that will not start is a guard fault.
-- **Proved by:** the `card_scan` vectors; the miss-rate measurement of
-  [section 8](#8-how-it-is-tested); script K.6 i.
+- **Proved by:** the `card_scan` vectors; supervisor unit tests of the joining into
+  lines; the miss-rate measurement of [section 8](#8-how-it-is-tested); script K.6 i.
 
 ### G10. A blocked picture goes nowhere
 
@@ -251,8 +283,9 @@ worker.
   A hit is a trip; nothing is typed.
 - `CREW_KEY`: the supervisor keeps a **running text** of what the crew's keys would
   type: the digit keys of the top row and the number pad as digits, whatever modifier is
-  held; the space bar and the minus keys as themselves; and one break for any other key,
-  any button press and any `CREW_TEXT`. It keeps the last 64 characters and applies the
+  held; the space bar, Tab, Enter, the full stop keys and the minus keys as a space, a
+  tab, a line break, a full stop and a hyphen; and one break for any other key, any
+  button press and any `CREW_TEXT`. It keeps the last 64 characters and applies the
   same rule after every digit. A hit is a trip. The digits before the one that completed
   the hit have already been typed ([section 10](#10-residual-risk), R3).
 
@@ -327,21 +360,47 @@ has vectors (`card_scan` in [`vectors/crew-v1.json`](vectors/crew-v1.json)).
 
 1. A **digit** is an ASCII digit or a full-width digit (U+FF10 to U+FF19).
 2. A **group** is digits with nothing between them.
-3. A **run** is groups joined by exactly one space or exactly one hyphen. Anything else,
-   including two separators in a row and a line break, ends the run.
-4. A run that directly follows a plus sign is a phone number and is not checked.
+3. A **separator** is one hyphen (U+002D) by itself, or any unbroken stretch of white
+   space and full stops (U+002E), mixed or not. White space is exactly these characters:
+   U+0009 to U+000D (tab, line feed and carriage return among them), U+0020 (space),
+   U+0085, U+00A0 (no-break space), U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+   U+205F and U+3000.
+4. A **run** is groups joined by one separator each. Anything else ends the run: any
+   other character, two hyphens in a row, and a hyphen next to white space or a full
+   stop.
 5. The text holds a card number when some stretch of whole, neighbouring groups of one
-   run has **13 to 19 digits** in all, **begins with a digit from 2 to 6**, and passes
-   the **Luhn check**.
+   run has **13 to 19 digits** in all and passes the **Luhn check**.
 
 Whole groups, so that an expiry or a security code after the number does not hide it:
-`4242 4242 4242 4242 12/29` is a hit. First digit 2 to 6 covers the card networks in
-use `[UNSURE]`: Visa 4, Mastercard 5 and 2, American Express 3, Discover and UnionPay 6;
-it leaves out 13-digit times in milliseconds, which begin with 1.
+`4242 4242 4242 4242 12/29` is a hit.
 
-The rule errs towards yes. One in ten random numbers of the right length passes the Luhn
-check, so a long order number or tracking number will sometimes trip. That costs a new
-grant. A miss does not come back.
+Nothing excuses a stretch that fits rule 5. There is no test of the first digit, so a
+card network that begins its numbers with any digit is covered. There is no exemption
+for phone numbers: an earlier draft skipped a run that followed a plus sign, and once a
+card-length stretch after a plus sign had to be caught as well, nothing useful was left
+of it, so it is removed. `+62 812-3456-7899` is a hit.
+
+The rule errs towards yes, and false alarms are part of it. One in ten random numbers
+of the right length passes the Luhn check, so a long order number, a tracking number, a
+13-digit phone number or a time in milliseconds will sometimes trip. Because white space
+joins groups, a line of small numbers (a table row, a date beside a time) is one run,
+and any stretch of its whole groups that fits rule 5 is a hit; for pictures, G9 joins
+everything on one line of the screen first. That costs a new grant. A miss does not come
+back.
+
+**What the rule still misses.** Stated plainly, and repeated in R2:
+
+- **Digits glued to the number.** Only whole groups are tried, so a card number inside
+  a longer unbroken string of digits is not found: `94242424242424242` is no hit.
+- **Other marks between the groups.** A slash, a comma, an underscore, a colon, a
+  letter, two hyphens in a row, or a hyphen with a space beside it ends the run:
+  `4242/4242/4242/4242` and `4242 - 4242 - 4242 - 4242` are no hits.
+- **Other digits.** Digits of other scripts, and numbers written out as words.
+- **A wrong or missing digit.** A number the scan helper misreads by one digit fails
+  the Luhn check, or is too short, and is no hit.
+- **A number over two lines of a picture**, when the scan helper reports the two parts
+  as findings that are not on the same line (G9), and a number set from top to bottom.
+- **A number typed in pieces** with other keys or clicks in between (G11).
 
 The rule sees text. Whether it sees a card number **in a picture** depends on the scan
 helper reading the digits right (R2).
@@ -477,10 +536,17 @@ Only C1 and C4 reduce R1.
   table is not a money app to the guard. A money site inside another program (a web view
   in a chat app, a store inside a game) is seen only by the picture scan.
 - **The guess.** The picture scan reads text. It can miss small, faint, slanted or
-  unusual digits, a card shown as a picture, a number split over two lines, a QR code
-  for payment, a balance, an account number, or a payment page in a language the
-  payment-word table does not cover. A balance or a transaction list has no card number
-  in it and trips nothing by itself.
+  unusual digits, a card shown as a picture, a QR code for payment, a balance, an
+  account number, or a payment page in a language the payment-word table does not
+  cover. A balance or a transaction list has no card number in it and trips nothing by
+  itself.
+- **The card-number rule.** Even when every digit is read right, the rule of
+  [section 5](#5-the-card-number-rule) does not find: a card number with other digits
+  glued to it; one whose groups are parted by anything but white space, full stops or a
+  single hyphen (a slash, a comma, a hyphen with spaces round it); one in digits of
+  another script or in words; one that the scan helper reports in two parts that are not
+  on the same line, or that is set from top to bottom. One digit read wrong makes the
+  Luhn check fail, and the number is not found.
 - A way of putting something on screen that the window table does not show
   ([section 9](#9-not-verified-on-windows), row h).
 - **Typed numbers.** Rule G11 catches a card number typed plainly, which is what a
@@ -566,8 +632,9 @@ the guard until it is added at the PC. The baseline goes stale without updates.
 
 ### R9. False alarms, and stopping on purpose
 
-The rules err towards yes, so work will sometimes stop for a tracking number or a page
-that mentions checkout. Anything running as him can also make the guard trip on purpose
+The rules err towards yes, so work will sometimes stop for a tracking number, a phone
+number, a row of figures in a table or a page that mentions checkout
+([section 5](#5-the-card-number-rule)). Anything running as him can also make the guard trip on purpose
 by opening a browser. Both only stop the crew.
 
 ### R10. The review store
@@ -623,6 +690,16 @@ every untrusted helper's records are. The rest is for the security lane's review
 
 ## 11. Choices, and a recommendation
 
+**Open decision 1, for the captain, before any crew code is written.** "Never touch my
+financials" is not fully met with hand-over `any`, the installed setting. At tier 4 the
+crew can start a browser of his, and the page it opens can load and run, signed in as
+him, before the guard trips (R4); in hand-over nobody is watching when that happens
+(R6). Recommended: hand-over for one-app tiers only (C5b, `handover = one-app`), together
+with keeping money off this PC (C1). The installed setting stays `any` and the ceiling
+stays 4 until he answers: it is his call. Nothing of the crew channel is built until he
+has answered it. The channel does not wait for the earlier checkpoints; its first code
+waits for this one answer.
+
 | # | Choice | Reduces | Costs |
 |---|---|---|---|
 | C1 | **Keep money off this PC.** Remove saved cards from every browser and store on it; stay signed out of bank and payment sites there, or bank on the phone only; keep the password manager locked while a grant is live. | R1, R2, R4, R5: what is not on the PC cannot be reached by any road | His convenience on this PC |
@@ -668,6 +745,5 @@ document is written.
 | Windows Remote Desktop is switched on, tailnet only, for the trip, with the Windows password as its gate | [ADR 0038](../adr/0038-remote-desktop-door-and-trip-backup.md) in this repository. Not checked on the PC from here. |
 | The net helper's token and its packet filters, which the scan helper's rights are modelled on | [protocol.md, 10.7 and 10.8](protocol.md#108-the-net-helpers-rights). Proposed there and `[UNSURE]` until checkpoint 2. |
 
-Not checked against any source, and marked `[UNSURE]` where used: which first digits the
-card networks use today; how long an unanswered admin prompt stays; every statement
+Not checked against any source, and marked `[UNSURE]` where used: how long an unanswered admin prompt stays; every statement
 about what the session helper can read on this PC.
