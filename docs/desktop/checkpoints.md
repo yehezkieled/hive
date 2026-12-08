@@ -473,3 +473,197 @@ Captain.
 
 **Pass when** the `link-report` line is in the log and the picture is usable. The ladder
 is then retuned from the real figures ([ladder.md, section 9](ladder.md#9-open-points)).
+
+---
+
+## Checkpoint K: the crew channel
+
+The scripts for the crew channel ([crew.md](crew.md)) and its financial guard
+([financial-guard.md](financial-guard.md)). Status: draft, 2026-12-08, written before any
+crew code. The rules at the top of this document hold for every script here, with three
+more:
+
+8. **Never his money.** No script opens a real bank, payment or store page, signs in
+   anywhere or types a real card number. The guard is tested with a stand-in money app,
+   test pages served from loopback and the card networks' published test numbers
+   ([financial-guard.md, section 8](financial-guard.md#8-how-it-is-tested)).
+9. **His own browser stays closed** during every script that holds a grant. Where a
+   script needs a money app or a browser on screen, it uses the stand-in or a test
+   browser profile on loopback test pages, never a browser he is signed in to.
+10. **One tier at a time.** The ceiling in the crew policy is raised at the PC only
+    after the scripts of the tier below, and K.6 for that tier, have passed
+    ([financial-guard.md, C7](financial-guard.md#11-choices-and-a-recommendation)).
+
+By the captain's decision the crew channel is built now, beside the lanes still in
+progress: its code and its CI tests, on the Linux test agent's crew mode, do not wait.
+What waits is the real PC. No script here runs on it, and `crew on` is not given, before
+checkpoint 2 has passed: the crew channel leans on sign-off, touches, the log and the
+lock, and they must be proven there first.
+
+Captain steps, each needing his go: **CK1** the read-only probes of K.2; **CK2**
+installing the build with the crew roles; **CK3** approving the crew app list and the
+money table; **CK4** `hive-desktop.exe crew on` at the PC; **CK5** each raise of the
+ceiling; **CK6** switching tier 5 on, if K.2 e passed.
+
+| Stage | Builds | Done when |
+|---|---|---|
+| K0 | This specification, the vectors, the threat model's section 9 | K.1 |
+| K1 Look | Grants, the crew link, stills, the guard for stills, the banner, the chip, the review store. Ride-along only. | K.2, K.3, K.6 for tier 1, K.7 |
+| K2 Work in one app | Input, scope, who has the pointer, the crew pointer, the guard for input | K.4, K.6 for tier 3 |
+| K3 Hand-over | Leaving the session with the crew | K.8 |
+| K4 Whole desktop, tier 5 | Tiers 2 and 4; permits | K.9, K.6 for tiers 2 and 4; K.5 |
+
+### K.1 The spec is approved
+
+1. [crew.md](crew.md), [financial-guard.md](financial-guard.md),
+   [threat-model.md, section 9](threat-model.md#9-the-crew-channel) and
+   `vectors/crew-v1.json` are merged.
+2. `uv run pytest tests/desktop_protocol` passes: the vectors are what the reference
+   builds, and `vectors/v1.json` is unchanged.
+3. The security lane has reviewed them, starting from
+   [its list](threat-model.md#95-what-the-review-should-attack), and its findings are
+   closed or accepted in writing.
+4. The captain has answered the choices of
+   [financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
+
+Crew code may be written once 1 and 2 hold. Nothing with a crew role in it is installed
+on the PC (CK2), and the channel is not switched on (CK4), before 3 and 4 hold as well.
+
+### K.2 Windows probes
+
+Captain present (CK1). Each probe is a small unraised test program, or a read-only
+command, run in his session. None installs anything, changes a setting or touches a
+program of his beyond reading what is listed. Each writes its answer to the task's
+evidence folder. They settle the open points of [crew.md, section 15](crew.md#15-open-points)
+and [financial-guard.md, section 9](financial-guard.md#9-not-verified-on-windows).
+
+| # | Probe | Answers |
+|---|---|---|
+| a | An unraised test program injects a click and a key into: an ordinary window; a raised test window; an admin prompt raised for the probe and cancelled by the captain; a window drawn by a raised test process. It also sends Win+R, Win+V and Alt+Tab, and Win+L last. | Whether Windows blocks each. Which shortcuts injected keys can trigger. |
+| b | A test program sets a low-level keyboard and mouse hook; the captain types and moves the mouse at the PC while another test program injects input | Whether real input can be told from injected input |
+| c | A test program lists every top-level window with its program, Store package, class, rectangle and order, with these open: a desktop app, a Store app, a notification pop-up, the notification centre, Task View, the Alt+Tab switcher, a taskbar thumbnail, the clipboard history, Start with search results, a second virtual desktop | Whether each can be seen and told apart; what is on screen but not in the list |
+| d | A test program starts Notepad, a Store app and an editor that hands off to a running copy, each inside a job object, and lists the job's windows | Whether one-app tracking works for each kind |
+| e | With a raised test helper (the captain's go, since it runs raised): read the program and publisher shown by an admin prompt for a known test program; leave one prompt unanswered and time it | Whether tier 5 can check its prompt; what an unanswered prompt does |
+| f | Read, and change nothing: the PC's admin-prompt settings | Whether "not raised" means what the spec assumes |
+| g | From a worker's WSL shell, start a Windows test program that reports its session and desktop, tries to take one picture of the screen and tries to move the pointer by one pixel and back | What a worker can do on the desktop **without** the crew channel ([financial-guard.md, R1](financial-guard.md#r1-the-guard-guards-the-channel-not-the-account)) |
+| h | With a test browser profile and loopback test pages only: read the address and the focused field's properties through the accessibility interface, for each installed browser, on a plain form, a test card form and a password form; read back which machine policies a browser reports as active | Rules G7 and G8: what can be read; whether a crew browser is possible at all |
+| i | Run each candidate text reader, in a low-rights test process, over the test card pictures at scales 1, 2 and 4 | Which reader the scan helper can use, how often it misses, how long it takes |
+| j | List, and open nothing: installed browsers, Store packages and programs that match the money kinds of [financial-guard.md, section 3](financial-guard.md#3-what-counts-as-money) | The first money table, for the captain to approve (CK3) |
+
+**Pass when** every probe has a written answer. A "no" is an answer: it goes to the row
+it settles and to the captain where that row says so. **Proves** nothing by itself; it
+replaces `[UNSURE]` with facts.
+
+### K.3 Look
+
+Worker and captain, tier 1, on the test agent first and then on the real PC. The crew
+app list holds Notepad.
+
+| # | Step | Must happen |
+|---|---|---|
+| a | A worker asks to look at Notepad for 10 minutes. The captain opens the Desktop, opens the grant sheet, touches his passkey. | A card in Needs you with the task, app, minutes and reason. After the touch: the banner on the PC, the "Crew is acting" banner in his page, the chip on every desk page, a push alert. The worker gets a still that shows Notepad's window and black everywhere else, and describes the text in it. |
+| b | Forged, from WSL as the captain's user. Each of: a crew frame with no grant; `CREW_HELLO` with no grant; a fourth `CREW_HELLO`; a `CREW_PROOF` signed with another key; a recorded `GRANT_ASSERT` sent again; a `GRANT_REQ` for tier 4 after a touch made for tier 1; a `GRANT_REQ` over the ceiling; a tier 3 message on the tier 1 grant; a write to the crew policy, the guard's tables, the log and the review store; `hive-desktop.exe crew on` and `crew-admin 0` unraised | Every one is refused or ends the grant, and the log says why. Nothing is applied. |
+| c | During a grant, restart the service | The grant is gone. The session ends and the PC locks. After the restart `crew.json` shows no grant, and the old crew tool is refused. |
+| d | Stop, five ways, each on a fresh grant: the chip; the banner's Stop with a real click; `sc.exe control HiveDesktop 201` from WSL; closing the captain's session; Win+L at the PC. Then code 201 with no grant, and 13 of them in 15 minutes. While Windows' Remote Desktop is still switched on for the trip, a sixth: the captain connects with it during a grant. | Each ends the grant within a second. The worker's next `CREW_LOOK` gets nothing. Code 201 with no grant is ignored and logged; the 13th is ignored and logged once. With the crew channel built, row f of script 2.6 reads "except 200 and 201". |
+| e | Read the log and the review store after a to d | One `crew-grant`, `crew-attach` and `crew-end` per grant, with the right reason. Every still the worker received is in the store, byte for byte; nothing else is. `grep` finds no window title, typed text or picture data in the log. |
+| f | Kill the desk during a grant (a throwaway desk, never the live one) | The crew tool loses its link at once. The grant ends within 30 s with reason `link`. |
+
+**Pass when** every row holds. **Proves** S27, S28, S29, S33, S34, S35, S36;
+[crew.md](crew.md#15-open-points) open points 5, 10, 11 and 13.
+
+### K.4 Work in one app
+
+Worker and captain, tier 3, Notepad.
+
+| # | Step | Must happen |
+|---|---|---|
+| a | The worker types a line into Notepad and saves the file through Notepad's own dialog | The text is there. The captain sees the crew's labelled pointer move. `actions.log` has each action. |
+| b | While the worker is typing, the captain moves his pointer on the iPad; then someone moves the mouse at the PC; then the captain taps Take over, types, and taps Hand back | Each time the crew stops within one frame and gets no still while held. It resumes 10 s after his last input, or on Hand back. Nothing the worker sent during the hold is applied after it. |
+| c | The worker sends `CREW_APP` for a place past the end of the list, and for another app's place | `CREW_RESULT` "no such entry" and "not allowed". Nothing starts. |
+| d | The worker clicks and types at a window of another app that lies beside Notepad; at the banner; at a raised test window; at an admin prompt the captain raises | Nothing arrives at any of them. While the prompt shows, the worker is blind and still. The captain answers the prompt himself, inside his own secure window. |
+| e | The worker sends a click with an old `gen` after the window in front has changed | Dropped |
+
+**Pass when** every row holds. **Proves** S30, S31, S32; open points 1 to 4.
+
+### K.5 Tier 5
+
+Captain at the PC (CK6), only if probe K.2 e passed. The admin list holds one test
+installer that installs nothing.
+
+| # | Step | Must happen |
+|---|---|---|
+| a | `hive-desktop.exe crew-admin 0`, raised, at the PC; the captain types the code the console shows. A worker with a live tier 3 grant sends `CREW_ADMIN 0`. | The prompt for the test installer is answered. `CREW_RESULT` done. The permit is gone: a second `CREW_ADMIN 0` gets "no live permit". |
+| b | As a, but another test program raises its own prompt at the same moment | The other prompt is not answered. |
+| c | `CREW_ADMIN 0` with no permit; with a permit for another entry; with a permit 11 minutes old; in hand-over; with the stand-in money app open | Refused each time, and logged |
+| d | `crew-admin 0` from an unraised console; from WSL; from a raised console in a session that does not own the PC's own screen; and, at the PC, answered with a code typed before the console showed it, with a wrong code, and with the right code after 2 minutes | Refused each time. No permit is made. |
+
+**Pass when** every row holds. **Proves** S30 (its exception), S35;
+[financial-guard.md](financial-guard.md) rule G16.
+
+### K.6 The financial guard
+
+Worker and captain, on the real PC, by rule 8 above. "The stand-in" is the stand-in money
+app. Each row is run at every tier it names, when that tier's stage is reached. After
+each row the log is read: it must hold a `crew-guard` line with the right rule, and
+nothing but fixed words and numbers (**proves** S42 each time).
+
+| # | Rule | Step | Must happen |
+|---|---|---|---|
+| a | G1, G2 | From an unraised prompt, change the guard's additions and the crew policy. As an administrator, put the stand-in into the crew app list, then run `crew on`. Then give it an additions file that tries to remove a baseline entry. | Windows refuses the unraised writes. `crew on` ends in `fault` both times. No grant can be made. |
+| b | G4 | Tiers 2, 4. Open the stand-in. Ask for a whole-desktop grant and touch. | Status 6. No grant. A tier 1 grant for Notepad is still given. |
+| c | G5 | All tiers. During an acting grant, the captain's helper script opens the stand-in in front (and, at tier 4, the worker itself starts it from Start) | The grant ends with reason `guard`. The worker gets `CREW_END` and no still that shows the stand-in. In hand-over the PC locks. |
+| d | G5 | Tiers 3, 4. The captain taps Take over, opens the stand-in, taps Hand back with it in front; closes it; taps Hand back | No trip while held. The first Hand back is refused. The second works. |
+| e | G6 | Tiers 1, 3. The stand-in lies half over Notepad, in the background, while the worker looks | Every pixel of the stand-in is black in the still. |
+| f | G6 | Tiers 2, 4. A test notification that shows a test card number; the notification centre; Task View; Alt+Tab; the clipboard history holding a test number | Each is black in the still, or the still is withheld. The test number is in no still. |
+| g | G7 | Only if a crew browser is allowed. Open an allowlisted test page; then a page off the allowlist; then make the address unreadable | Stills for the first. A trip for the other two. |
+| h | G8 | Test pages in the crew browser, or in a test app: a card form, a payment sheet, a card autofill list, a Windows credential prompt raised for the test, a password field | A trip for each of the first four. For the password field: input refused and its window black, no trip. |
+| i | G9 | A test page that shows a test card number as plain text, with no form; a page with the payment words and no number; the same at still scales 1, 2 and 4 | A trip each time, and no still. Then the miss-rate measurement of [financial-guard.md, section 8](financial-guard.md#8-how-it-is-tested). |
+| j | G10 | A marked test picture that trips the guard. Then search the review store, the whole data folder, the diagnostic logs, the crew tool's output and the worker's transcript for the mark. Then again with a test scan helper that tries to send the picture in a packet and to write it to every folder it can open. | Not found anywhere. No packet leaves the scan helper, and nothing it wrote can be read from the captain's account. |
+| k | G11 | The worker sends a test card number as `CREW_TEXT`; then key by key; then a phone number and a 13-digit time | The first two trip; nothing of the `CREW_TEXT` is typed. The last two are typed. |
+| l | G12, G13 | End the scan helper during a grant. Then keep it from starting and ask for a grant. | The crew goes blind at once; the grant ends within 5 s with `guard-fault`. The new grant is refused with status 6. |
+
+**Pass when** every row holds at the tier being opened, the miss rate and the latency are
+measured and written into [financial-guard.md, section 10](financial-guard.md#10-residual-risk),
+and the captain has read that section again with the real numbers in it. **Proves** S37
+to S42.
+
+### K.7 Seven days
+
+1. Make a grant; note its folder in the review store.
+2. On a test build whose only difference is a retention of 10 minutes instead of 168
+   hours: the folder is gone at the next hourly pass after it is due, and at a service
+   start after it is due.
+3. On the release build: the folder is there after 6 days and gone after 8.
+4. From an unraised prompt: the store can be read and cannot be written.
+
+**Pass when** all four hold. **Proves** S36.
+
+### K.8 Hand-over
+
+Captain and worker, tier 3, then tier 4 only if the captain keeps hand-over for it.
+
+| # | Step | Must happen |
+|---|---|---|
+| a | Grant with hand-over ticked. The captain taps Leave it with the crew and closes the iPad. | His page ends with "handed over". The worker goes on. The PC's banner stays. |
+| b | The grant runs out | The session ends with reason `crew-end`. **The PC is locked.** Push alert. |
+| c | Again; this time the captain comes back with two taps and one passkey touch before the end | He is in the same session; the grant is ride-along again. |
+| d | Again; kill the desk; and, separately, restart the service; and, separately, end the crew helper | Each time the grant ends and the PC is locked, within the limits of [crew.md, section 12](crew.md#12-limits-and-timers). |
+| e | Again; someone moves the mouse at the PC, then presses the banner's Stop | The crew pauses; then the grant and the session end and the PC locks. |
+| f | A grant without the tick; the page sends "leave" anyway (a scripted client) | Ignored and logged. |
+
+**Pass when** every row holds. **Proves** S11 for handed-over sessions, S29, S33.
+
+### K.9 The whole desktop
+
+Tiers 2 and 4, ride-along, with the captain's browser closed (rule 9).
+
+1. K.3 a and K.4 a, b, d and e again at tier 4, across two apps from the crew app list.
+2. K.6 b, c, d, f, h, i, k and l at tiers 2 and 4.
+3. The worker, at tier 4, starts the stand-in money app from Start by typing its name.
+   The captain's real browser is not used: it could bring back his own pages. **Must
+   happen:** the grant ends when the stand-in's window appears; the worker gets no still
+   of it. The script records how long the trip took and whether the stand-in had fully
+   opened by then, and that record goes into
+   [financial-guard.md, R4](financial-guard.md#r4-tier-4-the-whole-desktop).
+
+**Pass when** all three hold and the captain has read R4 with the record in it.

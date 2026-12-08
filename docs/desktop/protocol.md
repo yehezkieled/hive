@@ -1505,6 +1505,28 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 | 14 | Whether the session helper or only the service may raise Ctrl+Alt+Del | Checkpoint 2 | The supervisor makes the call ([10.4](#104-pipes)) |
 | 15 | Whether the net-helper record `RX_BAD` (`0x8B`, [10.4](#104-pipes)) stays. It is security-relevant: it is a record from the untrusted helper that the supervisor acts on (it can end a session with reason 9, drop a connection, and cause a `REFUSE` and a `sign-off` audit line). It carries a connection number, a channel and a one-byte reason, and no network bytes. | The security lane's review ([section 14](#14-versions-and-changing-this-document)) | Remove the record; the helper drops such messages, and a `HELLO` of another version gets no `REFUSE 1` |
 
+## 16. Numbers kept for the crew channel
+
+The crew channel ([crew.md](crew.md)) is an optional ability of this version, announced
+by capability bit 4 (`0x0010`) of `SCREEN`. It changes no message, label, key, timer or
+check of this document. It takes these numbers and names, which nothing above uses. An
+agent that does not set the bit treats each message type as the protocol error it is
+today, and ignores and logs code 201 as it does today.
+
+| Kind | Kept for the crew channel |
+|---|---|
+| Message types | `16` to `18`, `28` to `2A`, `55`, `60` to `6E`, `70` to `77` |
+| `SCREEN` capability | Bit 4 |
+| Session end reasons | 11 `crew-end`, 12 `handed-over` |
+| Service control code | 201, stop the crew |
+| Labels | `"hive-desktop/1 grant"`, `"hive-desktop/1 crew"`, `"hive-desktop/1 crew-proof"` |
+| Key names | `crew c2s`, `crew s2c` |
+| Desk-link message | `{"t":"crew","d":"<hex>"}` |
+| Public file | `crew.json`, beside `status.json`, which is not changed |
+| Audit event words | Every word that begins with `crew-` |
+| Raised-console commands | `crew`, `crew on`, `crew off`, `crew stop`, `crew-admin` |
+| Program and files | `hive-desktop-scan.exe` in the install folder; `config\crew-policy.json`, `config\crew-guard.json`, `devices\crew-off` and the `review\` folder under `C:\ProgramData\HiveDesktop\` |
+
 ## Appendix: where this differs from the build plan
 
 The plan (`data/hive-rd-native-plan/report.md` in firstmate's home, approved by the

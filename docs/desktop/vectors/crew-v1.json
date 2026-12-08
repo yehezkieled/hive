@@ -1,0 +1,606 @@
+{
+  "about": "Test vectors for docs/desktop/crew.md, version 1: the crew channel. Built by tests/desktop_protocol/make_crew_vectors.py; do not edit by hand. All binary values are hex. The keys are test keys derived from the seeds shown: never use them. v1.json is not changed by anything here.",
+  "version": 1,
+  "config": {
+    "origin": "https://desk.example.ts.net:8446",
+    "rp_id": "desk.example.ts.net"
+  },
+  "keys": {
+    "agent_identity": {
+      "seed": "hive-desktop test key: agent identity",
+      "private": "6de187ce6fa8ab11dbf93f3fd05ffc6f21231047b494affc49f3cec265dfe3c6",
+      "public": "04c4d210c8d99f5818a056867af8408736874e070903b4753d875a001c9f7bf00cfd3625235a439826dba7fb0e357bd55afd45c9ef9fbaaff079af208db3be3a7e"
+    },
+    "passkey": {
+      "seed": "hive-desktop test key: passkey",
+      "private": "fa183d2d63d6558ed813c29da105505669f018c75eeea5d1b70b207f97ec3bea",
+      "public": "04c5024463a6de1990cd9cde1fd3bad592eb805d3bc9d98cff0d474339073d9c50f100173f8bcd2adef23a97205d821b5570b466992347c429bd87a4d1162324f4"
+    },
+    "grant_key": {
+      "seed": "hive-desktop crew test key: grant key",
+      "private": "b3921ddf538ee5ff1cb9bf70d9123dc7fc85a330b961849a8363ed42f801b037",
+      "public": "0454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    "crew_ephemeral": {
+      "seed": "hive-desktop crew test key: crew ephemeral",
+      "private": "2a44a31fa41723bde6fd34010029ad40682c62e361b3b0efc4d2abc22e2897ed",
+      "public": "042de299e7e4a54646e5a8227fa911a7d42cc0dd0cec68a62a0e43924cace5019604b204c6dfd46558397b2b57adefb78f9fd1db12486d912a775f5ff85a7ca5e5"
+    },
+    "server_ephemeral": {
+      "seed": "hive-desktop crew test key: server eph",
+      "private": "2d899aaefab2628fc326985cde53e2d58070b4b3d8bc2d0fcd1d6c4c437a2a4f",
+      "public": "04b1873de19b862fd377bbafe5631711724ab62b13e719a6f4b91b04cda3c079d13199a7d3c4304419e5db7d615e7d5c10bbed9c852d8b034ebc673c2615a07dfc"
+    }
+  },
+  "grant": {
+    "note": "th is the sign-off hash of v1.json's sign-off: the captain's own session",
+    "th": "c62608e6f6c8679874d2eea0608ec780f20b0a17e63deb928d1bff51b59bbd67",
+    "fields": {
+      "tier": 3,
+      "app": 2,
+      "handover": false,
+      "minutes": 30,
+      "task": "hive-docs-fix.2",
+      "crew_key": "0454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    "body": "01030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a",
+    "grant_nonce": "68560f3301d9cd77db40113fa4f5108d9a2efd2c5898e7ff097d83e505e7edb9",
+    "challenge": "1c38c0ee4d58cd9410d9f1c8e44b12960dd2c122072255dbcba1ec36f3e479ee",
+    "webauthn_challenge": "HDjA7k1YzZQQ2fHI5EsSlg3SwSIHIlXby6HsNvPkee4",
+    "assertion": {
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"HDjA7k1YzZQQ2fHI5EsSlg3SwSIHIlXby6HsNvPkee4\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30440220164649f76cf68dd958ce10a845364f0e290b0852309c5feb01b5334875d1e6df02202d446f90c84775cf5d98c382341ed6ac5eb618c1ac8404cd25a7cff3bef5426c"
+    },
+    "grant_req": "1601030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a",
+    "grant_challenge": "2868560f3301d9cd77db40113fa4f5108d9a2efd2c5898e7ff097d83e505e7edb9",
+    "grant_assert": "1714e0fa8f8d8400e195456d3546a5b33ddeb04d72b600252b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d0000000000917b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2248446a41376b31597a5a515132664849354573536c67335377534948496c5862793648734e76506b656534222c226f726967696e223a2268747470733a2f2f6465736b2e6578616d706c652e74732e6e65743a38343436222c2263726f73734f726967696e223a66616c73657d4630440220164649f76cf68dd958ce10a845364f0e290b0852309c5feb01b5334875d1e6df02202d446f90c84775cf5d98c382341ed6ac5eb618c1ac8404cd25a7cff3bef5426c"
+  },
+  "refused_grant_bodies": [
+    {
+      "name": "an unknown version",
+      "why": "version",
+      "body": "02030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "tier 0 is the absence of a grant",
+      "why": "tier",
+      "body": "01000200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "tier 5 is never granted through the desk",
+      "why": "tier",
+      "body": "01050200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a one-app tier without an app",
+      "why": "app",
+      "body": "0103ff00001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a one-app tier with a place past the list",
+      "why": "app",
+      "body": "01031000001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a whole-desktop tier that names an app",
+      "why": "app",
+      "body": "01040200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a flag nobody defined",
+      "why": "flags",
+      "body": "01030202001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "no minutes",
+      "why": "minutes",
+      "body": "010302000000686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "longer than the tier's cap",
+      "why": "minutes",
+      "body": "01030200003d686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "longer than a whole-desktop tier's cap",
+      "why": "minutes",
+      "body": "0104ff00001f686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "an empty task label",
+      "why": "label",
+      "body": "01030200001e00000000000000000000000000000000000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a space in the task label",
+      "why": "label",
+      "body": "01030200001e6869766520646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a label that goes on after its padding",
+      "why": "label",
+      "body": "01030200001e6869766500646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a"
+    },
+    {
+      "name": "a crew key that is not on the curve",
+      "why": "crew-key",
+      "body": "01030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "cut short",
+      "why": "length",
+      "body": "01030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac0905"
+    }
+  ],
+  "refused_grant_touches": [
+    {
+      "name": "a touch made for a narrower grant",
+      "why": "client-data",
+      "body": "0104ff01001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a",
+      "grant_nonce": "68560f3301d9cd77db40113fa4f5108d9a2efd2c5898e7ff097d83e505e7edb9",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"HDjA7k1YzZQQ2fHI5EsSlg3SwSIHIlXby6HsNvPkee4\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30440220164649f76cf68dd958ce10a845364f0e290b0852309c5feb01b5334875d1e6df02202d446f90c84775cf5d98c382341ed6ac5eb618c1ac8404cd25a7cff3bef5426c"
+    },
+    {
+      "name": "a touch made for another worker's key",
+      "why": "client-data",
+      "body": "01030200001e686976652d646f63732d6669782e32000000000000000000000000000000000004c48c78fcc1206d04101018dc555883a34156408c9184376a1651c66981ed70e1fd273cf666a7678c6b81433809df8d0bb7f4f944b7262991160492eb49cd581c",
+      "grant_nonce": "68560f3301d9cd77db40113fa4f5108d9a2efd2c5898e7ff097d83e505e7edb9",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"HDjA7k1YzZQQ2fHI5EsSlg3SwSIHIlXby6HsNvPkee4\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "30440220164649f76cf68dd958ce10a845364f0e290b0852309c5feb01b5334875d1e6df02202d446f90c84775cf5d98c382341ed6ac5eb618c1ac8404cd25a7cff3bef5426c"
+    },
+    {
+      "name": "an extend touch offered as a grant",
+      "why": "client-data",
+      "body": "01030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a",
+      "grant_nonce": "68560f3301d9cd77db40113fa4f5108d9a2efd2c5898e7ff097d83e505e7edb9",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"SGD1g9dCb-rLzNiW3Z0n4tupN55Tef4r0jc6qyE_k5o\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "304502207d96d7c5bd1d5536d5e61af653c4394621ab0d4cb069b117b7965f8a1445e8c902210089201fa8d15adf44ae21b0dd2ea4a432d8ff1f5ce109c4ee8840954174134bb7"
+    },
+    {
+      "name": "a touch from another session",
+      "why": "client-data",
+      "body": "01030200001e686976652d646f63732d6669782e3200000000000000000000000000000000000454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a",
+      "grant_nonce": "68560f3301d9cd77db40113fa4f5108d9a2efd2c5898e7ff097d83e505e7edb9",
+      "credential_id": "e0fa8f8d8400e195456d3546a5b33ddeb04d72b6",
+      "authenticator_data": "2b8454fc2827ef4b3629b51438f37b798614b46853bb16fb73a99c7497fafd1d1d00000000",
+      "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"MDyY-SoqCybDTtMGPBOrmmJqudLz40KS3SXPaF-ph9c\",\"origin\":\"https://desk.example.ts.net:8446\",\"crossOrigin\":false}",
+      "signature": "304502207dd42779dad4092399eb0e240828574fd18c6daa6e424b7610a2cd472871d165022100b20878250711e606e0c1ebd08504e2d6e640703437dbdadb91f49fde2c59edd2"
+    }
+  ],
+  "signon": {
+    "grant_id": "17a5374f05fd3d9e98fa8272e839f7e0",
+    "crew_nonce": "4310583e1f04391ddea2e1a8a5f6b9acb4953752a13d2d1b5b18cd1a2864cff1",
+    "server_nonce": "57832522e1d037be6e5f6107a1388807e387a5174151269318fcf35b60de7f42",
+    "transcript": "686976652d6465736b746f702f312063726577000117a5374f05fd3d9e98fa8272e839f7e04310583e1f04391ddea2e1a8a5f6b9acb4953752a13d2d1b5b18cd1a2864cff1042de299e7e4a54646e5a8227fa911a7d42cc0dd0cec68a62a0e43924cace5019604b204c6dfd46558397b2b57adefb78f9fd1db12486d912a775f5ff85a7ca5e557832522e1d037be6e5f6107a1388807e387a5174151269318fcf35b60de7f4204b1873de19b862fd377bbafe5631711724ab62b13e719a6f4b91b04cda3c079d13199a7d3c4304419e5db7d615e7d5c10bbed9c852d8b034ebc673c2615a07dfc04c4d210c8d99f5818a056867af8408736874e070903b4753d875a001c9f7bf00cfd3625235a439826dba7fb0e357bd55afd45c9ef9fbaaff079af208db3be3a7e0454abdd428435f23b4617cd412421620b096925c0d6d578795a087ad1a5ee4c67825ded808f8672e0a41424f90e9ebb643e6a897643874b71ba2f7bdeac09050a",
+    "tch": "7ab0fd85a600446d8f51df32532eb5fd340a2d68ae583c1957cac0df87087bf6",
+    "identity_sig": "d818cad46b4fe5d581e718be26f91f4df7c30a2c300fd45f798e4f19f0697dceb4308bc8ce0628f4e948837d10721e8c42a9fb0428905ee44415d024be0fc089",
+    "proof_message": "686976652d6465736b746f702f3120637265772d70726f6f66007ab0fd85a600446d8f51df32532eb5fd340a2d68ae583c1957cac0df87087bf6",
+    "grant_sig": "8f5bf0af25dce487edb2b37a1bdc796f4a4718d9baa30cde7c37c4248b38cd70bfb35c9a869455959972ece71c5e710530f39b72864a491a9b959441ea3f85c9",
+    "crew_hello": "60014310583e1f04391ddea2e1a8a5f6b9acb4953752a13d2d1b5b18cd1a2864cff1042de299e7e4a54646e5a8227fa911a7d42cc0dd0cec68a62a0e43924cace5019604b204c6dfd46558397b2b57adefb78f9fd1db12486d912a775f5ff85a7ca5e5",
+    "crew_challenge": "610117a5374f05fd3d9e98fa8272e839f7e057832522e1d037be6e5f6107a1388807e387a5174151269318fcf35b60de7f4204b1873de19b862fd377bbafe5631711724ab62b13e719a6f4b91b04cda3c079d13199a7d3c4304419e5db7d615e7d5c10bbed9c852d8b034ebc673c2615a07dfcd818cad46b4fe5d581e718be26f91f4df7c30a2c300fd45f798e4f19f0697dceb4308bc8ce0628f4e948837d10721e8c42a9fb0428905ee44415d024be0fc089",
+    "crew_proof": "628f5bf0af25dce487edb2b37a1bdc796f4a4718d9baa30cde7c37c4248b38cd70bfb35c9a869455959972ece71c5e710530f39b72864a491a9b959441ea3f85c9",
+    "shared_secret": "dd83d83e5e210fd0e9bd72edff52ca93323585daf2bad4e09690a6b17d5cf394",
+    "keys": {
+      "crew c2s": "91ec66762e87566f7b68f21e99330fc028e3b40d03dcdb0e4ae3e5e93ec17d7f",
+      "crew s2c": "a3d1b0dc90f569dcdbb3e0421371c2baa45cb096af5faabe5c4edb9fb2cd4922"
+    },
+    "refused_proofs": [
+      {
+        "name": "signed by a key the grant does not name",
+        "grant_sig": "d7a301490f915bf8b0bb32b564b93abf5cb9834783bc0f76750c2cbabc9abb54d58ce73a92c898b106643312362730c43d5c0c8c4362f2eead80179001319576"
+      },
+      {
+        "name": "a proof made for another grant",
+        "grant_sig": "2bf11e599e3a5036a0c44cf43133c4ced13c96d157aca029f243e3cab7b0d14ce63a90ab6834e7bc62e0a46c148c94018ae1c56036a76a6fc2fd5ed28e5be57a"
+      },
+      {
+        "name": "the bare transcript signed, without the proof label",
+        "grant_sig": "a96742dc2ca6853edcf67e58e494b81fbaadb66e6494dec7b50d8e3562637fd646c8c72a94687b4d462abefba468f7ed73c2dc9c363d56ef1880c582f8670d82"
+      }
+    ]
+  },
+  "sealed": [
+    {
+      "key": "crew c2s",
+      "counter": 0,
+      "plaintext": "6502",
+      "frame": "00000000000000008a1702c8ec1dcfa4bf190b8905a10c98d1ab",
+      "desk_link": "{\"t\":\"crew\",\"d\":\"00000000000000008a1702c8ec1dcfa4bf190b8905a10c98d1ab\"}"
+    },
+    {
+      "key": "crew c2s",
+      "counter": 1,
+      "plaintext": "660009011e",
+      "frame": "00000000000000016446050ec9816e5a59169d47e647c4a1e1c866afd4",
+      "desk_link": "{\"t\":\"crew\",\"d\":\"00000000000000016446050ec9816e5a59169d47e647c4a1e1c866afd4\"}"
+    },
+    {
+      "key": "crew s2c",
+      "counter": 0,
+      "plaintext": "74000903",
+      "frame": "0000000000000000230320e1835a01312fa2bd0dd94b121f60ad0d9e",
+      "desk_link": "{\"t\":\"crew\",\"d\":\"0000000000000000230320e1835a01312fa2bd0dd94b121f60ad0d9e\"}"
+    },
+    {
+      "key": "crew s2c",
+      "counter": 41,
+      "plaintext": "7607",
+      "frame": "000000000000002930a6c4c941111f2c7b13acfb2e6cfd04f4a2",
+      "desk_link": "{\"t\":\"crew\",\"d\":\"000000000000002930a6c4c941111f2c7b13acfb2e6cfd04f4a2\"}"
+    }
+  ],
+  "messages": [
+    {
+      "name": "GRANT_RESULT",
+      "channel": "auth s2c",
+      "fields": {
+        "status": 1,
+        "grant_id": "17a5374f05fd3d9e98fa8272e839f7e0",
+        "grant_ends_ms": 1796601800000,
+        "ends_ms": 1796603600000,
+        "secure_until_ms": 1796600300000
+      },
+      "bytes": "290117a5374f05fd3d9e98fa8272e839f7e0000001a24dcfe540000001a24deb5c80000001a24db901e0"
+    },
+    {
+      "name": "GRANT_RESULT",
+      "channel": "auth s2c",
+      "fields": {
+        "status": 6,
+        "grant_id": "00000000000000000000000000000000",
+        "grant_ends_ms": 0,
+        "ends_ms": 1796603600000,
+        "secure_until_ms": 1796600300000
+      },
+      "bytes": "2906000000000000000000000000000000000000000000000000000001a24deb5c80000001a24db901e0"
+    },
+    {
+      "name": "CREW_CTL",
+      "channel": "auth c2s",
+      "fields": {
+        "verb": 1,
+        "grant_id": "17a5374f05fd3d9e98fa8272e839f7e0"
+      },
+      "bytes": "180117a5374f05fd3d9e98fa8272e839f7e0"
+    },
+    {
+      "name": "CREW_CTL",
+      "channel": "auth c2s",
+      "fields": {
+        "verb": 4,
+        "grant_id": "17a5374f05fd3d9e98fa8272e839f7e0"
+      },
+      "bytes": "180417a5374f05fd3d9e98fa8272e839f7e0"
+    },
+    {
+      "name": "GRANT_STATE",
+      "channel": "auth s2c",
+      "fields": {
+        "grant_id": "17a5374f05fd3d9e98fa8272e839f7e0",
+        "state": 2,
+        "reason": 0,
+        "tier": 3,
+        "app": 2,
+        "flags": 4,
+        "grant_ends_ms": 1796601800000,
+        "actions": 47,
+        "blocks": 1,
+        "task": "hive-docs-fix.2"
+      },
+      "bytes": "2a17a5374f05fd3d9e98fa8272e839f7e00200030204000001a24dcfe5400000002f0001686976652d646f63732d6669782e320000000000000000000000000000000000"
+    },
+    {
+      "name": "CREW_POINTER",
+      "channel": "ctl s2c",
+      "fields": {
+        "gen": 7,
+        "x": 32768,
+        "y": 16384,
+        "shown": true,
+        "pressed": false
+      },
+      "bytes": "5500078000400001"
+    },
+    {
+      "name": "CREW_REFUSE",
+      "channel": "crew clear",
+      "fields": {
+        "reason": 2
+      },
+      "bytes": "6302"
+    },
+    {
+      "name": "CREW_KEEPALIVE",
+      "channel": "crew c2s",
+      "fields": {},
+      "bytes": "64"
+    },
+    {
+      "name": "CREW_LOOK",
+      "channel": "crew c2s",
+      "fields": {
+        "scale": 2
+      },
+      "bytes": "6502"
+    },
+    {
+      "name": "CREW_KEY",
+      "channel": "crew c2s",
+      "fields": {
+        "gen": 9,
+        "scancode": 30,
+        "down": true,
+        "extended": false
+      },
+      "bytes": "660009011e"
+    },
+    {
+      "name": "CREW_BUTTON",
+      "channel": "crew c2s",
+      "fields": {
+        "gen": 9,
+        "button": 0,
+        "down": true,
+        "x": 32768,
+        "y": 16384
+      },
+      "bytes": "670009000180004000"
+    },
+    {
+      "name": "CREW_WHEEL",
+      "channel": "crew c2s",
+      "fields": {
+        "gen": 9,
+        "dx": 0,
+        "dy": -120,
+        "x": 100,
+        "y": 65535
+      },
+      "bytes": "6800090000ff880064ffff"
+    },
+    {
+      "name": "CREW_MOVE",
+      "channel": "crew c2s",
+      "fields": {
+        "gen": 9,
+        "x": 65535,
+        "y": 0
+      },
+      "bytes": "690009ffff0000"
+    },
+    {
+      "name": "CREW_TEXT",
+      "channel": "crew c2s",
+      "fields": {
+        "gen": 9,
+        "text": "héllo\n"
+      },
+      "bytes": "6a0009000768c3a96c6c6f0a"
+    },
+    {
+      "name": "CREW_RELEASE",
+      "channel": "crew c2s",
+      "fields": {},
+      "bytes": "6b"
+    },
+    {
+      "name": "CREW_APP",
+      "channel": "crew c2s",
+      "fields": {
+        "entry": 2
+      },
+      "bytes": "6c02"
+    },
+    {
+      "name": "CREW_ADMIN",
+      "channel": "crew c2s",
+      "fields": {
+        "entry": 0
+      },
+      "bytes": "6d00"
+    },
+    {
+      "name": "CREW_CLOSE",
+      "channel": "crew c2s",
+      "fields": {},
+      "bytes": "6e"
+    },
+    {
+      "name": "CREW_READY",
+      "channel": "crew s2c",
+      "fields": {
+        "grant_id": "17a5374f05fd3d9e98fa8272e839f7e0",
+        "tier": 3,
+        "app": 2,
+        "flags": 0,
+        "now_ms": 1796600000000,
+        "grant_ends_ms": 1796601800000,
+        "idle_s": 900,
+        "silence_s": 60,
+        "attach": 1
+      },
+      "bytes": "7017a5374f05fd3d9e98fa8272e839f7e0030200000001a24db46e00000001a24dcfe5400384003c01"
+    },
+    {
+      "name": "CREW_SCREEN",
+      "channel": "crew s2c",
+      "fields": {
+        "gen": 9,
+        "desktop": 0,
+        "input_open": true,
+        "hold": 0,
+        "source": [
+          3440,
+          1440
+        ],
+        "view": [
+          760,
+          0,
+          1920,
+          1440
+        ],
+        "layout": 67699721
+      },
+      "bytes": "7100090001000d7005a002f80000078005a004090409"
+    },
+    {
+      "name": "CREW_STILL_HEAD",
+      "channel": "crew s2c",
+      "fields": {
+        "still": 12,
+        "gen": 9,
+        "taken_ms": 1796600012345,
+        "width": 960,
+        "height": 720,
+        "scale": 2,
+        "length": 40,
+        "sha": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+      },
+      "bytes": "720000000c0009000001a24db49e3903c002d002000000285faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+    },
+    {
+      "name": "CREW_STILL_DATA",
+      "channel": "crew s2c",
+      "fields": {
+        "still": 12,
+        "offset": 0,
+        "data": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627"
+      },
+      "bytes": "730000000c000000000028000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627"
+    },
+    {
+      "name": "CREW_STILL_NONE",
+      "channel": "crew s2c",
+      "fields": {
+        "gen": 9,
+        "reason": 3
+      },
+      "bytes": "74000903"
+    },
+    {
+      "name": "CREW_RESULT",
+      "channel": "crew s2c",
+      "fields": {
+        "what": 1,
+        "arg": 2,
+        "result": 0
+      },
+      "bytes": "75010200"
+    },
+    {
+      "name": "CREW_END",
+      "channel": "crew s2c",
+      "fields": {
+        "reason": 7
+      },
+      "bytes": "7607"
+    },
+    {
+      "name": "CREW_APPS",
+      "channel": "crew s2c",
+      "fields": {
+        "labels": [
+          "Notepad",
+          "Visual Studio Code"
+        ]
+      },
+      "bytes": "7702074e6f74657061641256697375616c2053747564696f20436f6465"
+    }
+  ],
+  "card_scan": [
+    {
+      "name": "a test Visa, grouped by spaces",
+      "text": "4242 4242 4242 4242",
+      "card": true
+    },
+    {
+      "name": "the same, grouped by hyphens",
+      "text": "4242-4242-4242-4242",
+      "card": true
+    },
+    {
+      "name": "the same, not grouped",
+      "text": "pay with 4242424242424242 now",
+      "card": true
+    },
+    {
+      "name": "with an expiry after it",
+      "text": "4242 4242 4242 4242 12/29",
+      "card": true
+    },
+    {
+      "name": "with a security code after it",
+      "text": "4242424242424242 123",
+      "card": true
+    },
+    {
+      "name": "a test Mastercard",
+      "text": "5555 5555 5555 4444",
+      "card": true
+    },
+    {
+      "name": "a test Mastercard of the 2-series",
+      "text": "2223003122003222",
+      "card": true
+    },
+    {
+      "name": "a test American Express",
+      "text": "3782 822463 10005",
+      "card": true
+    },
+    {
+      "name": "a test UnionPay of 19 digits",
+      "text": "6205 5000 0000 0000 004",
+      "card": true
+    },
+    {
+      "name": "full-width digits",
+      "text": "４２４２４２４２４２４２４２４２",
+      "card": true
+    },
+    {
+      "name": "sixteen digits that fail the Luhn check",
+      "text": "4242 4242 4242 4241",
+      "card": false
+    },
+    {
+      "name": "a time in milliseconds",
+      "text": "1796600000000",
+      "card": false
+    },
+    {
+      "name": "a phone number",
+      "text": "+62 812-3456-7890",
+      "card": false
+    },
+    {
+      "name": "a card number cut by a line break",
+      "text": "4242 4242\n4242 4242",
+      "card": false
+    },
+    {
+      "name": "two spaces between the groups",
+      "text": "4242  4242  4242  4242",
+      "card": false
+    },
+    {
+      "name": "a longer number that only contains one",
+      "text": "94242424242424242",
+      "card": false
+    },
+    {
+      "name": "no digits at all",
+      "text": "open the settings page",
+      "card": false
+    }
+  ]
+}

@@ -16,16 +16,27 @@ Status: draft, 2026-12-07. Not yet reviewed by the security lane. Anything not c
 against a file, a command, a document or a source is marked `[UNSURE]`, with the test
 that settles it.
 
+Since 2026-12-08 the directory also holds stage K0 of the **crew channel**: the separate,
+captain-granted way for firstmate's AI agents to act on the desktop, and the financial
+guard that keeps it away from his money. It is a specification only; no crew code exists.
+It adds to the contract and changes nothing in the captain's own path. The decision
+behind it is
+[ADR 0039](../adr/0039-crew-channel-and-financial-guard.md).
+
 ## What is here
 
 | Document | Holds | Normative? |
 |---|---|---|
 | [protocol.md](protocol.md) | States, the set-up path through the desk, sign-off, sealing, every message, the picture, the contract between the agent's three roles, limits, audit | Yes |
-| [threat-model.md](threat-model.md) | What is protected, each attacker, requirements S1 to S26, the risk that stays, what a review should attack | Yes: the requirements |
+| [threat-model.md](threat-model.md) | What is protected, each attacker, requirements S1 to S26, the risk that stays, what a review should attack; and in section 9 the crew channel's attackers and requirements S27 to S42 | Yes: the requirements |
 | [ladder.md](ladder.md) | The rungs, when to step down and up, repair, the simulator's profiles and bars | The rules, yes; every number is a starting point |
 | [checkpoints.md](checkpoints.md) | The script for each stage's checkpoint, and the captain's steps they need | Yes: a stage is done when its scripts pass |
 | [vectors/v1.json](vectors/v1.json) | Test vectors for every byte-exact part of the protocol | Yes. Generated; do not edit by hand. |
 | `tests/desktop_protocol/reference.py` | A small Python reference of those parts, written to be compared with protocol.md section by section | It produces the vectors |
+| [crew.md](crew.md) | The crew channel: tiers 0 to 5, grants, every new message, the crew link, living beside the captain's session, hand-over, audit, the 7-day review store, stopping it | Yes |
+| [financial-guard.md](financial-guard.md) | The rule that the crew channel never touches his money: rules G1 to G16 with who enforces each and how it is tested, what is not verified on Windows, the residual risk, the choices and a recommendation | Yes: the rules. Section 10 is the honest limit of them. |
+| [vectors/crew-v1.json](vectors/crew-v1.json) | Test vectors for every byte-exact part of the crew channel | Yes. Generated; do not edit by hand. |
+| `tests/desktop_protocol/crew_reference.py` | The Python reference of those parts, built on `reference.py` and changing nothing in it | It produces the crew vectors |
 
 The rules page for the finished feature (`docs/desktop.md`, like `docs/terminal.md`) and
 the installer's README are written with the code, by the lanes that build them.
@@ -43,6 +54,7 @@ the installer's README are written with the code, by the lanes that build them.
 | H. Auth | protocol.md 6; the vectors | threat-model.md 4.3, 4.4 |
 | I. Integration | protocol.md 5.5, 10.2, 10.3, 10.5, 12 | checkpoints.md, checkpoint 5 |
 | J. Link testing | ladder.md 7 to 9 | checkpoints.md, checkpoint 3 |
+| K. Crew channel | crew.md; financial-guard.md, starting with section 10 | threat-model.md section 9; checkpoints.md, checkpoint K; the crew vectors |
 
 ## The captain's decisions, and where each is kept
 
@@ -60,6 +72,7 @@ Given with his go-ahead on the build plan, 7 Dec 2026.
 | - | A standing go for unraised prototype runs in his session | protocol.md 13; checkpoints.md, rule 1 |
 | - | Probes C1 and C2 approved | checkpoints.md 0.2, 0.3 |
 | - | "It must be able to make changes on the desktop": full control, not view only | protocol.md 8.3, 8.4, 10.6 |
+| - | The crew channel, in his words: "just go all in BUT never touch my financials like credit cards and debit". So: the channel is built, and built now; up to tier 4; tier 5 only by a permit at the PC; hand-over available, ride-along the default for each grant; review pictures and typed text kept 7 days on the PC; and it never touches his financials. | crew.md 3, 9.2, 11.2; financial-guard.md; checkpoints.md, checkpoint K; ADR 0039 |
 
 ## Where this differs from the build plan
 
@@ -92,6 +105,15 @@ from readable labels; they protect nothing.
 The Rust agent and the page's JavaScript each need a test that reads this file and gets
 the same bytes. That is how two code bases that share no code are known to agree.
 
+`vectors/crew-v1.json` does the same for the crew channel, in a file of its own so that
+`v1.json` stays byte for byte what the Rust crates and the page are already tested
+against. Its sections: `grant` (a whole grant with its passkey answer),
+`refused_grant_bodies`, `refused_grant_touches`, `signon` (the crew link's transcript,
+both signatures, the keys and `refused_proofs`), `sealed`, `messages` and `card_scan`
+(the financial guard's card-number rule). It reuses the agent identity key and the
+passkey of `v1.json`, and a test checks that no number, label or key name of the crew
+channel is one of the captain's.
+
 ## Changing the specification
 
 1. Edit protocol.md, `tests/desktop_protocol/reference.py` and, if a byte changed, the
@@ -103,6 +125,11 @@ the same bytes. That is how two code bases that share no code are known to agree
    ([protocol.md, section 14](protocol.md#14-versions-and-changing-this-document)).
 5. Changes to sign-off, sealing, the messages, the roles' rules or the profiles need the
    security lane's review.
+6. The crew channel changes the same way, with its own three files: crew.md,
+   `tests/desktop_protocol/crew_reference.py` and
+   `uv run python -m tests.desktop_protocol.make_crew_vectors`
+   ([crew.md, section 14](crew.md#14-versions-vectors-and-changing-this-document)). Every
+   change to financial-guard.md needs the security lane's review.
 
 ## Words
 
