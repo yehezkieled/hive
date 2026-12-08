@@ -38,7 +38,14 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
+use super::diag;
 use super::sys::{last_error, owned, wide};
+use crate::queued::{QueuedWriter, Sent};
+
+/// How many records the net helper may leave unread, beyond what its pipe holds, before
+/// the supervisor ends it. It reads its standard input on a thread of its own, so an
+/// honest helper keeps this near empty; one that stops reading is ended, not waited for.
+const NET_QUEUE: usize = 256;
 
 /// What to start.
 pub struct Spawn<'a> {
@@ -249,15 +256,40 @@ pub struct Child {
     /// Which start of the helper this is; records and exits from older starts are ignored.
     pub generation: u64,
     process: OwnedHandle,
-    input: Option<File>,
+    input: Option<Input>,
+}
+
+/// The pipe to a helper.
+enum Input {
+    /// Written in place: the session helper, which runs as SYSTEM like the service.
+    Direct(File),
+    /// Written by a thread of its own: the net helper, which is not trusted (10.8).
+    Queued(QueuedWriter),
 }
 
 impl Child {
-    /// Writes one record's bytes. False when the helper is gone.
+    /// Writes one record's bytes, or for the net helper queues them. False when the
+    /// helper is gone. A net helper that has stopped reading is ended here; its exit then
+    /// comes as any other.
     pub fn send(&mut self, bytes: &[u8]) -> bool {
-        self.input
-            .as_mut()
-            .is_some_and(|i| i.write_all(bytes).and_then(|()| i.flush()).is_ok())
+        match &mut self.input {
+            None => false,
+            Some(Input::Direct(input)) => {
+                input.write_all(bytes).and_then(|()| input.flush()).is_ok()
+            }
+            Some(Input::Queued(input)) => match input.send(bytes) {
+                Sent::Queued => true,
+                Sent::Closed => false,
+                Sent::Full => {
+                    diag::line("service", "net helper stopped reading its records: ended");
+                    self.input = None;
+                    // SAFETY: the process handle is open and has TERMINATE access, as
+                    // CreateProcessAsUserW returns it.
+                    unsafe { TerminateProcess(self.process.as_raw_handle(), 1) };
+                    false
+                }
+            },
+        }
     }
 
     /// Closes the pipe to the helper (it sees the supervisor gone), waits up to `ms` for
@@ -404,7 +436,7 @@ pub fn start_role(
     Ok(Child {
         generation,
         process,
-        input: Some(File::from(parent_in)),
+        input: Some(Input::Direct(File::from(parent_in))),
     })
 }
 
@@ -532,6 +564,9 @@ pub fn start_net(
     Ok(Child {
         generation,
         process,
-        input: Some(File::from(parent_in)),
+        input: Some(Input::Queued(QueuedWriter::new(
+            File::from(parent_in),
+            NET_QUEUE,
+        ))),
     })
 }

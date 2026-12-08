@@ -1329,6 +1329,11 @@ standard input and output, and a pipe for its standard error, which the supervis
 writes to `diag.log` as untrusted text (printable ASCII only, one line at most 200
 characters, at most 30 lines a minute). Its media pipe ([10.4](#104-pipes)) is two more
 inherited handles, named on its command line.
+The supervisor writes to its standard input from a queue of 256 records on a thread of
+its own, so its event loop never waits on the net helper; a net helper that lets the
+queue fill has stopped reading. That is a helper fault: the helper is ended and handled
+as one that stopped by itself ([4.6](#46-when-a-helper-stops-or-the-screen-changes-hands)),
+which counts against the three restarts in 60 s.
 `[UNSURE]` that `LogonUserW` gives LocalSystem a `LOCAL SERVICE` token on this build:
 checkpoint 2 shows it, and a failure is the `helper` fault with the error code in
 `diag.log`. If it fails, the fallback is open point 11's: the net helper as its own

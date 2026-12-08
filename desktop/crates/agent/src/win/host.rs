@@ -245,17 +245,28 @@ impl Host for WinHost {
         // The tailnet address is the one the status just read gave; without it there is
         // nothing to bind the filters to.
         let Some(tailnet) = self.tailnet_addr else {
+            diag::line(
+                "service",
+                "filters: no tailnet address from the last status read",
+            );
             return false;
         };
-        let Ok(plan) = plan(tailnet, port, allowlist, self.desk) else {
-            return false;
+        let plan = match plan(tailnet, port, allowlist, self.desk) {
+            Ok(plan) => plan,
+            Err(e) => {
+                diag::line("service", &format!("filters: no plan: {e:?}"));
+                return false;
+            }
         };
         match filters::install(&plan, tailnet, port, allowlist) {
             Ok(installed) => {
                 self.filters = Some(installed);
                 true
             }
-            Err(_) => false,
+            Err(e) => {
+                diag::line("service", &format!("filters did not install: {e}"));
+                false
+            }
         }
     }
 
@@ -271,7 +282,9 @@ impl Host for WinHost {
     }
 
     fn tailnet(&mut self) -> Option<Status> {
-        let status = tailscale::status().ok();
+        let status = tailscale::status()
+            .inspect_err(|e| diag::line("service", &format!("tailscale status: {e}")))
+            .ok();
         self.tailnet_addr = status.as_ref().map(|s| s.self_node.addr);
         if status.is_some() {
             self.last_status.clone_from(&status);
@@ -281,7 +294,9 @@ impl Host for WinHost {
 
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer> {
         // The status only adds the path to the answer; whois alone decides who it is.
-        tailscale::whois(addr, self.last_status.as_ref()).ok()
+        tailscale::whois(addr, self.last_status.as_ref())
+            .inspect_err(|e| diag::line("service", &format!("tailscale whois: {e}")))
+            .ok()
     }
 
     fn write_status(&mut self, json: &str) {

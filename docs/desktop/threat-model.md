@@ -164,8 +164,17 @@ supervisor's allowlist, in both directions. The helper runs at low rights and ca
 change the filters; it also drops other source addresses itself.
 
 - **Can** see and change the picture. **Can** drop, delay and reorder messages, end the
-  session, lie to the desk over the link, and report the wrong address for one of two
-  enrolled devices (which can make the audit name the wrong device).
+  session, and report the wrong address for one of two enrolled devices (which can make
+  the audit name the wrong device).
+- **Can** use the desk as the owner, not only lie to it over the link. Its filters permit
+  TCP to the desk on loopback, and the desk takes a loopback peer with the
+  `Tailscale-User-Login` header as the owner ([section 3](#3-why-the-desk-cannot-be-the-lock));
+  the captain's login is not a secret. So it can do whatever the desk lets the owner do,
+  such as talking to the first mate, or the Terminal page when that is on. Nobody gains
+  power from this: only allowlisted tailnet addresses reach the helper (enrolled devices,
+  or any device of the captain's user during the 10-minute enrolment window), and whoever
+  holds such a device already reaches the desk as the owner through `tailscale serve`, as
+  in [4.6](#46-someone-who-takes-over-the-captains-tailscale-account).
 - **Cannot** read or forge session input or tile requests: it holds no session key and
   sealed frames are authenticated by the supervisor before their contents are
   read. It holds none of the agent's keys, including the pairing key; its DTLS key pair
@@ -179,7 +188,9 @@ change the filters; it also drops other source addresses itself.
   supervisor checks the reported address only as a hint against its own allowlist and
   Tailscale Whois. **Cannot** start a session: the supervisor does that after its own
   checks. **Cannot** touch the screen, input, enrolled list, identity key or OS filters:
-  it runs at low rights without those handles.
+  it runs at low rights without those handles. **Cannot** stall the supervisor by not
+  reading: the supervisor writes to it from a bounded queue on a thread of its own and
+  ends it when the queue fills, as a helper fault.
 - **Left:** a false picture could try to trick the captain into a tap. So the client draws
   "admin prompt", "locked" and "input closed" from sealed messages, never from the picture
   ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)), and input on a
