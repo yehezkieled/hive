@@ -18,6 +18,8 @@ mod diag;
 mod elevate;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod paths;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod picture;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win;

@@ -40,7 +40,8 @@ fits. The test agent exposes this as `TestAgent::no_rung_fits` and logs the cond
 Protocol v1 has no message to tell the client; that remains open.
 
 **Windows-only.** These build only for Windows; elsewhere they are empty, except
-`agent`, whose command line and `version` also build on Linux.
+`agent`, whose command line, `version` and the session helper's picture rules also build
+on Linux.
 
 | Crate | What it is | Contract |
 |---|---|---|
@@ -91,7 +92,7 @@ not install or start the service, so the agent's Win32 layer is linted there, no
 
 | Crate | What it is | Contract |
 |---|---|---|
-| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands; the service starts `hive-desktop-net.exe` with its low-rights token and relays the media pipes. A thin Win32 layer over `supervisor`, `session`, `pipe` and `audit`; on Linux only its command line and `version` build and are tested | protocol.md 10 |
+| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands; the service starts `hive-desktop-net.exe` with its low-rights token and relays the media pipes. A thin Win32 layer over `supervisor`, `session`, `pipe`, `audit`, `media` and `media-win`; on Linux only its command line, `version` and the session helper's picture rules (`src/picture.rs`) build and are tested | protocol.md 10 |
 
 ```sh
 rustup target add x86_64-pc-windows-msvc        # once, on the host that builds it
@@ -105,13 +106,23 @@ admit, only while armed), as protocol.md 10.7 describes; both are still unproven
 PC (`deploy/windows/Probe-HiveDesktopTailnet.ps1` is the read-only probe for them). The
 net helper runs as a cut-down `LOCAL SERVICE` at Low integrity (protocol.md 10.8), which
 only the PC can prove too. The passkey check is the auth lane's (`hive-desktop-auth`).
-What the agent does not do yet: it captures nothing (lane P), so a signed-off client gets
-no picture yet; and it sends no Ctrl+Alt+Del (open point 14).
+What the agent does not do yet: it sends no Ctrl+Alt+Del (open point 14).
+
+The session helper sends the picture while a connection is attached: desktop duplication
+of the primary display on whichever desktop has input (the user's, or Winlogon's for the
+lock screen, the sign-in screen and admin prompts), opened again on a fresh thread each
+time Windows switches desktop; NVENC when it opens and encodes its probe picture, the
+software encoder otherwise or after NVENC fails; `VIDEO` to the net helper and
+`FEEDBACK` into the ladder over its media pipe, which the supervisor relays (protocol.md
+10.4); the pointer and `SCREEN`'s picture figures through the supervisor.
 
 What fails on the PC is written to `C:\ProgramData\HiveDesktop\diag.log` (SYSTEM and
 administrators only): each step that failed with its Windows error, and the net
 helper's own lines, cut to printable text and rate-held. It holds no keys and no
-message bytes.
+message bytes. The session helper keeps its own, `session-helper.log` beside it (moved
+to `session-helper.old.log` at 1 MiB, same access): desktop switches, capture and
+encoder choices with Windows' errors, and a picture summary every 10 s. It never holds
+input, typed text or anything from the screen.
 
 ### Turning it off at the PC
 

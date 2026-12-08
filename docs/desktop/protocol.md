@@ -1027,6 +1027,7 @@ is its own program ([10.8](#108-the-net-helpers-rights)).
 | `C:\ProgramData\HiveDesktop\public\` | `status.json`, `identity.pub` | SYSTEM, administrators | Everyone |
 | `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account or any other account |
 | `C:\ProgramData\HiveDesktop\diag.log` | The diagnostic log: what failed and the Windows error code, for the first runs; started again once it passes 1 MiB | SYSTEM, administrators | SYSTEM, administrators |
+| `C:\ProgramData\HiveDesktop\session-helper.log` | The session helper's diagnostic log: desktop switches, capture and encoder choices, a picture summary every 10 s; never input, text or anything from the screen. Moved to `session-helper.old.log` at 1 MiB | SYSTEM, administrators | SYSTEM, administrators |
 
 The identity key and the pairing key files each hold the key's 32 bytes as 64 hex
 digits; white space around them (a line end) is allowed. The agent and the desk read the
@@ -1180,6 +1181,14 @@ left for after v1's first run.
 picture quality, and the session helper keeps every value inside the ladder's bounds
 ([ladder.md](ladder.md)). Input reaches the session helper only from the supervisor,
 after the supervisor has opened it.
+
+The session helper encodes nothing for a connection before its first `FEEDBACK`. If none
+has come 1 s after `ATTACHED`, it starts from an assumed 1,500 kbit/s and 250 ms round
+trip, which the ladder clamps like any estimate. It captures the primary display;
+`SCREEN`'s desktop size and every position refer to it. Without media handles on its
+command line, or with handles that are not pipes, it runs with input and tiles but no
+picture. If its `FEEDBACK` pipe ends or carries anything but `FEEDBACK`, it stops the
+picture until it is started again.
 
 `[UNSURE]` whether Windows lets the session helper raise Ctrl+Alt+Del (`SendSAS`) or only
 the service process itself. If only the service can, the supervisor makes the call and

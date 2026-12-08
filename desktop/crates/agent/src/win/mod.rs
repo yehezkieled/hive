@@ -5,8 +5,6 @@
 //!
 //! Not here yet, and failing safe until they are:
 //!
-//! - Capture and encoding (lane P): the session helper sends no picture; its media pipe
-//!   is made and relayed already.
 //! - Ctrl+Alt+Del (open point 14): the session helper does nothing on `SAS`.
 //!
 //! What fails is written to `diag.log` (10.3, [`diag`]).
@@ -18,6 +16,8 @@ mod files;
 mod filters;
 mod helper;
 mod host;
+mod log;
+mod picture;
 mod service;
 mod session;
 mod sys;
