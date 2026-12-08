@@ -7,20 +7,19 @@
 //!
 //! - The net helper (lane C) and its low-rights account (lane I): `start_net_helper`
 //!   refuses, so arming faults with `helper`.
-//! - Reading Tailscale's status and `whois` (open point 6): refused, so arming faults with
-//!   `tailscale` before anything is started.
-//! - The packet filters (open point 12): refused, so arming faults with `port`.
 //! - Capture and encoding (lane D): the session helper sends no picture.
 //! - Ctrl+Alt+Del (open point 14): the session helper does nothing on `SAS`.
 
 mod console;
 mod eventlog;
 mod files;
+mod filters;
 mod helper;
 mod host;
 mod service;
 mod session;
 mod sys;
+mod tailscale;
 
 use crate::cli::Command;
 

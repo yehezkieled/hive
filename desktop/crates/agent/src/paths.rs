@@ -3,6 +3,8 @@
 
 /// The program's own folder: helpers are started only from here.
 pub const PROGRAM_DIR: &str = r"C:\Program Files\Hive\Desktop";
+/// The net helper's program: the packet filters apply to it alone (protocol.md 10.7).
+pub const NET_PROGRAM: &str = r"C:\Program Files\Hive\Desktop\hive-desktop-net.exe";
 /// The settings.
 pub const SETTINGS: &str = r"C:\ProgramData\HiveDesktop\config\settings.json";
 /// The enrolled devices.

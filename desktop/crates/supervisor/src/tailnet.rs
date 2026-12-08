@@ -19,7 +19,8 @@ pub struct Peer {
     pub user_id: u64,
     /// Whether it carries any tag.
     pub tagged: bool,
-    /// Whether it is shared in from another tailnet.
+    /// Whether it is shared in from another tailnet. Only whois says so (its node's
+    /// `Sharer`); the status does not, so its peers carry `false`.
     pub shared_in: bool,
     /// Its tailnet IPv4 address.
     pub addr: Ipv4Addr,

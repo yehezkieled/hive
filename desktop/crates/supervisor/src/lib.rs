@@ -35,6 +35,8 @@
 #![forbid(unsafe_code)]
 
 pub mod files;
+pub mod filters;
+pub mod localapi;
 pub mod tailnet;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -234,7 +236,8 @@ pub trait Host {
     fn remove_filters(&mut self);
     /// Tailscale's status, read-only; `None` when it cannot be read.
     fn tailnet(&mut self) -> Option<tailnet::Status>;
-    /// Who owns a tailnet address, read-only.
+    /// Who owns a tailnet address, read-only, with the path from the last `tailnet()`
+    /// read (unknown before one).
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer>;
     /// Replaces `public\status.json` in one step.
     fn write_status(&mut self, json: &str);
@@ -2322,6 +2325,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
         let Some(s) = &self.session else { return };
         let Some(conn) = s.conn else { return };
         let addr = self.conns.get(&conn).and_then(|c| c.addr);
+        host.tailnet();
         let whois = addr.and_then(|a| host.whois(a));
         let ok = match (&self.me, &whois) {
             (Some(me), Some(peer)) => {
