@@ -213,5 +213,75 @@ Assert-Equal 0 @(Select-HiveOwnedBy $listen @()).Count 'no agent process: no age
 Assert-Equal 0 @(Select-HiveOwnedBy @() @([pscustomobject]@{ Id = 7 })).Count 'no listener: none of the agent'
 Assert-Equal '9' ((Select-HiveOwnedBy $listen @([pscustomobject]@{ Id = 9 }, [pscustomobject]@{ Id = 3 }) | ForEach-Object { $_.OwningProcess }) -join ',') 'the listener of an agent process'
 
+# ---- install: the data folder is checked again once it is made and locked down ------------------
+# Invoke-HiveInstall runs for real; only what touches Windows is replaced, by a pretend
+# disk that records each folder's rules and who owns what. Nothing on the machine changes.
+$script:Failed = 0
+$script:log = New-Object System.Collections.Generic.List[string]
+$script:fakeRules = @{}
+$script:fakeForeign = @()
+$script:plantIn = ''
+$script:refuse = ''
+function Reset-FakeDisk { $script:log.Clear(); $script:fakeRules = @{}; $script:fakeForeign = @(); $script:plantIn = ''; $script:refuse = '' }
+function Assert-HiveRaised { }
+function Resolve-HiveOwnerSid([string]$Owner) { $SID }
+function Get-HiveBinaryCheck([string]$Exe) { [pscustomobject]@{ Hash = 'aa'; Version = 'hive-desktop 0.0.0' } }
+function Get-HiveNetCheck([string]$NetExe) { [pscustomobject]@{ Hash = 'bb' } }
+function Get-Service { }
+function Test-HiveSameFile([string]$From, [string]$To) { $true }
+function Install-HiveProgram($L, [string]$Exe, [string]$NetExe) { 'unchanged' }
+function Set-HiveFolder([string]$Path, [string]$Sddl) {
+  if ($script:refuse -and $Path.EndsWith($script:refuse)) { throw 'access denied' }
+  if ($script:plantIn -and $Path.EndsWith($script:plantIn) -and -not $script:fakeRules.ContainsKey($Path)) {
+    # The folder exists with the rule it inherits until its own is put on it: another
+    # account makes a file in it in that moment, and goes on owning the file.
+    $script:fakeForeign += "$Path\devices.json (owner $SID)"
+  }
+  $script:fakeRules[$Path] = $Sddl
+  $script:log.Add("lock $Path")
+  $true
+}
+function Install-HiveKeys($L, [string]$OwnerSid) {
+  [void](Set-HiveFolder (Get-HiveDataFolder $L 'secret') (Get-HiveDesktopFolderSddl $OwnerSid)['secret'])
+  $script:log.Add('keys')
+  @('unchanged', 'identity and pairing keys kept')
+}
+function Get-HiveSddl([string]$Path) {
+  if (-not $script:fakeRules.ContainsKey($Path)) { throw "no such folder: $Path" }
+  $script:fakeRules[$Path]
+}
+function Get-HiveForeignOwners([string]$Root) { $script:log.Add('owners'); $script:fakeForeign }
+function Write-HiveTextFile([string]$Path, [string]$Text) { $script:log.Add('write') }
+function Install-HiveService($L, [string]$OwnerSid) { $script:log.Add('service'); 'unchanged' }
+function Remove-HiveOtherRules($L) { 'unchanged' }
+function Start-HiveService($L, [string]$Reload = '') { $script:log.Add('start'); 'ok' }
+function Invoke-HiveVerify { 'shut' }
+
+Reset-FakeDisk
+$script:plantIn = 'devices'
+$stopped = ''
+try { Invoke-HiveInstall $samplePath 'hive-desktop.exe' 'hive-desktop-net.exe' '' } catch { $stopped = $_.Exception.Message }
+Assert-True ($stopped.Contains('devices.json') -and $stopped.Contains("owner $SID")) "a file planted while a folder was being made stops the install: $stopped"
+Assert-Equal 6 @($script:log | Where-Object { $_.StartsWith('lock ') }).Count 'every data folder was made and locked down'
+$lastOwners = $script:log.LastIndexOf('owners')
+$lastLock = [Math]::Max($script:log.LastIndexOf('keys'), $script:log.FindLastIndex([Predicate[string]] { param($e) $e.StartsWith('lock ') }))
+Assert-True ($lastOwners -gt $lastLock) 'the owners are checked after the last folder and the keys are locked down'
+Assert-Equal 'owners' $script:log[0] 'and before anything is touched, as on a second install'
+foreach ($later in @('write', 'service', 'start')) { Assert-False ($script:log -contains $later) "after the planted file nothing more is done: $later" }
+
+Reset-FakeDisk
+$script:refuse = 'public'
+$stopped = ''
+try { Invoke-HiveInstall $samplePath 'hive-desktop.exe' 'hive-desktop-net.exe' '' } catch { $stopped = $_.Exception.Message }
+Assert-True ($stopped.Contains((Get-HiveDataFolder $lay 'public'))) "a folder that could not be locked down stops the install: $stopped"
+Assert-False ($script:log -contains 'start') 'the service is not started on a folder without its rules'
+
+Reset-FakeDisk
+$rules = Get-HiveDesktopFolderSddl $SID
+foreach ($k in $rules.Keys) { [void](Set-HiveFolder (Get-HiveDataFolder $lay $k) $rules[$k]) }
+Assert-Equal 0 @(Get-HiveDataFolderProblems $lay $SID).Count 'locked-down folders with no other owner are safe to use'
+$script:fakeRules[(Get-HiveDataFolder $lay 'config')] = 'D:AI(A;OICIID;FA;;;SY)(A;OICIID;0x1301bf;;;BU)'
+Assert-Equal 1 @(Get-HiveDataFolderProblems $lay $SID).Count 'a folder still on its inherited rules is not'
+
 Write-Output "passed=$script:passes failed=$script:failures"
 if ($script:failures -gt 0) { exit 1 }

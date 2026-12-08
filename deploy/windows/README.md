@@ -12,7 +12,7 @@ reference behind it.
 | `Probe-HiveDesktopTailnet.ps1` | Read-only probe for the desktop agent's Tailscale reading and packet filters ([protocol.md](../../docs/desktop/protocol.md), Tailscale and the packet filters). Run raised; changes nothing. |
 | `HiveDesktop.ps1` | The remote desktop agent: `install`, `update`, `verify`, `off`, `uninstall`. Raised, except `verify`. See [below](#the-desktop-agent-hivedesktopps1). |
 | `desktop-settings.json` | The agent's settings as shipped, with a placeholder origin; `make-desktop-bundle.sh` puts the desk's own in. |
-| `make-desktop-bundle.sh` | Builds `hive-desktop.exe` and `hive-desktop-net.exe` on this host and puts them, `HiveDesktop.ps1`, the settings and `SHA256SUMS` in one folder. |
+| `make-desktop-bundle.sh` | Builds `hive-desktop.exe` and `hive-desktop-net.exe` on this host and puts them, `HiveDesktop.ps1`, the settings and `SHA256SUMS` in one folder; fails if either program is not built. A `desktop-settings.json` already in that folder is kept, with only `origin` and `rp_id` set; the shipped one is written only when there is none. |
 | `tests/` | PowerShell tests (no Pester) and the shared request cases. Run by `tests/test_windows_deploy.py` when `pwsh` is installed. |
 
 ## What the installer changes
@@ -188,11 +188,12 @@ is 1 if any step failed or `verify` found a problem.
 | --- | --- | --- |
 | Captain's account | The account running it; refused if another account is signed in at the screen (then `-Owner <name or SID>`). Must be an `S-1-5-21-…` user. | - |
 | Settings check | `desktop-settings.json` (or `-Settings`) against the agent's own rules (`supervisor/src/files.rs`): known keys only, https origin, `rp_id` its host, loopback desk, full program paths with no quotes, at most 16 apps. | - |
-| Program check | `hive-desktop.exe` (or `-Binary`) and `hive-desktop-net.exe` beside it against `SHA256SUMS` when present; `hive-desktop.exe version` must answer. The net helper is never run here (it refuses an administrator). Without it the install goes on with a problem: the agent cannot open a session. | - |
+| Program check | `hive-desktop.exe` (or `-Binary`) and `hive-desktop-net.exe` beside it against `SHA256SUMS` when present; `hive-desktop.exe version` must answer. The net helper is never run here (it refuses an administrator). Without either program nothing is installed: the agent cannot open a session without its net helper. | - |
 | Data folder owners | Refuses to go on if anything under `C:\ProgramData\HiveDesktop` is owned by an account other than SYSTEM or administrators (one that made a file there first could change its rules later). | - |
 | Program folder | `C:\Program Files\Hive\Desktop`, owner administrators, protected: SYSTEM and administrators full, everyone and `LOCAL SERVICE` (the net helper's account) read and run. `hive-desktop.exe`, `hive-desktop-net.exe` and `HiveDesktop.ps1` copied in. If either installed program differs, the service is stopped first. | Same rules, same file hashes. |
 | Data folders | `config`, `devices` (SYSTEM, administrators), `secret` (SYSTEM writes, administrators read), `pairing` (plus the captain reads), `public` (everyone reads), the folder itself (everyone may list it). Exactly `audit/src/acl.rs`'s SDDL; a test keeps them equal. None names `LOCAL SERVICE`, so the net helper reads none of them. | Same owner and same rules by meaning (protected, same entries in order; Windows' `AI`/`AR` read-back flags ignored). |
 | Keys | `secret\identity.key` (P-256 private scalar, 64 hex digits) with `public\identity.pub` (`04…`, 130 hex digits and a line end), and `pairing\pairing.key` (32 random bytes, 64 hex digits). Made with the folder closed to administrators-only, then `secret` closed to SYSTEM-only writing. | Both files present and well formed: kept. |
+| Data folder check | After the folders and keys exist: every folder must have exactly its rules above, and nothing under `C:\ProgramData\HiveDesktop` may be owned by an account other than SYSTEM or administrators. A folder is made a moment before its rules are put on it, and in that moment it inherits `C:\ProgramData`'s, under which any user can make a file and keep owning it; so the owners are asked again here, and the install stops (no settings, no service, no start) if the check fails. | - |
 | Settings | `config\settings.json`: the settings file with `owner_sid` added (and `port` 48446 if absent), UTF-8 without a byte order mark. Warns when a tile's program does not exist. | Byte for byte the same. |
 | Event Log source | `HiveDesktop` in the Application log. | Exists. |
 | Service | `HiveDesktop`: `"C:\Program Files\Hive\Desktop\hive-desktop.exe" service`, LocalSystem, automatic; restart after 5 s, 5 s, 60 s on failure; rules `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCRPWPDTLOCRRC;;;<captain>)`, so no other account can query, start, stop or arm it. | Same program, start, account and rules. |
@@ -206,6 +207,9 @@ Checks the new `hive-desktop.exe` and `hive-desktop-net.exe` as above, stops the
 (a live session ends and the PC locks), ends any helper left running from the program
 folder, copies the programs and the script in, starts the service and runs `verify`.
 Unchanged when both hashes are already the installed ones. Settings, keys and devices are not touched.
+Refuses when `hive-desktop-net.exe` is not beside `hive-desktop.exe`. A service that is
+Disabled (after `off`) is not started and stays Disabled: the programs are replaced and
+the start step reports `skipped`; only `install` sets it back to automatic.
 
 ### `verify`
 

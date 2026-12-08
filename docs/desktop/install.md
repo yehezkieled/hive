@@ -32,7 +32,10 @@ It builds the agent for Windows and puts five files in that folder: `hive-deskto
 (the service), `hive-desktop-net.exe` (its net helper, the only part that talks to the
 network, run with almost no rights), `HiveDesktop.ps1`, `desktop-settings.json` and
 `SHA256SUMS`. It prints the checksums; the worker sends you the line for
-`hive-desktop.exe`.
+`hive-desktop.exe`. Without both programs it makes no bundle. A `desktop-settings.json`
+already in the folder is kept, with only `origin` and `rp_id` set again, so an app list
+you edited there stays yours; the shipped settings are written only when the folder has
+none.
 
 **You should see** the folder `Downloads\HiveDesktop` with those five files.
 
@@ -65,13 +68,19 @@ second run:
 - `[ok] program: hive-desktop 0.1.0, sha256 …`: compare the start of that number with the
   line the worker sent you. If they differ, stop and tell firstmate.
 - `[ok] net helper: hive-desktop-net.exe, sha256 …`
-- `program folder`, `data folders`, `keys`, `settings`, `event log source`, `service`,
-  `firewall` (`no rule but the service's own while armed`)
+- `program folder`, `data folders`, `keys`, `[ok] data folder owners`, `settings`,
+  `event log source`, `service`, `firewall` (`no rule but the service's own while armed`)
 - `[ok] start the service: running, state idle, version 0.1.0`
 - then the check of step 4, ending in `door: SHUT` and `problems: 0`.
 
 If it says the account at the screen is not the one running it, you opened PowerShell
 as a different administrator: close it and open it again signed in as yourself.
+
+If it stops with `the data folder is not safe to use`, another program made a file in
+the agent's data folder while it was being set up, or a folder could not be given its
+access rules. Nothing more was installed and the service was not started. Tell
+firstmate; the way back is `uninstall`, then `install`. It also refuses to start when
+`hive-desktop-net.exe` is not beside the script.
 
 What it changed on the PC:
 
@@ -192,7 +201,8 @@ check the PC is locked.
 
 ## When a new build comes: update (about 3 minutes)
 
-**Worker** makes a new bundle in the same folder (step 1). **You**, raised:
+**Worker** makes a new bundle in the same folder (step 1); the `desktop-settings.json`
+there, with any app list you edited, is kept. **You**, raised:
 
 ```powershell
 cd $HOME\Downloads\HiveDesktop
@@ -205,6 +215,9 @@ idle`, then the door check ending in `door: SHUT`. A live session ends and the P
 when the service stops. Settings, keys and the enrolled iPad are kept. A changed
 `desktop-settings.json` needs `install` instead of `update`; it restarts the running
 service so the agent reads it (`start the service: restarted for the new settings`).
+After a break-glass `off`, `update` still replaces the programs but leaves the service
+Disabled and stopped (`[skipped] start the service`): only `install` enables it again.
+`update` refuses a bundle without `hive-desktop-net.exe`.
 
 ---
 

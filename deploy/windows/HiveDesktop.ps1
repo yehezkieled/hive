@@ -21,7 +21,8 @@
                already exist are kept.
     update     Stops the service, replaces the two programs and this script,
                starts the service again. About a minute. Settings, keys and
-               enrolled devices are kept.
+               enrolled devices are kept. A service that is Disabled (after
+               "off") is left Disabled and stopped: only "install" enables it.
     verify     Prints the service, the firewall rules, the packet filters, the
                port and the access rules, then one line: the door is shut,
                tailnet-only or OPEN. Changes nothing. Exit code 0 only when the
@@ -35,8 +36,9 @@
                folder (keys, enrolled devices, logs). Leaves nothing behind.
 
   Nothing here downloads anything. The programs come from the folder this
-  script is in (or -Binary, with hive-desktop-net.exe beside it); their SHA-256
-  is checked against SHA256SUMS when that file is beside them. The steps for
+  script is in (or -Binary, with hive-desktop-net.exe beside it), and both must
+  be there; their SHA-256 is checked against SHA256SUMS when that file is beside
+  them. The steps for
   each sitting are in docs/desktop/install.md;
   the contract is docs/desktop/protocol.md section 10.
 
@@ -514,6 +516,22 @@ function Get-HiveForeignOwners([string]$Root) {
   return $bad
 }
 
+function Get-HiveDataFolderProblems($L, [string]$OwnerSid) {
+  # What makes the data folder unsafe to use: a folder of protocol.md 10.3 that is missing
+  # or lacks its protected rule, and anything owned by an account other than SYSTEM and
+  # administrators (a new folder inherits C:\ProgramData's rule until its own is put on it).
+  $problems = @()
+  $want = Get-HiveDesktopFolderSddl $OwnerSid
+  foreach ($k in $want.Keys) {
+    $path = Get-HiveDataFolder $L $k
+    $have = ''
+    try { $have = Get-HiveSddl $path } catch { $have = "(unreadable: $($_.Exception.Message))" }
+    if (-not (Test-HiveSameAccess $have $want[$k])) { $problems += "$path has the rules $have, not $($want[$k])" }
+  }
+  foreach ($f in @(Get-HiveForeignOwners $L.DataDir)) { $problems += "$f is not owned by SYSTEM or administrators" }
+  return $problems
+}
+
 function Get-HiveBinaryCheck([string]$Exe) {
   # The program's version line and SHA-256, after checking SHA256SUMS when it is beside it.
   if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "not found: $Exe" }
@@ -531,9 +549,9 @@ function Get-HiveBinaryCheck([string]$Exe) {
 }
 
 function Get-HiveNetCheck([string]$NetExe) {
-  # The net helper's SHA-256, after checking SHA256SUMS when it is beside it; $null when
-  # the file is not there. It is never run here: it refuses an administrator's token.
-  if (-not (Test-Path -LiteralPath $NetExe -PathType Leaf)) { return $null }
+  # The net helper's SHA-256, after checking SHA256SUMS when it is beside it. It is never
+  # run here: it refuses an administrator's token.
+  if (-not (Test-Path -LiteralPath $NetExe -PathType Leaf)) { throw "not found: $NetExe (the agent cannot open a session without its net helper)" }
   $hash = (Get-FileHash -LiteralPath $NetExe -Algorithm SHA256).Hash.ToLowerInvariant()
   $sums = Join-Path (Split-Path -Parent $NetExe) 'SHA256SUMS'
   if (Test-Path -LiteralPath $sums) {
@@ -594,7 +612,7 @@ function Read-HiveStatus($L) {
 function Install-HiveProgram($L, [string]$Exe, [string]$NetExe) {
   $changed = Set-HiveFolder $L.ProgramDir (Get-HiveProgramSddl)
   if (Copy-HiveFile $Exe $L.Exe) { $changed = $true }
-  if ((Test-Path -LiteralPath $NetExe -PathType Leaf) -and (Copy-HiveFile $NetExe $L.NetExe)) { $changed = $true }
+  if (Copy-HiveFile $NetExe $L.NetExe) { $changed = $true }
   if ($PSCommandPath -and $PSCommandPath -ne $L.Script) {
     if (Copy-HiveFile $PSCommandPath $L.Script) { $changed = $true }
   }
@@ -702,7 +720,6 @@ function Remove-HiveArmedRules($L) {
 function Start-HiveService($L, [string]$Reload = '') {
   # Starts the service. The agent reads its settings and keys only when it starts, so when
   # $Reload names what changed, a service that runs is stopped and started again.
-  Set-Service -Name $L.Service -StartupType Automatic
   $s = Get-Service -Name $L.Service
   $how = 'running'
   if ($Reload -and [string]$s.Status -ne 'Stopped') {
@@ -734,14 +751,13 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe
   $bin = Get-HiveBinaryCheck $Exe
   Write-HiveStep 'ok' 'program' "$($bin.Version), sha256 $($bin.Hash)"
   $net = Get-HiveNetCheck $NetExe
-  if ($null -eq $net) { Write-HiveStep 'problem' 'net helper' "$NetExe is missing: the agent installs, but cannot open a session" }
-  else { Write-HiveStep 'ok' 'net helper' "hive-desktop-net.exe, sha256 $($net.Hash)" }
+  Write-HiveStep 'ok' 'net helper' "hive-desktop-net.exe, sha256 $($net.Hash)"
   $foreign = @(Get-HiveForeignOwners $L.DataDir)
   if ($foreign.Count) { throw "these are not owned by SYSTEM or administrators, so the data folder is not used: $($foreign -join '; '). Run 'uninstall', then 'install'." }
 
   $svc = Get-Service -Name $L.Service -ErrorAction SilentlyContinue
   $differs = ((Test-Path -LiteralPath $L.Exe) -and -not (Test-HiveSameFile $Exe $L.Exe)) -or
-    ($null -ne $net -and (Test-Path -LiteralPath $L.NetExe) -and -not (Test-HiveSameFile $NetExe $L.NetExe))
+    ((Test-Path -LiteralPath $L.NetExe) -and -not (Test-HiveSameFile $NetExe $L.NetExe))
   if ($null -ne $svc -and $differs) {
     Invoke-HiveStep 'stop the service to replace the programs' { Stop-HiveService $L }
   }
@@ -761,6 +777,9 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe
     if ($r[0] -eq 'changed') { $reload.Add('keys') }
     $r
   }
+  $unsafe = @(Get-HiveDataFolderProblems $L $ownerSid)
+  if ($unsafe.Count) { throw "the data folder is not safe to use, so nothing more is installed and the service is not started: $($unsafe -join '; '). Run 'uninstall', then 'install'." }
+  Write-HiveStep 'ok' 'data folder owners' 'every folder has its rules; everything in them is owned by SYSTEM or administrators'
   Invoke-HiveStep 'settings' {
     $json = ConvertTo-HiveDesktopSettingsJson $s $ownerSid
     $now = $null
@@ -797,9 +816,8 @@ function Invoke-HiveUpdate([string]$Exe, [string]$NetExe) {
   Write-HiveStep 'info' 'installed' $before
   Write-HiveStep 'ok' 'new program' "$($bin.Version), sha256 $($bin.Hash)"
   $net = Get-HiveNetCheck $NetExe
-  if ($null -eq $net) { Write-HiveStep 'problem' 'net helper' "$NetExe is missing: the installed one is kept" }
-  else { Write-HiveStep 'ok' 'new net helper' "hive-desktop-net.exe, sha256 $($net.Hash)" }
-  $same = (Test-HiveSameFile $Exe $L.Exe) -and ($null -eq $net -or (Test-HiveSameFile $NetExe $L.NetExe))
+  Write-HiveStep 'ok' 'new net helper' "hive-desktop-net.exe, sha256 $($net.Hash)"
+  $same = (Test-HiveSameFile $Exe $L.Exe) -and (Test-HiveSameFile $NetExe $L.NetExe)
   if ($same) {
     Write-HiveStep 'unchanged' 'programs' 'the installed programs are already these'
     if ($PSCommandPath -and $PSCommandPath -ne $L.Script) { [void](Copy-HiveFile $PSCommandPath $L.Script) }
@@ -807,7 +825,14 @@ function Invoke-HiveUpdate([string]$Exe, [string]$NetExe) {
     Invoke-HiveStep 'stop the service' { Stop-HiveService $L }
     Invoke-HiveStep 'replace the programs' { Install-HiveProgram $L $Exe $NetExe }
   }
-  Invoke-HiveStep 'start the service' { Start-HiveService $L }
+  if ((Get-HiveService $L.Service).StartMode -eq 'Disabled') {
+    Invoke-HiveStep 'start the service' {
+      [void](Stop-HiveService $L)
+      @('skipped', "it is Disabled (break-glass 'off'): left Disabled and stopped; 'install' enables it again")
+    }
+  } else {
+    Invoke-HiveStep 'start the service' { Start-HiveService $L }
+  }
   Write-Host ''
   Invoke-HiveVerify | Out-Null
 }
@@ -1050,10 +1075,13 @@ function Invoke-HiveVerify {
           if ($k) { $name = "folder $k" }
           if (Test-HiveSameAccess $have $want[$k]) { Write-HiveStep 'ok' $name 'access rules as protocol.md 10.3' } else { Write-HiveStep 'problem' $name "rules are $have, not $($want[$k])" }
         }
-        $have = Get-HiveSddl $L.ProgramDir
+        $have = ''
+        try { $have = Get-HiveSddl $L.ProgramDir } catch { $have = "(unreadable: $($_.Exception.Message))" }
         if (Test-HiveSameAccess $have (Get-HiveProgramSddl)) { Write-HiveStep 'ok' 'program folder' 'access rules as protocol.md 10.3' } else { Write-HiveStep 'problem' 'program folder' "rules are $have" }
-        $foreign = @(Get-HiveForeignOwners $L.DataDir)
-        if ($foreign.Count) { Write-HiveStep 'problem' 'owners' ($foreign -join '; ') }
+        try {
+          $foreign = @(Get-HiveForeignOwners $L.DataDir)
+          if ($foreign.Count) { Write-HiveStep 'problem' 'owners' ($foreign -join '; ') }
+        } catch { Write-HiveStep 'problem' 'owners' "could not be read: $($_.Exception.Message)" }
       } else {
         Write-HiveStep 'problem' 'access rules' 'the settings name no captain account'
       }
