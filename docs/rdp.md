@@ -19,8 +19,11 @@ already let the tailnet reach any port on the PC's tailnet address, port 3389
 included. The door only keeps Remote Desktop unreachable where those rules do not
 apply; the page's firewall check says which case holds.
 
-The Desktop tab always shows a **Backup: Windows Remote Desktop** card with the
-door's state in a word and a link to this page, whether or not the tab's own
+The Desktop tab always shows a **Backup: Windows Remote Desktop** card whose
+chip is Windows' own Remote Desktop, in the Machine page's Remote Desktop row's
+words (Unknown until it has been read), and a link to this page with the door's
+state beside it as the extra door ("Extra door: off", "shut", "open until" a
+time, or "unknown"), whether or not the tab's own
 remote desktop (`HIVE_GATEWAY_DESKTOP`, [desktop.md](desktop.md)) is on. The two
 switches are independent.
 

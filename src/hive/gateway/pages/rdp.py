@@ -148,17 +148,35 @@ def _door(view: rdp.RdpView, ctx: Ctx) -> str:
 RDP_PATH = "/machine/desktop/rdp"
 
 
-def rdp_card(view: rdp.RdpView, ctx: Ctx) -> str:
-    """The Desktop tab's card for the backup: Windows' own Remote Desktop, and a link to the
-    optional door's page with the door's state in a word."""
+def _backup_chip(row: machine.Row | None) -> str:
+    """Windows' own Remote Desktop in the Machine page's words, or Unknown with no reading."""
+    if row is None or row.state == machine.UNKNOWN:
+        return _sc("unk", "Unknown")
+    return _sc(_MCHIP[row.state], row.headline)
+
+
+def _extra_door(view: rdp.RdpView, ctx: Ctx) -> str:
+    """The optional door's state, labelled as the extra door: off, shut, open or unknown."""
+    if view.state == rdp.OPEN and view.until is not None:
+        word = f"open until {_until(view.until, ctx)}"
+    else:
+        word = {rdp.OFF: "off", rdp.SHUT: "shut", rdp.OPEN: "open"}.get(view.state, "unknown")
+    return f"<span class=rdpcard__door>Extra door: {word}</span>"
+
+
+def rdp_card(row: machine.Row | None, door: rdp.RdpView, ctx: Ctx) -> str:
+    """The Desktop tab's card for the backup: Windows' own Remote Desktop as the Machine page
+    reads it, and a link to the optional door's page with the door's state beside it."""
     return (
         "<section class=rdpcard aria-label='Backup: Windows Remote Desktop'>"
         "<div class=rdpcard__h><h2>Backup: Windows Remote Desktop</h2>"
-        f"{_chip(view, ctx)}</div>"
+        f"{_backup_chip(row)}</div>"
         "<p>If this tab does not work, Microsoft’s Windows App on the iPad reaches the PC’s own "
         f"Remote Desktop over your tailnet, set up at the PC (<code>{rdp.SITTING}</code>). "
         "The door is an optional extra: the desk opens it for 30 minutes.</p>"
-        f"<a class='btn btn--s' href='{RDP_PATH}'>Remote Desktop door</a></section>"
+        "<div class=rdpcard__h>"
+        f"<a class='btn btn--s' href='{RDP_PATH}'>Remote Desktop door</a>"
+        f"{_extra_door(door, ctx)}</div></section>"
     )
 
 

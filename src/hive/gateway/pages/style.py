@@ -527,6 +527,7 @@ border:1px solid var(--line2);border-radius:var(--r2);background:var(--card)}
 .rdpcard h2{margin:0;font:600 16px/1.3 var(--ft)}
 .rdpcard p{margin:0;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
 .rdpcard a.btn{text-decoration:none}
+.rdpcard__door{font-size:14px;color:var(--muted)}
 /* the Run page: the Linux fixes, the Windows fixes and the last runs, side by side */
 .run{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media (min-width:641px) and (max-width:1179px){

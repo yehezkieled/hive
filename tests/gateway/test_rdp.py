@@ -1096,26 +1096,59 @@ def test_the_desktop_tab_carries_the_backup_whichever_switch_is_on(
     assert "<h2>Backup: Windows Remote Desktop</h2>" in card
     assert "<code>docs/anywhere-sitting.md</code>" in card
     assert "<a class='btn btn--s' href='/machine/desktop/rdp'>Remote Desktop door</a>" in card
-    assert ("<span class='sc sc--q'><i></i>Off</span>" in card) is not door
+    assert "<span class='sc sc--unk'><i></i>Unknown</span>" in card  # no reading yet
+    assert ("Extra door: off" in card) is not door
+    assert ("Extra door: shut" in card) is door
     assert ("The Desktop is switched off on this desk" in tab) is not native
     assert ("<ul class=tiles" in tab) is native
     assert (native_act.status_code == 404) is not native, native_act.text
     assert (door_act.status_code == 404) is not door, door_act.text
-    if not door:  # the door's switch off: not one Tailscale command, whatever the tab did
-        assert rig.calls() == [] and rig.systemctl_calls() == []
+    if not door:  # the door's switch off: no door command, whatever the tab did
+        assert not any(c[:1] == ["serve"] for c in rig.calls()), rig.calls()
+        assert not any("hive-rdp-shut.timer" in c for c in rig.systemctl_calls())
+
+
+@pytest.mark.parametrize("door", [False, True])
+def test_the_backup_card_shows_windows_remote_desktop_not_the_door(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, door: bool
+) -> None:
+    """The trip posture (Remote Desktop on behind the tailnet-only rule) reads as on, in the
+    Machine page's words, whether the door is switched on or off; the door's state is only
+    ever the extra door's."""
+    readings = _readings(tailnet=1)
+    monkeypatch.setattr(machine.MachineMonitor, "peek", lambda self: readings)
+    with desk(rig, rdp=door) as client:
+        card = CARD_RE.findall(client.get("/machine/desktop", headers=GOOD).text)[0]
+    head = card.split("</div>", 1)[0]
+    assert "<span class='sc sc--ok'><i></i>On for the trip, tailnet only</span>" in head
+    assert ">Off<" not in head and ">Shut<" not in head and "Extra door" not in head
+    assert f"Extra door: {'shut' if door else 'off'}" in card
+
+
+def test_the_backup_card_warns_when_the_firewall_lets_more_in(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readings = _readings(rules=("RemoteDesktop-UserMode-In-TCP",))
+    monkeypatch.setattr(machine.MachineMonitor, "peek", lambda self: readings)
+    with desk(rig, rdp=False) as client:
+        card = CARD_RE.findall(client.get("/machine/desktop", headers=GOOD).text)[0]
+    assert "<span class='sc sc--warn'><i></i>On, firewall open</span>" in card
 
 
 # ---- the page's states --------------------------------------------------------------------------
 
 
 def _readings(
-    on: bool = True, rules: tuple[str, ...] | None = (), remote: bool | None = False
+    on: bool = True,
+    rules: tuple[str, ...] | None = (),
+    remote: bool | None = False,
+    tailnet: int = 0,
 ) -> machine.Readings:
     from tests.gateway import test_machine as tm
 
     state = "remote" if remote else "signed-in"
     readings = tm.good(
-        remote_desktop=machine.RemoteDesktop(on, rules),
+        remote_desktop=machine.RemoteDesktop(on, rules, tailnet),
         session=machine.Session(state, False, remote),
     )
     return replace(readings, at=NOW)
