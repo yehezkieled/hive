@@ -208,5 +208,10 @@ Assert-Equal 2 @(Get-HiveArmedRuleProblems $tcp $net 48446).Count 'any protocol,
 foreach ($e in @('100.64.0.0/10', '100.64.0.1', '100.64.0.1/32', '100.127.255.254/255.255.255.255')) { Assert-True (Test-HiveTailnetRemote $e) "tailnet remote: $e" }
 foreach ($e in @('Any', 'LocalSubnet', '100.64.0.0/9', '100.64.0.0/255.128.0.0', '0.0.0.0/0', '100.128.0.1', '10.0.0.1/32', '')) { Assert-False (Test-HiveTailnetRemote $e) "not a tailnet remote: $e" }
 
+$listen = @([pscustomobject]@{ OwningProcess = 7 }, [pscustomobject]@{ OwningProcess = 9 })
+Assert-Equal 0 @(Select-HiveOwnedBy $listen @()).Count 'no agent process: no agent listener'
+Assert-Equal 0 @(Select-HiveOwnedBy @() @([pscustomobject]@{ Id = 7 })).Count 'no listener: none of the agent'
+Assert-Equal '9' ((Select-HiveOwnedBy $listen @([pscustomobject]@{ Id = 9 }, [pscustomobject]@{ Id = 3 }) | ForEach-Object { $_.OwningProcess }) -join ',') 'the listener of an agent process'
+
 Write-Output "passed=$script:passes failed=$script:failures"
 if ($script:failures -gt 0) { exit 1 }
