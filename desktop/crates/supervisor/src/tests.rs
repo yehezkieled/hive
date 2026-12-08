@@ -51,8 +51,11 @@ struct Win {
     /// Every frame sent to a client, never taken: clients open them in order.
     outs: Vec<(u32, Channel, Vec<u8>)>,
     tailnet: Option<Status>,
-    /// What `tailnet()` last returned: whois takes the path from it, as on Windows.
+    /// What `tailnet()` last returned when it read one: whois takes the path from it,
+    /// as on Windows.
     last_status: Option<Status>,
+    /// Whether the status read answers; whois still does when it does not.
+    status_ok: bool,
     filters_ok: bool,
     net_ok: bool,
     session_ok: bool,
@@ -88,6 +91,7 @@ impl Win {
                 peers: vec![peer("ipad", IPAD), peer("phone", PHONE)],
             }),
             last_status: None,
+            status_ok: true,
             filters_ok: true,
             net_ok: true,
             session_ok: true,
@@ -181,8 +185,13 @@ impl Host for Win {
         self.did.push(Did::RemoveFilters);
     }
     fn tailnet(&mut self) -> Option<Status> {
-        self.last_status = self.tailnet.clone();
-        self.last_status.clone()
+        if !self.status_ok {
+            return None;
+        }
+        if self.tailnet.is_some() {
+            self.last_status.clone_from(&self.tailnet);
+        }
+        self.tailnet.clone()
     }
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer> {
         let s = self.tailnet.as_ref()?;
@@ -1633,6 +1642,27 @@ fn the_device_is_checked_again_every_minute() {
         w.win
             .to_session()
             .contains(&ToSession::End(EndReason::Device))
+    );
+}
+
+#[test]
+fn a_failed_status_read_at_the_recheck_keeps_the_path() {
+    let mut w = World::new();
+    let mut c = w.open();
+    w.pass(&mut c, MINUTE - 5 * SECOND, false);
+    w.win.status_ok = false;
+    w.win.take();
+    w.later(5 * SECOND);
+    assert!(
+        !w.win
+            .to_session()
+            .iter()
+            .any(|r| matches!(r, ToSession::Path(_) | ToSession::End(_)))
+    );
+    assert!(
+        !w.auth_to(&mut c)
+            .iter()
+            .any(|m| matches!(m, AuthS2c::Notice(Notice::PathChanged(_))))
     );
 }
 

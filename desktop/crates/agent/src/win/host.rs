@@ -34,8 +34,10 @@ pub struct WinHost {
     audit: AuditLog<File, Coarse>,
     /// The desk, on loopback: the net helper's one TCP peer.
     desk: SocketAddrV4,
-    /// The last status read, which arming reads just before it installs the filters:
-    /// the PC's tailnet address and each peer's path.
+    /// The PC's tailnet address from the latest status read, which arming reads just
+    /// before it installs the filters; `None` when that read failed.
+    tailnet_addr: Option<Ipv4Addr>,
+    /// The last status read that succeeded, for each peer's path.
     last_status: Option<Status>,
     /// The packet filters while armed.
     filters: Option<Installed>,
@@ -52,6 +54,7 @@ impl WinHost {
             net: None,
             audit,
             desk,
+            tailnet_addr: None,
             last_status: None,
             filters: None,
         }
@@ -144,7 +147,7 @@ impl Host for WinHost {
         self.remove_filters();
         // The tailnet address is the one the status just read gave; without it there is
         // nothing to bind the filters to.
-        let Some(tailnet) = self.last_status.as_ref().map(|s| s.self_node.addr) else {
+        let Some(tailnet) = self.tailnet_addr else {
             return false;
         };
         let Ok(plan) = plan(tailnet, port, allowlist, self.desk) else {
@@ -171,8 +174,12 @@ impl Host for WinHost {
     }
 
     fn tailnet(&mut self) -> Option<Status> {
-        self.last_status = tailscale::status().ok();
-        self.last_status.clone()
+        let status = tailscale::status().ok();
+        self.tailnet_addr = status.as_ref().map(|s| s.self_node.addr);
+        if status.is_some() {
+            self.last_status.clone_from(&status);
+        }
+        status
     }
 
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer> {
