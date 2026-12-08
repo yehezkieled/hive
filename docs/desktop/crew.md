@@ -370,10 +370,10 @@ On `GRANT_ASSERT`:
 6. **The passkey check** against the body it kept. The client cannot change the body
    after the challenge. A failure is status 5 and one failed touch.
 7. Steps 1, 3 and 4 again, since the desktop may have changed during the touch.
-8. It makes the grant: a 16-byte random grant id; the grant's end is the instant the
-   touch was verified at step 6 plus the minutes. It starts the scan helper, has the session helper start the crew helper and
-   draw the banner; writes `crew-grant`; updates `crew.json`; has the net helper `poke`
-   the desk; answers `GRANT_RESULT` 1.
+8. It makes the grant: a 16-byte random grant id; the grant's end is the instant the touch
+   was verified at step 6 plus the minutes. It starts the scan helper, has the session
+   helper start the crew helper and draw the banner; writes `crew-grant`; updates
+   `crew.json`; has the net helper `poke` the desk; answers `GRANT_RESULT` 1.
 
 A grant touch is a verified touch like any other
 ([protocol.md, 4.3](protocol.md#43-timers)): it sets the session's end to 60 minutes from
@@ -1115,13 +1115,16 @@ unknown.
 
 **Open decision 1, for the captain, before any crew code is written.** "Never touch my
 financials" is not fully met with hand-over `any`, the installed setting. At tier 4 the
-crew can start a browser of his, and the page it opens can load and run, signed in as
-him, before the guard trips ([financial-guard.md](financial-guard.md#r4-tier-4-the-whole-desktop), R4); in hand-over nobody is watching when that happens
-([R6](financial-guard.md#r6-hand-over)). Recommended: hand-over for one-app tiers only ([C5b](financial-guard.md#11-choices-and-a-recommendation), `handover = one-app`), together
-with keeping money off this PC (C1). The installed setting stays `any` and the ceiling
-stays 4 until he answers: it is his call. Nothing of the crew channel is built until he
-has answered it. The channel does not wait for the earlier checkpoints; its first code
-waits for this one answer.
+crew can start a browser of his, and the page it opens can load and run, signed in as him,
+before the guard trips
+([financial-guard.md](financial-guard.md#r4-tier-4-the-whole-desktop), R4); in hand-over
+nobody is watching when that happens ([R6](financial-guard.md#r6-hand-over)). Recommended:
+hand-over for one-app tiers only
+([C5b](financial-guard.md#11-choices-and-a-recommendation), `handover = one-app`),
+together with keeping money off this PC (C1). The installed setting stays `any` and the
+ceiling stays 4 until he answers: it is his call. Nothing of the crew channel is built
+until he has answered it. The channel does not wait for the earlier checkpoints; its first
+code waits for this one answer.
 
 Nothing in this document has run on Windows. Each row is `[UNSURE]` until its test is
 done. The tests marked "probe" read and change nothing on the PC beyond their own

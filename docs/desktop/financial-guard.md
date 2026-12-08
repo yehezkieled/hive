@@ -634,8 +634,8 @@ the guard until it is added at the PC. The baseline goes stale without updates.
 
 The rules err towards yes, so work will sometimes stop for a tracking number, a phone
 number, a row of figures in a table or a page that mentions checkout
-([section 5](#5-the-card-number-rule)). Anything running as him can also make the guard trip on purpose
-by opening a browser. Both only stop the crew.
+([section 5](#5-the-card-number-rule)). Anything running as him can also make the guard
+trip on purpose by opening a browser. Both only stop the crew.
 
 ### R10. The review store
 
@@ -745,5 +745,5 @@ document is written.
 | Windows Remote Desktop is switched on, tailnet only, for the trip, with the Windows password as its gate | [ADR 0038](../adr/0038-remote-desktop-door-and-trip-backup.md) in this repository. Not checked on the PC from here. |
 | The net helper's token and its packet filters, which the scan helper's rights are modelled on | [protocol.md, 10.7 and 10.8](protocol.md#108-the-net-helpers-rights). Proposed there and `[UNSURE]` until checkpoint 2. |
 
-Not checked against any source, and marked `[UNSURE]` where used: how long an unanswered admin prompt stays; every statement
-about what the session helper can read on this PC.
+Not checked against any source, and marked `[UNSURE]` where used: how long an unanswered
+admin prompt stays; every statement about what the session helper can read on this PC.
