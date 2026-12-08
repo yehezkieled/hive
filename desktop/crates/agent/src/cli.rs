@@ -9,7 +9,7 @@ use hive_desktop_audit::utc;
 use hive_desktop_auth::devices::{Label, NodeId};
 use hive_desktop_auth::enrol::PasskeyKind;
 use hive_desktop_auth::rules::limits::CONSOLE_ANSWER;
-use hive_desktop_auth_console::{ConfirmCode, Decision, LineConsole, Prompt};
+use hive_desktop_auth_console::{ConfirmCode, Decision, Prompt};
 use hive_desktop_pipe::console::{EnrolState, Outcome, Pending, Reply, Request};
 use hive_desktop_wire::signoff::fingerprint_text;
 
@@ -83,21 +83,6 @@ pub trait Captain {
     ) -> Result<String, Decision>;
     /// Says how the enrolment went, once the supervisor has said.
     fn report(&mut self, stored: Result<(), &str>);
-}
-
-impl<W: Write> Captain for LineConsole<W> {
-    fn ask(
-        &mut self,
-        prompt: &Prompt,
-        code: &ConfirmCode,
-        within: Duration,
-    ) -> Result<String, Decision> {
-        self.ask_with_code(prompt, code, within)
-    }
-
-    fn report(&mut self, stored: Result<(), &str>) {
-        LineConsole::report(self, stored);
-    }
 }
 
 /// The raised console's side of one command: talks to the supervisor through `link`,

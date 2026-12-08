@@ -2169,7 +2169,7 @@ fn the_right_code_typed_late_is_too_late() {
     );
 }
 
-/// 6.8: the captain's `yes` is for the one device the console showed.
+/// 6.8: the fresh code the captain types back is for the one device the console showed.
 #[test]
 fn a_second_enrol_sign_off_is_refused_while_one_waits_for_the_console() {
     let mut w = World::new();
@@ -2197,7 +2197,7 @@ fn a_second_enrol_sign_off_is_refused_while_one_waits_for_the_console() {
 }
 
 /// 6.8: a device waiting for the captain's answer leaves only by an answer that is logged
-/// and closes the opening, so no other device can take its place under the same `yes`.
+/// and closes the opening, so no other device can take its place under the same code.
 #[test]
 fn whatever_ends_a_pending_enrolment_tells_the_device_logs_it_and_closes_the_opening() {
     type Trigger = fn(&mut World, &Client);
