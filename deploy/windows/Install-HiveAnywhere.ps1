@@ -173,6 +173,27 @@ function Test-HiveTaskMatches($Task, [string]$Expected, [scriptblock]$Resolver =
 # Task Scheduler folder paths take ONE leading backslash: '\Hive', and '\' for the
 # root. A doubled one ('\\Hive' in single quotes is two backslashes) is an invalid
 # name, 0x8007007B. Returns $null only when the folder does not exist.
+# Task Scheduler stores a task's SDDL in its own form (no P flag, GRGX as 0x1200a9, an
+# extra SYSTEM read entry), so the text never equals what was set. Compare who may do
+# what: SYSTEM and Administrators full control, this user read and run only, nobody else.
+function Test-HiveHelperTaskAccess([string]$Sddl, [string]$UserSid) {
+  $dacl = [regex]::Match("$Sddl", 'D:[A-Z]*((?:\([^)]*\))+)')
+  if (-not $dacl.Success) { return $false }
+  $system = $false; $admins = $false; $user = $false
+  foreach ($ace in [regex]::Matches($dacl.Groups[1].Value, '\(([^)]*)\)')) {
+    $f = $ace.Groups[1].Value.Split(';')
+    if ($f.Count -ne 6 -or $f[0] -ne 'A') { return $false }
+    $rights = $f[2]
+    $sid = switch ($f[5]) { 'SY' { 'S-1-5-18' } 'BA' { 'S-1-5-32-544' } default { $f[5] } }
+    $full = $rights -in @('FA', 'GA', '0x1f01ff', '0x10000000')
+    if ($sid -eq 'S-1-5-18') { if ($full) { $system = $true }; continue }
+    if ($sid -eq 'S-1-5-32-544') { if ($full) { $admins = $true }; continue }
+    if ($sid -ne $UserSid -or $rights -notin @('GRGX', 'GXGR', '0x1200a9')) { return $false }
+    $user = $true
+  }
+  return $system -and $admins -and $user
+}
+
 function Get-HiveTaskFolder($Service, [string]$Path) {
   try {
     return $Service.GetFolder($Path)
@@ -306,10 +327,23 @@ function New-HiveDirectory([string]$Step, [string]$Path) {
   }
 }
 
+# Not Get-FileHash: on Windows PowerShell 5.1 it honours -WhatIf and returns nothing,
+# which failed step e in the -WhatIf preview. Same SHA-256 hex, read straight from .NET.
+function Get-HiveFileHash([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+}
+
 function Copy-HiveFile([string]$Step, [string]$Source, [string]$Destination) {
   if (-not (Test-Path -LiteralPath $Source)) { throw "missing $Source" }
   if ((Test-Path -LiteralPath $Destination) -and
-      (Get-FileHash -LiteralPath $Source).Hash -eq (Get-FileHash -LiteralPath $Destination).Hash) {
+      (Get-HiveFileHash $Source) -eq (Get-HiveFileHash $Destination)) {
     Add-Result $Step 'unchanged' "$Destination is current"
     return
   }
@@ -584,7 +618,7 @@ Invoke-Step 'a. Tailscale unattended' {
       throw 'helper task not found after registering'
     }
     $have = $task.GetSecurityDescriptor(4)
-    if ($have -eq $sddl) { Add-Result $step 'unchanged' 'this user may start the helper task'; return }
+    if (Test-HiveHelperTaskAccess $have $userSid) { Add-Result $step 'unchanged' 'this user may start the helper task'; return }
     if ($PSCmdlet.ShouldProcess('\Hive\Hive Admin Helper', 'allow this user to start it')) {
       $task.SetSecurityDescriptor($sddl, 0)
       Add-Result $step 'changed' 'this user may start the helper task (read and run only)'
