@@ -140,7 +140,9 @@ def add_page_routes(app: FastAPI, s: Services) -> None:
         """The chain that has to hold, read-only. Renders the cached readings at once; a
         stale cache starts a probe round behind this response, never in front of it."""
         snap = await s.provider.get()
-        view = machine.build_view(s.monitor.peek(), time.time(), s.monitor.started_at)
+        view = machine.build_view(
+            s.monitor.peek(), time.time(), s.monitor.started_at, desktop_on=s.settings.desktop
+        )
         return HTMLResponse(pages.render_machine(view, await s.ctx_for(snap, "/machine")))
 
     @app.get("/chat", response_class=HTMLResponse)

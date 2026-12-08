@@ -51,6 +51,16 @@ SERVICE = "HiveDesktop"
 ARM_CODE = "200"
 STATES = ("off", "idle", "armed", "enrol", "live", "ending", "fault")
 FAULT_WORDS = ("tailscale", "no-device", "port", "helper", "screen", "encoder", "settings")
+# Each fault word (protocol.md 12.3) in plain words, for the Desktop tab and the Machine page.
+FAULT_TEXT = {
+    "tailscale": "Tailscale is not running or not connected on the PC.",
+    "no-device": "No set-up device is known to Tailscale.",
+    "port": "The PC could not open its network port.",
+    "helper": "A helper on the PC would not start or kept stopping.",
+    "screen": "No session owns the PC’s screen, or capture failed.",
+    "encoder": "The PC could not start its video encoder.",
+    "settings": "The PC could not read its settings or its device list.",
+}
 POLL_STATES = frozenset({"armed", "enrol", "live", "ending"})  # re-read every 5 s
 UP_STATES = frozenset({"armed", "enrol", "live"})  # a pass lives while the agent is in one
 OPEN_STATES = frozenset({"idle", "fault", "armed", "live", "ending"})  # open and off may start

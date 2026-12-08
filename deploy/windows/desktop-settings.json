@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "origin": "https://pc.example.ts.net:8446",
+  "rp_id": "pc.example.ts.net",
+  "port": 48446,
+  "desk": "127.0.0.1:8480",
+  "admin_shell": {
+    "program": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": "-NoLogo",
+    "elevate": true
+  },
+  "wsl": {
+    "program": "C:\\Windows\\System32\\wsl.exe",
+    "args": "--cd ~"
+  },
+  "apps": [
+    { "label": "File Explorer", "program": "C:\\Windows\\explorer.exe" },
+    { "label": "Notepad", "program": "C:\\Windows\\System32\\notepad.exe" },
+    { "label": "Task Manager", "program": "C:\\Windows\\System32\\Taskmgr.exe", "elevate": true }
+  ]
+}

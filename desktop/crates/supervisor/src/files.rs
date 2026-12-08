@@ -341,6 +341,25 @@ mod tests {
     }
 
     #[test]
+    fn the_installers_settings_are_read() {
+        // deploy/windows/desktop-settings.json is what the installer writes, with the
+        // captain's SID added (HiveDesktop.ps1, ConvertTo-HiveDesktopSettingsJson).
+        let shipped = include_str!("../../../../deploy/windows/desktop-settings.json");
+        let installed = shipped.replacen(
+            "\"v\": 1,",
+            "\"v\": 1, \"owner_sid\": \"S-1-5-21-1004336348-1177238915-682003330-1001\",",
+            1,
+        );
+        let s = Settings::from_json(&installed).unwrap();
+        assert_eq!(s.port, 48446);
+        assert!(s.tiles.admin_shell.as_ref().unwrap().elevate);
+        assert!(s.tiles.wsl.is_some());
+        assert!(!s.tiles.apps.is_empty());
+        // Without the SID the agent refuses it: the installer must add one.
+        assert!(Settings::from_json(shipped).is_err());
+    }
+
+    #[test]
     fn devices_round_trip_and_refuse_bad_records() {
         let point = {
             use p256::elliptic_curve::sec1::ToSec1Point;

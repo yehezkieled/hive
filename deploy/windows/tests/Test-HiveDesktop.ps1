@@ -1,0 +1,169 @@
+<#
+.SYNOPSIS
+  Plain-assert tests for the pure helpers inside HiveDesktop.ps1.
+
+.DESCRIPTION
+  Loads only the function definitions from the syntax tree; no step of the script runs and
+  nothing on the machine changes. Runs on pwsh (Linux CI) and Windows PowerShell 5.1.
+
+  Run: pwsh -NoProfile -File deploy/windows/tests/Test-HiveDesktop.ps1
+  With HIVE_DESKTOP_KEY_OUT set, also writes one generated identity key pair there (as
+  "private public"), so tests/test_windows_deploy.py can check the public half.
+#>
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$scriptPath = Join-Path (Split-Path -Parent $here) 'HiveDesktop.ps1'
+$samplePath = Join-Path (Split-Path -Parent $here) 'desktop-settings.json'
+
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
+if ($errors.Count -gt 0) { throw "parse errors in HiveDesktop.ps1: $($errors | ForEach-Object { $_.Message })" }
+foreach ($stmt in $ast.EndBlock.Statements) {
+  if ($stmt -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
+    . ([scriptblock]::Create($stmt.Extent.Text))
+  }
+}
+$script:SidSystem = 'S-1-5-18'
+$script:SidAdmins = 'S-1-5-32-544'
+
+$script:failures = 0
+$script:passes = 0
+function Assert-Equal($Expected, $Actual, [string]$Message) {
+  if ([string]$Expected -ceq [string]$Actual) { $script:passes++ }
+  else { $script:failures++; Write-Output "FAIL: $Message`n  expected: $Expected`n  actual:   $Actual" }
+}
+function Assert-True($Value, [string]$Message) { Assert-Equal 'True' ([string][bool]$Value) $Message }
+function Assert-False($Value, [string]$Message) { Assert-Equal 'False' ([string][bool]$Value) $Message }
+
+$SID = 'S-1-5-21-1004336348-1177238915-682003330-1001'
+
+# ---- the captain's SID: the agent's own rule ----------------------------------------------------
+Assert-True (Test-HiveUserSid $SID) 'a user account SID is accepted'
+foreach ($bad in @('', 'S-1-1-0', 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-21-1-2-3', 'S-1-5-21-1-2-3-4-5',
+    "$SID)(A;;FA;;;WD", 'S-1-5-21-1-2-3-4294967296', 's-1-5-21-1-2-3-4', 'S-1-5-21-1-2-3-a', 'S-1-5-21--2-3-4')) {
+  Assert-False (Test-HiveUserSid $bad) "SID refused: '$bad'"
+}
+Assert-True (Test-HiveUserSid 'S-1-5-21-1-2-3-4294967295') 'the largest 32-bit number is accepted'
+
+# ---- access rules ------------------------------------------------------------------------------
+$f = Get-HiveDesktopFolderSddl $SID
+Assert-Equal "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;$SID)" $f['pairing'] 'pairing folder: the captain reads'
+Assert-Equal 'D:P(A;OICI;FA;;;SY)(A;OICI;FR;;;BA)' $f['secret'] 'secret folder: administrators only read'
+Assert-Equal 'config,devices,secret,pairing,public' (($f.Keys | Where-Object { $_ }) -join ',') 'the folders of protocol.md 10.3'
+foreach ($k in $f.Keys) { Assert-True ($f[$k].StartsWith('D:P(')) "folder '$k' inherits nothing" }
+$threw = $false
+try { Get-HiveDesktopFolderSddl 'S-1-1-0' | Out-Null } catch { $threw = $true }
+Assert-True $threw 'folder rules refuse a SID that is not a user account'
+
+$svc = Get-HiveDesktopServiceSddl $SID
+Assert-Equal 0 @(Get-HiveServiceSddlProblems $svc $SID).Count 'the installed service rules have no problem'
+$default = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'
+$p = @(Get-HiveServiceSddlProblems $default $SID)
+Assert-Equal 3 $p.Count 'Windows default rules: interactive and service users allowed, captain missing'
+Assert-True ($p -join ';' -match 'IU') 'the interactive users entry is named'
+$p = @(Get-HiveServiceSddlProblems ($svc -replace 'CR(RC;;;S-1-5-21)', '$1') $SID)
+Assert-Equal "the captain's account lacks CR" ($p -join ';') 'a captain who cannot arm is a problem'
+$p = @(Get-HiveServiceSddlProblems ($svc -replace 'CCLCRPWP', 'CCDCLCRPWP') $SID)
+Assert-Equal "the captain's account has DC" ($p -join ';') 'a captain who can change the service is a problem'
+Assert-Equal 'the service has no access rules to read' (@(Get-HiveServiceSddlProblems '' $SID) -join ';') 'empty rules'
+Assert-True (Test-HiveRightsHave 'CCLCRP' 'LC') 'rights are read in pairs'
+Assert-False (Test-HiveRightsHave 'CCLCRP' 'CL') 'a pair is not read across a boundary'
+
+# ---- settings ----------------------------------------------------------------------------------
+$sampleText = [System.IO.File]::ReadAllText($samplePath)
+$sample = $sampleText | ConvertFrom-Json
+Assert-Equal '' (@(Get-HiveDesktopSettingsProblems $sample) -join '; ') 'the shipped settings are good'
+Assert-Equal 'pc.example.ts.net' (Get-HiveOriginHost 'https://pc.example.ts.net:8446') 'origin host'
+Assert-Equal 'pc.example.ts.net' (Get-HiveOriginHost 'https://pc.example.ts.net') 'origin host without a port'
+foreach ($o in @('http://pc.example.ts.net', 'https://pc.example.ts.net/', 'https://PC.example.ts.net', 'https://pc.example.ts.net:8446/x', 'https://')) {
+  Assert-Equal '' ([string](Get-HiveOriginHost $o)) "not an origin: $o"
+}
+$broken = @(
+  @('"v": 1', '"v": 2'),
+  @('https://', 'http://'),
+  @('127.0.0.1', '100.64.0.1'),
+  @('C:\\Windows\\System32\\notepad.exe', 'notepad.exe'),
+  @('"v": 1,', '"v": 1, "extra": 0,'),
+  @('"rp_id": "pc.example.ts.net"', '"rp_id": "evil"'),
+  @('"rp_id": "pc.example.ts.net"', '"rp_id": "pc.example.ts.net:8446"'),
+  @('"port": 48446', '"port": 0'),
+  @('"port": 48446', '"port": "48446"'),
+  @('"desk": "127.0.0.1:8480"', '"desk": "127.0.0.1"'),
+  @('"desk": "127.0.0.1:8480"', '"desk": "127.0.0.1:99999"'),
+  @('"elevate": true', '"elevate": "yes"'),
+  @('"args": "--cd ~"', '"args": "--cd ~\u0007"'),
+  @('"label": "Notepad"', '"label": ""'),
+  @('"label": "Notepad"', '"label": "A label that is far longer than 32 bytes"'),
+  @('"label": "Notepad"', '"label": "Notepad", "path": "x"'),
+  @('C:\\Windows\\explorer.exe', 'C:\\Win\"dows\\explorer.exe'),
+  @('"v": 1,', '"v": 1, "owner_sid": "S-1-5-18",')
+)
+foreach ($b in $broken) {
+  $text = $sampleText.Replace($b[0], $b[1])
+  Assert-True ($text -ne $sampleText) "the mutation applies: $($b[1])"
+  Assert-True (@(Get-HiveDesktopSettingsProblems ($text | ConvertFrom-Json)).Count -gt 0) "refused: $($b[0]) -> $($b[1])"
+}
+$many = $sample.PSObject.Copy()
+$many.apps = @(1..17 | ForEach-Object { [pscustomobject]@{ label = "App $_"; program = 'C:\Windows\System32\notepad.exe' } })
+Assert-Equal 'at most 16 apps' (@(Get-HiveDesktopSettingsProblems $many) -join ';') '17 apps are refused'
+$withSid = ($sampleText.Replace('"v": 1,', "`"v`": 1, `"owner_sid`": `"$SID`",")) | ConvertFrom-Json
+Assert-Equal '' (@(Get-HiveDesktopSettingsProblems $withSid) -join ';') 'an owner_sid in the file is allowed'
+$noPort = ($sampleText.Replace('"port": 48446,', '')) | ConvertFrom-Json
+Assert-Equal '' (@(Get-HiveDesktopSettingsProblems $noPort) -join ';') 'port may be left out'
+Assert-Equal 'missing key: desk' (@(Get-HiveDesktopSettingsProblems ($sampleText.Replace('"desk": "127.0.0.1:8480",', '') | ConvertFrom-Json)) -join ';') 'desk is required'
+
+$json = ConvertTo-HiveDesktopSettingsJson $sample $SID
+$back = $json | ConvertFrom-Json
+Assert-Equal $SID $back.owner_sid 'the written settings carry the captain'
+Assert-Equal '' (@(Get-HiveDesktopSettingsProblems $back) -join ';') 'the written settings pass the same check'
+Assert-Equal ($sample.apps | ConvertTo-Json -Depth 4 -Compress) ($back.apps | ConvertTo-Json -Depth 4 -Compress) 'apps are kept as they were'
+Assert-Equal 'v,origin,rp_id,port,desk,admin_shell,wsl,apps,owner_sid' (($back.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') 'keys keep their order'
+Assert-Equal 48446 (ConvertTo-HiveDesktopSettingsJson $noPort $SID | ConvertFrom-Json).port 'a missing port is written as 48446'
+if ($env:HIVE_DESKTOP_SETTINGS_OUT) { [System.IO.File]::WriteAllText($env:HIVE_DESKTOP_SETTINGS_OUT, $json) }
+
+# ---- keys --------------------------------------------------------------------------------------
+$k = New-HiveIdentityKey
+Assert-True ($k.Private -cmatch '^[0-9a-f]{64}$') 'identity.key is 64 lower-case hex digits'
+Assert-True ($k.Public -cmatch '^04[0-9a-f]{128}$') 'identity.pub is an uncompressed point'
+Assert-True (Test-HiveKeyText $k.Private) 'the key file passes the agent''s rule'
+Assert-True (Test-HiveIdentityPubText ($k.Public + "`n")) 'identity.pub with its line end passes the desk''s rule'
+Assert-False (Test-HiveIdentityPubText $k.Public) 'identity.pub needs its line end'
+Assert-True ($k.Private -ne (New-HiveIdentityKey).Private) 'two keys differ'
+if ($env:HIVE_DESKTOP_KEY_OUT) { [System.IO.File]::WriteAllText($env:HIVE_DESKTOP_KEY_OUT, "$($k.Private) $($k.Public)") }
+$pk = New-HivePairingKey
+Assert-True ($pk -cmatch '^[0-9a-f]{64}$') 'pairing.key is 64 hex digits'
+Assert-True (Test-HiveKeyText "  $pk`r`n") 'white space around a key is allowed'
+Assert-False (Test-HiveKeyText ($pk.Substring(2))) 'a short key is refused'
+Assert-False (Test-HiveKeyText '') 'an empty key is refused'
+Assert-Equal '000102ff' (ConvertTo-HiveHex ([byte[]](0, 1, 2, 255))) 'hex'
+Assert-Equal '0001ff' (ConvertTo-HiveHex (ConvertTo-HiveFixedBytes ([byte[]](1, 255)) 3)) 'left-padded to the field'
+
+# ---- the door ----------------------------------------------------------------------------------
+Assert-True (Test-HiveTailnetAddress '100.64.0.1') 'start of the tailnet range'
+Assert-True (Test-HiveTailnetAddress '100.127.255.254') 'end of the tailnet range'
+foreach ($a in @('100.128.0.1', '100.63.255.255', '0.0.0.0', '127.0.0.1', '192.168.1.5', '::', 'fd7a:115c:a1e0::1', 'x')) {
+  Assert-False (Test-HiveTailnetAddress $a) "outside the tailnet: $a"
+}
+$tail = [pscustomobject]@{ LocalAddress = '100.101.102.103' }
+$any = [pscustomobject]@{ LocalAddress = '0.0.0.0' }
+Assert-Equal 'shut' (Get-HiveDoorVerdict @() $true 'idle') 'nothing bound: shut'
+Assert-Equal 'shut' (Get-HiveDoorVerdict @() $false '') 'nothing bound, no rule: shut'
+Assert-Equal 'tailnet-only' (Get-HiveDoorVerdict @($tail) $true 'live') 'bound on the tailnet address while live'
+Assert-Equal 'open' (Get-HiveDoorVerdict @($tail) $false 'live') 'no scoped rule: open'
+Assert-Equal 'open' (Get-HiveDoorVerdict @($tail, $any) $true 'live') 'bound on every address: open'
+Assert-Equal 'open' (Get-HiveDoorVerdict @($tail) $true 'idle') 'bound while the agent says idle: open'
+
+$exe = 'C:\Program Files\Hive\Desktop\hive-desktop.exe'
+$rule = [pscustomobject]@{ Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'UDP'; LocalPort = @('48446')
+  RemoteAddress = @('100.64.0.0/255.192.0.0'); LocalAddress = @('100.64.0.0/10'); Program = $exe; Profile = 'Any' }
+Assert-Equal '' (@(Get-HiveRuleProblems $rule $exe 48446 '100.64.0.0/10') -join ';') 'the installed rule, as Windows prints it'
+$wide = $rule.PSObject.Copy(); $wide.RemoteAddress = @('Any')
+Assert-Equal "rule RemoteAddress is 'Any', not '100.64.0.0/10'" (@(Get-HiveRuleProblems $wide $exe 48446 '100.64.0.0/10') -join ';') 'a rule open to any address'
+$off = $rule.PSObject.Copy(); $off.Enabled = 'False'
+Assert-Equal 1 @(Get-HiveRuleProblems $off $exe 48446 '100.64.0.0/10').Count 'a disabled rule differs in one thing'
+Assert-Equal 'the firewall rule is missing' (@(Get-HiveRuleProblems $null $exe 48446 '100.64.0.0/10') -join ';') 'no rule'
+
+Write-Output "passed=$script:passes failed=$script:failures"
+if ($script:failures -gt 0) { exit 1 }
