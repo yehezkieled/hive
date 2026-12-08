@@ -701,6 +701,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-net"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hive-desktop-audit",
+ "hive-desktop-auth",
+ "hive-desktop-client",
+ "hive-desktop-desklink",
+ "hive-desktop-keys",
+ "hive-desktop-pipe",
+ "hive-desktop-rtc",
+ "hive-desktop-supervisor",
+ "hive-desktop-wire",
+ "serde_json",
+ "tungstenite",
+ "windows-sys",
+]
+
+[[package]]
 name = "hive-desktop-netsim"
 version = "0.1.0"
 dependencies = [

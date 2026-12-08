@@ -214,6 +214,50 @@ impl PasskeyCheck for NoPasskeyCheck {
     }
 }
 
+/// The real passkey check: `hive-desktop-auth`'s section 6.6, against the one enrolled
+/// credential the supervisor picked (check 1 is repeated there and always passes).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WebAuthnCheck;
+
+impl PasskeyCheck for WebAuthnCheck {
+    fn check(
+        &self,
+        credential: &Credential,
+        challenge: &[u8; 32],
+        assertion: &RawAssertion,
+        origin: &str,
+        rp_id: &str,
+    ) -> Result<u32, CheckWord> {
+        use hive_desktop_auth::passkey::{Accepted, Answer, Refusal, Site};
+        // Settings with a host name no passkey can have: nothing can pass.
+        let site = Site::new(origin, rp_id).map_err(|_| CheckWord::RpId)?;
+        let accepted = [Accepted {
+            id: &credential.id,
+            public: &credential.public,
+            counter: credential.counter,
+        }];
+        let answer = Answer {
+            credential_id: assertion.credential_id.clone(),
+            authenticator_data: assertion.authenticator_data.clone(),
+            client_data_json: assertion.client_data_json.clone(),
+            signature: assertion.signature,
+        };
+        hive_desktop_auth::passkey::check(&site, challenge, &accepted, &answer)
+            .map(|verified| verified.counter)
+            .map_err(|refusal| match refusal {
+                Refusal::Credential => CheckWord::Credential,
+                Refusal::ClientData => CheckWord::ClientData,
+                Refusal::AuthenticatorData => CheckWord::AuthenticatorData,
+                Refusal::RpId => CheckWord::RpId,
+                Refusal::NotPresent => CheckWord::NotPresent,
+                Refusal::NotVerified => CheckWord::NotVerified,
+                Refusal::BackupFlags => CheckWord::BackupFlags,
+                Refusal::Signature => CheckWord::Signature,
+                Refusal::Counter => CheckWord::Counter,
+            })
+    }
+}
+
 /// What the supervisor asks of Windows. Calls return when done; a helper that the
 /// supervisor stops itself is not reported back as having exited.
 pub trait Host {

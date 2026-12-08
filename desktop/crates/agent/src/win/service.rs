@@ -11,9 +11,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use hive_desktop_audit::{AuditLog, Event, FaultWord};
 use hive_desktop_keys::IdentityKey;
 use hive_desktop_pipe::console::{Reply, Request};
+use hive_desktop_pipe::net::FromNet;
 use hive_desktop_pipe::session::FromSession;
 use hive_desktop_supervisor::files::{Settings, devices_from_json, status_json};
-use hive_desktop_supervisor::{Boot, NoPasskeyCheck, Now, State, Supervisor};
+use hive_desktop_supervisor::{Boot, Now, State, Supervisor, WebAuthnCheck};
 use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
 use windows_sys::Win32::System::RemoteDesktop::WTSSESSION_NOTIFICATION;
 use windows_sys::Win32::System::Services::{
@@ -47,6 +48,10 @@ pub enum Ev {
     Session(u64, FromSession),
     /// The session helper of this generation exited or misbehaved.
     SessionExit(u64),
+    /// A record from the net helper of this generation.
+    Net(u64, FromNet),
+    /// The net helper of this generation exited or misbehaved.
+    NetExit(u64),
 }
 
 static EVENTS: OnceLock<Sender<Ev>> = OnceLock::new();
@@ -173,7 +178,7 @@ fn read(path: &str) -> Result<String, String> {
 
 /// Reads everything the supervisor starts from. Any error is a `settings` fault: the
 /// agent does not run on a guess.
-fn boot(locked: bool, console: bool) -> Result<Boot<NoPasskeyCheck>, String> {
+fn boot(locked: bool, console: bool) -> Result<Boot<WebAuthnCheck>, String> {
     let settings = Settings::from_json(&read(paths::SETTINGS)?).map_err(|e| e.to_string())?;
     let devices = match std::fs::read_to_string(paths::DEVICES) {
         Ok(text) => devices_from_json(&text).map_err(|e| e.to_string())?,
@@ -187,9 +192,7 @@ fn boot(locked: bool, console: bool) -> Result<Boot<NoPasskeyCheck>, String> {
         settings,
         identity,
         pairing,
-        // The passkey check (protocol.md 6.6) is the auth lane's; until it is wired in,
-        // every passkey is refused and no session can open.
-        passkeys: NoPasskeyCheck,
+        passkeys: WebAuthnCheck,
         devices,
         // Only a marker that is known to be absent means "not off": one that cannot be
         // looked at is taken as set (4.1).
@@ -267,7 +270,7 @@ fn serve(reporter: &mut Reporter, sender: Sender<Ev>, events: Receiver<Ev>) {
 fn handle(
     event: Ev,
     clock: &Clock,
-    sup: &mut Supervisor<NoPasskeyCheck>,
+    sup: &mut Supervisor<WebAuthnCheck>,
     host: &mut WinHost,
     console: &mut Option<u32>,
 ) {
@@ -301,6 +304,18 @@ fn handle(
                 sup.session_helper_exited(now, host);
             }
         }
+        Ev::Net(generation, record) => {
+            if host.is_net(generation) {
+                sup.from_net(now, record, host);
+            }
+        }
+        Ev::NetExit(generation) => {
+            if host.is_net(generation) {
+                super::diag::line("service", "net helper exited");
+                host.forget_net();
+                sup.net_helper_exited(now, host);
+            }
+        }
     }
 }
 
@@ -309,7 +324,7 @@ fn handle(
 /// and that it owns it. Whether it changed.
 fn screen_changed_hands(
     now: Now,
-    sup: &mut Supervisor<NoPasskeyCheck>,
+    sup: &mut Supervisor<WebAuthnCheck>,
     host: &mut WinHost,
     console: &mut Option<u32>,
 ) -> bool {

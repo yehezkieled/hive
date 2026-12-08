@@ -1011,20 +1011,22 @@ request and closes it after the reply. A command that is waiting, such as `enrol
 waiting for a device or for the captain to type the code, therefore never keeps `off`
 out.
 
-The roles themselves (`service`, `session-helper`, `net-helper`)
-are started by Windows and the supervisor, and refuse to run when started any other way.
+The roles themselves (`service`, `session-helper`) are started by Windows and the
+supervisor, and refuse to run when started any other way; so does the net helper, which
+is its own program ([10.8](#108-the-net-helpers-rights)).
 
 ### 10.3 Files
 
 | Path | Holds | Write | Read |
 |---|---|---|---|
-| `C:\Program Files\Hive\Desktop\` | The program | SYSTEM, administrators | Everyone |
+| `C:\Program Files\Hive\Desktop\` | The programs: `hive-desktop.exe` and `hive-desktop-net.exe` ([10.8](#108-the-net-helpers-rights)) | SYSTEM, administrators | Everyone, and `LOCAL SERVICE` read and execute |
 | `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the captain's account SID (`owner_sid`), the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\devices\` | Enrolled devices and passkey public keys; the `off` marker | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\secret\` | The agent identity private key | SYSTEM | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account |
 | `C:\ProgramData\HiveDesktop\public\` | `status.json`, `identity.pub` | SYSTEM, administrators | Everyone |
 | `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account or any other account |
+| `C:\ProgramData\HiveDesktop\diag.log` | The diagnostic log: what failed and the Windows error code, for the first runs; started again once it passes 1 MiB | SYSTEM, administrators | SYSTEM, administrators |
 
 The identity key and the pairing key files each hold the key's 32 bytes as 64 hex
 digits; white space around them (a line end) is allowed. The agent and the desk read the
@@ -1150,6 +1152,30 @@ The supervisor holds the helper to that, because the helper is not trusted:
 | To net helper | `VIDEO` | `u64` capture time in microseconds; `u8` 1 for a key frame; the encoded frame (Annex B) |
 | To session helper | `FEEDBACK` | `u32` estimated kbit/s; `u16` round trip in ms; `u16` loss per thousand; `u16` milliseconds of picture waiting to be sent; `u8` 1 if a key frame was asked for |
 
+These records do not go straight from one helper to the other. Each helper has its own
+media pipe to the supervisor (two anonymous pipes, one each way), made when that helper
+starts and inherited by it, with the handle values on its command line:
+`hive-desktop.exe session-helper --media <video> <feedback>` and
+`hive-desktop-net.exe --media <video> <feedback>`, both decimal, `<video>` the end that
+carries `VIDEO` and `<feedback>` the end that carries `FEEDBACK`. The supervisor relays
+between them:
+
+- `VIDEO` from the session helper is passed on whole, and only when it is well formed; a
+  record cut short by a crash is never passed on.
+- `FEEDBACK` from the net helper is decoded and the supervisor writes its own copy, so the
+  SYSTEM session helper never reads a byte the net helper wrote. A malformed one ends the
+  relay from that net helper.
+- `FEEDBACK` is advisory and each record replaces the last, so a slow reader never stalls
+  the writer: the net helper writes it from a short queue of its own and drops a record
+  when the queue is full, and the session helper reads its end even before it uses it.
+- Either helper can restart without the other: a new one brings its own pipe, and a
+  record for a helper that is gone is dropped.
+
+The net helper answers with H.264 of whatever profile the offer chose
+([section 9](#9-the-picture)); the session helper encodes Constrained Baseline unless it is
+told otherwise, which every one of those profiles decodes. Telling it the profile is
+left for after v1's first run.
+
 `FEEDBACK` is the only thing the session helper takes from the net helper. It only steers
 picture quality, and the session helper keeps every value inside the ladder's bounds
 ([ladder.md](ladder.md)). Input reaches the session helper only from the supervisor,
@@ -1262,6 +1288,34 @@ arm faults with `port`.
 LocalSystem client read `status` and `whois` over the pipe; that no other sublayer on the
 PC sits at weight 65535 with a hard permit for all programs; and that a Windows Firewall
 allow rule is what lets the first packet in on this build.
+
+### 10.8 The net helper's rights
+
+Settles open point 11 for the first install; checkpoint 2 proves it. The packet filters
+(open point 12) are keyed on this program: they apply to `hive-desktop-net.exe` only.
+
+**The program.** The net helper is its own small program, `hive-desktop-net.exe`, beside
+`hive-desktop.exe` in the install folder, of the same version. It has no window code
+(it imports nothing from `user32.dll`), so it starts without a desktop it can use. It
+refuses to run as SYSTEM, as an administrator, or with standard input that is not a pipe.
+
+**The token.** The supervisor starts it with a token for `NT AUTHORITY\LOCAL SERVICE`
+(`LogonUserW` with a service logon, which LocalSystem may do), cut down before use:
+every privilege removed (`CreateRestrictedToken` with `DISABLE_MAX_PRIVILEGE`, which
+also removes `SeImpersonatePrivilege` and `SeAssignPrimaryTokenPrivilege`) and its
+integrity lowered to **Low**. So it cannot read the identity key, the pairing key, the
+settings, the devices or the audit log (their access lists do not name `LOCAL SERVICE`),
+cannot open or write into any process at a higher integrity level, including other
+`LOCAL SERVICE` services, cannot change filters, and holds no right to become anyone
+else. It inherits only its pipe ends: two to the supervisor as
+standard input and output, and a pipe for its standard error, which the supervisor
+writes to `diag.log` as untrusted text (printable ASCII only, one line at most 200
+characters, at most 30 lines a minute). Its media pipe ([10.4](#104-pipes)) is two more
+inherited handles, named on its command line.
+`[UNSURE]` that `LogonUserW` gives LocalSystem a `LOCAL SERVICE` token on this build:
+checkpoint 2 shows it, and a failure is the `helper` fault with the error code in
+`diag.log`. If it fails, the fallback is open point 11's: the net helper as its own
+service.
 
 ## 11. Limits and timers
 
@@ -1436,7 +1490,7 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 | 8 | The low-rights account can bind the UDP port and reach `127.0.0.1:8480` | Checkpoint 2 | The supervisor's installer grants exactly that and no more |
 | 9 | Text typed as characters (`TEXT`) is accepted on the lock screen and admin prompts | Checkpoint 2 | The on-screen keyboard maps to scancodes for those screens |
 | 10 | The on-screen keyboard of iPadOS reports usable key names to a page | Stage 0 iPad probe | It sends `TEXT` only |
-| 11 | Which Windows mechanism gives the net helper its low rights (a service account's token, cut down by the supervisor) and still lets it be started with inherited pipes | Lane E proposes, the security lane reviews, checkpoint 2 proves | The net helper becomes its own Windows service and the pipes get names that only it and SYSTEM can open |
+| 11 | Which Windows mechanism gives the net helper its low rights and still lets it be started with inherited pipes. Proposed in [10.8](#108-the-net-helpers-rights): a cut-down `LOCAL SERVICE` token at Low integrity | The security lane reviews, checkpoint 2 proves | The net helper becomes its own Windows service and the pipes get names that only it and SYSTEM can open |
 | 12 | Whether service-set Windows Filtering Platform filters can bind the net-helper application and UDP port to the Tailscale interface and allowlisted remote addresses in both directions, with its loopback desk link. Proposed in [10.7](#107-tailscale-and-the-packet-filters): WFP bounds in a dynamic session plus a Windows Firewall admit while armed | Checkpoint 2, forged-request script | Keep the port unreachable unless the filters are installed |
 | 13 | Arming to a proved desk link takes well under the desk's 8 s wait | Checkpoint 2 | Raise the wait; the arm window is 120 s |
 | 14 | Whether the session helper or only the service may raise Ctrl+Alt+Del | Checkpoint 2 | The supervisor makes the call ([10.4](#104-pipes)) |

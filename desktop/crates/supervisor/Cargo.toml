@@ -21,6 +21,7 @@ subtle.workspace = true
 
 [dev-dependencies]
 p256.workspace = true
+hive-desktop-auth = { workspace = true, features = ["soft-passkey"] }
 
 [lints]
 workspace = true

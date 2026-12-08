@@ -323,9 +323,23 @@ fn connect(desk: SocketAddr) -> Result<tungstenite::WebSocket<TcpStream>, LinkEr
 /// `report` hears when the link goes up and down. `stop` is asked between messages.
 pub fn run<P: Prover>(
     desk: SocketAddr,
+    prover: P,
+    answer: impl FnMut(&str) -> Result<String, &'static str>,
+    report: impl FnMut(Report),
+    stop: impl Fn() -> bool,
+) -> P {
+    run_poked(desk, prover, answer, report, || false, stop)
+}
+
+/// [`run`], also sending `poke` while the link is up whenever `poke` says one is due (it
+/// is asked at least every 250 ms). A poke due while the link is down is dropped: the desk
+/// reads the status when the link comes up anyway.
+pub fn run_poked<P: Prover>(
+    desk: SocketAddr,
     mut prover: P,
     mut answer: impl FnMut(&str) -> Result<String, &'static str>,
     mut report: impl FnMut(Report),
+    mut poke: impl FnMut() -> bool,
     stop: impl Fn() -> bool,
 ) -> P {
     while !stop() {
@@ -333,7 +347,14 @@ pub fn run<P: Prover>(
         let outcome = match connect(desk) {
             Ok(mut ws) => {
                 let mut link = Link::new(prover);
-                let why = serve(&mut ws, &mut link, &mut answer, &mut report, &stop);
+                let why = serve(
+                    &mut ws,
+                    &mut link,
+                    &mut answer,
+                    &mut report,
+                    &mut poke,
+                    &stop,
+                );
                 let _ = ws.close(None);
                 prover = link.into_prover();
                 why
@@ -341,6 +362,7 @@ pub fn run<P: Prover>(
             Err(e) => e,
         };
         report(Report::Down(outcome.to_string()));
+        poke();
         let wait = RETRY
             .saturating_sub(started.elapsed())
             .max(Duration::from_millis(100));
@@ -357,6 +379,7 @@ fn serve<P: Prover>(
     link: &mut Link<P>,
     answer: &mut impl FnMut(&str) -> Result<String, &'static str>,
     report: &mut impl FnMut(Report),
+    poke: &mut impl FnMut() -> bool,
     stop: &impl Fn() -> bool,
 ) -> LinkError {
     use tungstenite::Message;
@@ -371,6 +394,12 @@ fn serve<P: Prover>(
     loop {
         if stop() {
             return LinkError::Socket("stopping".into());
+        }
+        if poke()
+            && link.state() == State::Up
+            && let Err(e) = ws.send(Message::text(render(&ToDesk::Poke)))
+        {
+            return socket(&e);
         }
         let message = match ws.read() {
             Ok(m) => m,

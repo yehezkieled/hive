@@ -32,10 +32,12 @@ pub enum Command {
     On,
     /// `service`: started by Windows' service control manager only.
     Service,
-    /// `session-helper`: started by the supervisor only.
-    SessionHelper,
-    /// `net-helper`: started by the supervisor only.
-    NetHelper,
+    /// `session-helper [--media <video> <feedback>]`: started by the supervisor only,
+    /// with the handle values of its media pipe (section 10.4).
+    SessionHelper {
+        /// The end it writes `VIDEO` to and the end it reads `FEEDBACK` from.
+        media: Option<(u64, u64)>,
+    },
 }
 
 /// The usage text.
@@ -57,8 +59,13 @@ pub fn parse(args: &[String]) -> Result<Command, &'static str> {
         ["off"] => Command::Off,
         ["on"] => Command::On,
         ["service"] => Command::Service,
-        ["session-helper"] => Command::SessionHelper,
-        ["net-helper"] => Command::NetHelper,
+        ["session-helper"] => Command::SessionHelper { media: None },
+        ["session-helper", "--media", video, feedback] => match (video.parse(), feedback.parse()) {
+            (Ok(v), Ok(f)) if v != 0 && f != 0 && v != f => Command::SessionHelper {
+                media: Some((v, f)),
+            },
+            _ => return Err(USAGE),
+        },
         _ => return Err(USAGE),
     })
 }
@@ -388,7 +395,21 @@ mod tests {
         assert_eq!(p("revoke x"), Err(USAGE));
         assert_eq!(p("off now"), Err(USAGE));
         assert_eq!(p(""), Err(USAGE));
-        assert_eq!(p("session-helper"), Ok(Command::SessionHelper));
+        assert_eq!(
+            p("session-helper"),
+            Ok(Command::SessionHelper { media: None })
+        );
+        assert_eq!(
+            p("session-helper --media 1204 1208"),
+            Ok(Command::SessionHelper {
+                media: Some((1204, 1208))
+            })
+        );
+        assert_eq!(p("session-helper --media 12 12"), Err(USAGE));
+        assert_eq!(p("session-helper --media 0 12"), Err(USAGE));
+        assert_eq!(p("session-helper --media 12"), Err(USAGE));
+        // The net helper is its own program (10.8).
+        assert_eq!(p("net-helper"), Err(USAGE));
     }
 
     #[test]

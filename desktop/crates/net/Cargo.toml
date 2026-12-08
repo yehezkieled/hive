@@ -1,0 +1,48 @@
+[package]
+name = "hive-desktop-net"
+description = "The net helper (protocol.md sections 5.3, 5.4, 6.9 step 5, 10.4, 10.8): hive-desktop-net.exe, the low-rights process that holds the UDP port, speaks WebRTC and keeps the desk link, and passes typed records to the supervisor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hive-desktop-net"
+path = "src/main.rs"
+
+[dependencies]
+hive-desktop-wire.workspace = true
+hive-desktop-pipe.workspace = true
+hive-desktop-rtc.workspace = true
+hive-desktop-desklink.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Kernel and security calls only: nothing from user32.dll (protocol.md 10.8).
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+hive-desktop-supervisor.workspace = true
+hive-desktop-keys.workspace = true
+hive-desktop-audit.workspace = true
+hive-desktop-auth = { workspace = true, features = ["soft-passkey"] }
+hive-desktop-client.workspace = true
+tungstenite.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+
+# `unsafe` is denied rather than forbidden so that src/win.rs alone can allow it; every
+# unsafe block there says why it is sound.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"

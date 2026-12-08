@@ -2444,3 +2444,55 @@ fn the_status_file_never_names_a_device_or_session() {
         }
     }
 }
+
+// ---- the real passkey check -----------------------------------------------------------
+
+#[test]
+fn webauthn_check_accepts_the_enrolled_passkey_and_refuses_the_rest() {
+    use hive_desktop_auth::passkey::Site;
+    use hive_desktop_auth::soft::SoftPasskey;
+
+    let origin = "https://desk.example.ts.net:8446";
+    let rp_id = "desk.example.ts.net";
+    let site = Site::new(origin, rp_id).unwrap();
+    let mut passkey = SoftPasskey::new(&[7; 32], b"cred-1", site.clone());
+    let credential = Credential {
+        id: b"cred-1".to_vec(),
+        public: passkey.public(),
+        counter: 0,
+    };
+    let challenge = [9u8; 32];
+    let raw = |a: &Assertion| RawAssertion::from_assertion(a).unwrap();
+
+    let good = raw(&passkey.sign(&challenge));
+    assert_eq!(
+        WebAuthnCheck.check(&credential, &challenge, &good, origin, rp_id),
+        Ok(0)
+    );
+    // Another challenge, another site, another key: refused with the right word.
+    assert_eq!(
+        WebAuthnCheck.check(&credential, &[8; 32], &good, origin, rp_id),
+        Err(CheckWord::ClientData)
+    );
+    assert_eq!(
+        WebAuthnCheck.check(
+            &credential,
+            &challenge,
+            &good,
+            "https://other.example",
+            "other.example"
+        ),
+        Err(CheckWord::ClientData)
+    );
+    let mut stranger = SoftPasskey::new(&[8; 32], b"cred-1", site);
+    let forged = raw(&stranger.sign(&challenge));
+    assert_eq!(
+        WebAuthnCheck.check(&credential, &challenge, &forged, origin, rp_id),
+        Err(CheckWord::Signature)
+    );
+    // A host name no passkey can have lets nothing through.
+    assert_eq!(
+        WebAuthnCheck.check(&credential, &challenge, &good, origin, ""),
+        Err(CheckWord::RpId)
+    );
+}

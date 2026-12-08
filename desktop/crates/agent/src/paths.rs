@@ -19,6 +19,8 @@ pub const PAIRING_KEY: &str = r"C:\ProgramData\HiveDesktop\pairing\pairing.key";
 pub const STATUS: &str = r"C:\ProgramData\HiveDesktop\public\status.json";
 /// The audit log.
 pub const AUDIT_LOG: &str = r"C:\ProgramData\HiveDesktop\audit.log";
+/// The diagnostic log: what failed, for the first runs (SYSTEM and administrators only).
+pub const DIAG_LOG: &str = r"C:\ProgramData\HiveDesktop\diag.log";
 /// The raised console's pipe.
 pub const CONSOLE_PIPE: &str = r"\\.\pipe\HiveDesktop.console";
 /// The service's name.

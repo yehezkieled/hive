@@ -1,9 +1,14 @@
 //! Starting processes in another session with a given token, and the supervisor's pipes
 //! to its helpers (protocol.md sections 10.1 and 10.4).
 //!
-//! A helper gets exactly two handles: its end of a pipe for records from the supervisor
-//! (its standard input) and its end of a pipe for records to the supervisor (its standard
-//! output). Inheritance is limited to those two with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+//! A helper gets only its pipe ends: one for records from the supervisor (its standard
+//! input), one for records to the supervisor (its standard output), the two of its media
+//! pipe (named on its command line), and for the net helper one for its log (its standard
+//! error). Inheritance is limited to those with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+//!
+//! The session helper runs with a copy of the service's own token, moved to the session
+//! that owns the screen. The net helper runs with a cut-down `LOCAL SERVICE` token at Low
+//! integrity, from its own program (section 10.8).
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -17,12 +22,15 @@ use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::{
-    DuplicateTokenEx, SecurityIdentification, SetTokenInformation, TOKEN_ALL_ACCESS, TokenPrimary,
-    TokenSessionId,
+    CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx,
+    LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, LogonUserW, SECURITY_MAX_SID_SIZE,
+    SID_AND_ATTRIBUTES, SecurityIdentification, SetTokenInformation, TOKEN_ALL_ACCESS,
+    TOKEN_MANDATORY_LABEL, TokenIntegrityLevel, TokenPrimary, TokenSessionId, WinLowLabelSid,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
@@ -48,12 +56,39 @@ pub struct Spawn<'a> {
     pub flags: PROCESS_CREATION_FLAGS,
 }
 
+/// What a process may get beyond a [`Spawn`].
+pub struct Extra<'a> {
+    /// Its standard error, when it has standard input and output.
+    pub stderr: Option<HANDLE>,
+    /// More handles it inherits.
+    pub inherit: Vec<HANDLE>,
+    /// The desktop it is put on, or `None` to name none (for a program without window
+    /// code, which then never opens one).
+    pub desktop: Option<&'a str>,
+}
+
 /// Starts a process on the interactive window station's default desktop.
 pub fn create_process(spawn: Spawn<'_>) -> io::Result<OwnedHandle> {
+    create_process_with(
+        spawn,
+        Extra {
+            stderr: None,
+            inherit: Vec::new(),
+            desktop: Some(r"winsta0\default"),
+        },
+    )
+}
+
+/// Starts a process with what `extra` adds.
+pub fn create_process_with(spawn: Spawn<'_>, extra: Extra<'_>) -> io::Result<OwnedHandle> {
     let program = wide(spawn.program);
     let mut command_line = wide(&spawn.command_line);
-    let mut desktop = wide(r"winsta0\default");
-    let handles: Vec<HANDLE> = spawn.stdio.iter().flat_map(|(i, o)| [*i, *o]).collect();
+    let mut desktop = extra.desktop.map(wide);
+    let mut handles: Vec<HANDLE> = spawn.stdio.iter().flat_map(|(i, o)| [*i, *o]).collect();
+    if spawn.stdio.is_some() {
+        handles.extend(extra.stderr);
+    }
+    handles.extend(&extra.inherit);
 
     // The attribute list naming the only handles the process inherits.
     let mut list_size = 0usize;
@@ -98,12 +133,13 @@ pub fn create_process(spawn: Spawn<'_>) -> io::Result<OwnedHandle> {
     // SAFETY: STARTUPINFOEXW is plain data; all zeroes is its documented empty value.
     let mut info: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
     info.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-    info.StartupInfo.lpDesktop = desktop.as_mut_ptr();
+    info.StartupInfo.lpDesktop = desktop.as_mut().map_or(null_mut(), |d| d.as_mut_ptr());
     info.lpAttributeList = list.0;
     if let Some((input, output)) = spawn.stdio {
         info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         info.StartupInfo.hStdInput = input;
         info.StartupInfo.hStdOutput = output;
+        info.StartupInfo.hStdError = extra.stderr.unwrap_or(null_mut());
     }
     // SAFETY: PROCESS_INFORMATION is plain data that Windows fills in.
     let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
@@ -238,40 +274,29 @@ impl Child {
     }
 }
 
-/// Starts `hive-desktop.exe <role>` from the program's own folder, as LocalSystem, in
-/// `session`. `on_frame` gets each record it sends and returns false to stop reading (a
-/// record that does not decode); `on_exit` runs once when its output ends.
-pub fn start_role(
-    session: u32,
-    role: &str,
-    generation: u64,
-    mut on_frame: impl FnMut(Frame) -> bool + Send + 'static,
-    on_exit: impl FnOnce() + Send + 'static,
-) -> io::Result<Child> {
-    let program = std::env::current_exe()?;
-    let program = program.to_string_lossy().into_owned();
-    // Helpers start only from the program's own folder (10.1).
+/// This program's full path, which must be directly in its install folder: helpers start
+/// only from there (10.1).
+fn installed() -> io::Result<String> {
+    let me = std::env::current_exe()?;
+    let me = me.to_string_lossy().into_owned();
     let folder = format!("{}\\", crate::paths::PROGRAM_DIR).to_lowercase();
-    if !program.to_lowercase().starts_with(&folder) {
+    if !me.to_lowercase().starts_with(&folder) || me[folder.len()..].contains('\\') {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "the program is not in its install folder",
         ));
     }
-    let token = system_token_in(session)?;
-    let (child_in, parent_in) = pipe(true)?;
-    let (child_out, parent_out) = pipe(false)?;
-    let process = create_process(Spawn {
-        token: token.as_raw_handle(),
-        program: &program,
-        command_line: format!("\"{program}\" {role}"),
-        stdio: Some((child_in.as_raw_handle(), child_out.as_raw_handle())),
-        environment: std::ptr::null(),
-        flags: CREATE_NO_WINDOW,
-    })?;
-    // The helper holds its own copies now.
-    drop((child_in, child_out));
-    let mut output = File::from(parent_out);
+    Ok(me)
+}
+
+/// Reads records from a helper's standard output on a thread of their own: `on_frame` gets
+/// each one and returns false to stop reading; `on_exit` runs once when it ends.
+fn read_records(
+    output: OwnedHandle,
+    mut on_frame: impl FnMut(Frame) -> bool + Send + 'static,
+    on_exit: impl FnOnce() + Send + 'static,
+) {
+    let mut output = File::from(output);
     thread::spawn(move || {
         let mut deframer = Deframer::new(CONTROL_FRAME_MAX);
         let mut buffer = vec![0u8; 16 * 1024];
@@ -294,6 +319,216 @@ pub fn start_role(
         }
         on_exit();
     });
+}
+
+/// A helper's ends of its media pipe (10.4), which it inherits.
+pub struct ChildMedia {
+    video: OwnedHandle,
+    feedback: OwnedHandle,
+}
+
+/// The supervisor's ends of a helper's media pipe, which the relay uses.
+pub struct Media {
+    /// The end that carries `VIDEO`.
+    pub video: File,
+    /// The end that carries `FEEDBACK`.
+    pub feedback: File,
+}
+
+/// A media pipe for the session helper (it writes `VIDEO`, reads `FEEDBACK`) or the net
+/// helper (it reads `VIDEO`, writes `FEEDBACK`).
+pub fn media_pipe(for_net: bool) -> io::Result<(ChildMedia, Media)> {
+    let (child_video, video) = pipe(for_net)?;
+    let (child_feedback, feedback) = pipe(!for_net)?;
+    Ok((
+        ChildMedia {
+            video: child_video,
+            feedback: child_feedback,
+        },
+        Media {
+            video: File::from(video),
+            feedback: File::from(feedback),
+        },
+    ))
+}
+
+impl ChildMedia {
+    /// `--media <video> <feedback>`: the values the helper inherits them under.
+    fn args(&self) -> String {
+        format!(
+            "--media {} {}",
+            self.video.as_raw_handle() as usize,
+            self.feedback.as_raw_handle() as usize
+        )
+    }
+
+    fn handles(&self) -> Vec<HANDLE> {
+        vec![self.video.as_raw_handle(), self.feedback.as_raw_handle()]
+    }
+}
+
+/// Starts `hive-desktop.exe <role> --media <video> <feedback>` from the program's own
+/// folder, as LocalSystem, in `session`. `on_frame` gets each record it sends and returns
+/// false to stop reading (a record that does not decode); `on_exit` runs once when its
+/// output ends.
+pub fn start_role(
+    session: u32,
+    role: &str,
+    generation: u64,
+    media: ChildMedia,
+    on_frame: impl FnMut(Frame) -> bool + Send + 'static,
+    on_exit: impl FnOnce() + Send + 'static,
+) -> io::Result<Child> {
+    let program = installed()?;
+    let token = system_token_in(session)?;
+    let (child_in, parent_in) = pipe(true)?;
+    let (child_out, parent_out) = pipe(false)?;
+    let process = create_process_with(
+        Spawn {
+            token: token.as_raw_handle(),
+            program: &program,
+            command_line: format!("\"{program}\" {role} {}", media.args()),
+            stdio: Some((child_in.as_raw_handle(), child_out.as_raw_handle())),
+            environment: std::ptr::null(),
+            flags: CREATE_NO_WINDOW,
+        },
+        Extra {
+            stderr: None,
+            inherit: media.handles(),
+            desktop: Some(r"winsta0\default"),
+        },
+    )?;
+    // The helper holds its own copies now.
+    drop((child_in, child_out, media));
+    read_records(parent_out, on_frame, on_exit);
+    Ok(Child {
+        generation,
+        process,
+        input: Some(File::from(parent_in)),
+    })
+}
+
+/// The net helper's token (10.8): `LOCAL SERVICE` from a service logon, every privilege
+/// removed, integrity lowered to Low. Each step that fails says which.
+fn net_token() -> Result<OwnedHandle, String> {
+    let step = |what: &str| format!("{what}: {}", last_error());
+    let user = wide("LocalService");
+    let domain = wide("NT AUTHORITY");
+    let mut logon: HANDLE = null_mut();
+    // SAFETY: both names are NUL-terminated and outlive the call; a null password is what
+    // the service accounts take; `logon` is an out pointer. LocalSystem may log on the
+    // built-in service accounts.
+    let ok = unsafe {
+        LogonUserW(
+            user.as_ptr(),
+            domain.as_ptr(),
+            std::ptr::null(),
+            LOGON32_LOGON_SERVICE,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut logon,
+        )
+    };
+    if ok == 0 {
+        return Err(step("logging on LOCAL SERVICE"));
+    }
+    let logon = owned(logon).map_err(|e| format!("logging on LOCAL SERVICE: {e}"))?;
+    let mut cut: HANDLE = null_mut();
+    // SAFETY: `logon` is an open token; no SIDs or privileges are listed (null with zero
+    // counts); `cut` is an out pointer.
+    let ok = unsafe {
+        CreateRestrictedToken(
+            logon.as_raw_handle(),
+            DISABLE_MAX_PRIVILEGE,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            &mut cut,
+        )
+    };
+    if ok == 0 {
+        return Err(step("removing its privileges"));
+    }
+    let cut = owned(cut).map_err(|e| format!("removing its privileges: {e}"))?;
+    let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+    let mut sid_size = sid.len() as u32;
+    // SAFETY: the buffer holds any SID and its size is given; no domain SID is needed for
+    // a label.
+    if unsafe {
+        CreateWellKnownSid(
+            WinLowLabelSid,
+            null_mut(),
+            sid.as_mut_ptr() as *mut c_void,
+            &mut sid_size,
+        )
+    } == 0
+    {
+        return Err(step("making the Low label"));
+    }
+    let label = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES {
+            Sid: sid.as_mut_ptr() as *mut c_void,
+            Attributes: SE_GROUP_INTEGRITY as u32,
+        },
+    };
+    // SAFETY: the token is ours and open; `label` points at `sid`, which outlives the call;
+    // the size counts the label and its SID. Lowering a token's integrity needs no
+    // privilege.
+    let ok = unsafe {
+        SetTokenInformation(
+            cut.as_raw_handle(),
+            TokenIntegrityLevel,
+            &label as *const TOKEN_MANDATORY_LABEL as *const c_void,
+            size_of::<TOKEN_MANDATORY_LABEL>() as u32 + sid_size,
+        )
+    };
+    if ok == 0 {
+        return Err(step("lowering its integrity"));
+    }
+    Ok(cut)
+}
+
+/// Starts the net helper, `hive-desktop-net.exe --media <video> <feedback>`, from the
+/// program's own folder with its low-rights token (10.8), in session 0 with no console and
+/// no desktop. Its standard error goes to `on_log` a line at a time. Records and its exit
+/// go to `on_frame` and `on_exit` as in [`start_role`]. A failure says which step failed
+/// and the Windows error, never more.
+pub fn start_net(
+    generation: u64,
+    media: ChildMedia,
+    on_frame: impl FnMut(Frame) -> bool + Send + 'static,
+    on_exit: impl FnOnce() + Send + 'static,
+    on_log: impl FnOnce(File) + Send + 'static,
+) -> Result<Child, String> {
+    installed().map_err(|e| format!("checking the install folder: {e}"))?;
+    let program = crate::paths::NET_PROGRAM;
+    let token = net_token()?;
+    let pipes = || -> io::Result<_> { Ok((pipe(true)?, pipe(false)?, pipe(false)?)) };
+    let ((child_in, parent_in), (child_out, parent_out), (child_err, parent_err)) =
+        pipes().map_err(|e| format!("making its pipes: {e}"))?;
+    let process = create_process_with(
+        Spawn {
+            token: token.as_raw_handle(),
+            program,
+            command_line: format!("\"{program}\" {}", media.args()),
+            stdio: Some((child_in.as_raw_handle(), child_out.as_raw_handle())),
+            environment: std::ptr::null(),
+            // No console: nothing is made for it in session 0, so nothing can fail to be.
+            flags: DETACHED_PROCESS,
+        },
+        Extra {
+            stderr: Some(child_err.as_raw_handle()),
+            inherit: media.handles(),
+            desktop: None,
+        },
+    )
+    .map_err(|e| format!("starting the net helper: {e}"))?;
+    drop((child_in, child_out, child_err, media));
+    let log = File::from(parent_err);
+    thread::spawn(move || on_log(log));
+    read_records(parent_out, on_frame, on_exit);
     Ok(Child {
         generation,
         process,
