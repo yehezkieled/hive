@@ -92,7 +92,8 @@ jobs:
   # Decision D5 (docs/desktop/README.md): the Windows program is built on the host with
   # cargo-xwin; a Windows runner only tests. This lints and tests, on Windows, the picture's
   # crates, the agent (`hive-desktop.exe`, whose Win32 layer builds only there) with the
-  # supervisor, session, pipe and audit rules it runs, and the raised enrolment console.
+  # supervisor, session, pipe and audit rules it runs, the raised enrolment console, and the
+  # net helper (`hive-desktop-net.exe`).
   desktop-windows:
     runs-on: windows-latest
     timeout-minutes: 30
