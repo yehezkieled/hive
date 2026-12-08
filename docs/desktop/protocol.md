@@ -564,7 +564,9 @@ to the supervisor, which checks every bound again and, on `ASSERT`:
     is separate and does not use this sign-off flow.
 
 The client treats the session as open only after it has opened `READY`, which proves the
-agent derived the same keys.
+agent derived the same keys. Sealed frames on other channels may arrive before `READY`; this
+is not an error: the client holds a bounded number of them and opens them in order only
+after it has opened `READY`, and the session is still open only after `READY`.
 
 ### 6.5 Keys
 
