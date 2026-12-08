@@ -35,6 +35,8 @@
 #![forbid(unsafe_code)]
 
 pub mod files;
+pub mod filters;
+pub mod localapi;
 pub mod tailnet;
 
 use std::collections::{BTreeMap, VecDeque};

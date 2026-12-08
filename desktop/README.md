@@ -96,9 +96,12 @@ cargo clippy -p hive-desktop-agent --target x86_64-pc-windows-msvc --all-targets
 cargo xwin build -p hive-desktop-agent --target x86_64-pc-windows-msvc --release
 ```
 
+It reads Tailscale's status and `whois` from tailscaled's local API pipe, and installs
+the net helper's packet filters (Windows Filtering Platform bounds plus a Windows Firewall
+admit, only while armed), as protocol.md 10.7 describes; both are still unproven on the
+PC (`deploy/windows/Probe-HiveDesktopTailnet.ps1` is the read-only probe for them).
 What the agent does not do yet, and how it fails safe meanwhile: it starts no net helper
-(lane C, and its account from the installer, lane I), reads no Tailscale status (open
-point 6) and installs no packet filters (open point 12), so arming always ends in `fault`
+(lane C, and its account from the installer, lane I), so arming always ends in `fault`
 with nothing listening; it accepts no passkey until the auth lane's check is wired in;
 it captures nothing (lane D); and it sends no Ctrl+Alt+Del (open point 14).
 
