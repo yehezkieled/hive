@@ -248,8 +248,9 @@ is left on this PC."
 
 `tests/Test-HiveDesktop.ps1` covers the pure parts: the SID rule, the folder and service
 SDDL and the check of the service's rules, the settings check against the agent's own
-broken cases, the settings JSON, key generation, the program folder's rules, the tailnet
-range, the door verdict, the armed rule check and the by-meaning rule comparison.
+broken cases, the settings JSON, key generation, the program folder's rules, the data
+folder paths, the tailnet range, the door verdict, the armed rule check, the by-meaning
+rule comparison and the agent-listener filter (also with no agent process running).
 `desktop/crates/agent/src/paths.rs` runs the installer's `Get-HiveDesktopLayout` and
 `Get-HiveDesktopFolderSddl` in `pwsh` and checks them against `paths.rs` and `acl.rs`
 (skipped without `pwsh`). `tests/test_windows_deploy.py` checks that `identity.pub` is the
