@@ -57,7 +57,28 @@ $threw = $false
 try { Get-HiveDesktopFolderSddl 'S-1-1-0' | Out-Null } catch { $threw = $true }
 Assert-True $threw 'folder rules refuse a SID that is not a user account'
 
+# Rules read back from Windows are compared by what they mean, not by their text.
+$pairing = $f['pairing']
+Assert-True (Test-HiveSameAccess $pairing $pairing) 'the rules written are the rules wanted'
+Assert-True (Test-HiveSameAccess ($pairing -replace '^D:P', 'D:PAI') $pairing) 'a protected list read back as D:PAI is the same'
+Assert-True (Test-HiveSameAccess ($pairing -replace '^D:P', 'D:PAR') $pairing) 'D:PAR is the same'
+Assert-True (Test-HiveSameAccess ($pairing -replace '^D:P', 'D:PARAI') $pairing) 'D:PARAI is the same'
+Assert-False (Test-HiveSameAccess ($pairing -replace '^D:P', 'D:AI') $pairing) 'a list that inherits is not the same'
+Assert-False (Test-HiveSameAccess ($pairing -replace '^D:P', 'D:') $pairing) 'an unprotected list is not the same'
+Assert-False (Test-HiveSameAccess ($pairing + '(A;OICI;FR;;;WD)') $pairing) 'an extra entry is not the same'
+Assert-False (Test-HiveSameAccess ($pairing -replace '\(A;OICI;FR;;;S-1-5-21[^)]*\)', '') $pairing) 'a missing entry is not the same'
+Assert-False (Test-HiveSameAccess ($pairing -replace 'FR;;;S-1', 'FA;;;S-1') $pairing) 'a wider right is not the same'
+Assert-False (Test-HiveSameAccess ($pairing -replace '\(A;OICI;FA;;;SY\)', '(A;OICI;FA;;;SY)(A;OICI;FA;;;SY)') $pairing) 'a repeated entry is not the same'
+Assert-False (Test-HiveSameAccess '' $pairing) 'no rules are not the same'
+Assert-False (Test-HiveSameAccess '(unreadable: access denied)' $pairing) 'unreadable rules are not the same'
+Assert-False (Test-HiveSameAccess 'D:NO_ACCESS_CONTROL' 'D:NO_ACCESS_CONTROL') 'a list with no access control is never accepted'
+Assert-True (Test-HiveSameAccess ((Get-HiveProgramSddl) -replace '^D:P', 'D:PAI') (Get-HiveProgramSddl)) 'the program folder read back as D:PAI is the same'
+
 $svc = Get-HiveDesktopServiceSddl $SID
+Assert-True (Test-HiveSameAccess $svc $svc) 'the service rules as sc.exe sdshow prints them'
+Assert-True (Test-HiveSameAccess ($svc -replace '^D:', 'D:AI') $svc) 'service rules with AI set are the same'
+Assert-False (Test-HiveSameAccess ($svc -replace 'S:.*$', '') $svc) 'service rules without the audit list are not the same'
+Assert-False (Test-HiveSameAccess ($svc -replace '^D:', 'D:P') $svc) 'protected service rules are not the same'
 Assert-Equal 0 @(Get-HiveServiceSddlProblems $svc $SID).Count 'the installed service rules have no problem'
 $default = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'
 $p = @(Get-HiveServiceSddlProblems $default $SID)
