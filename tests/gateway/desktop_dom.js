@@ -64,6 +64,7 @@ class El {
   getBoundingClientRect() { return { left: 0, top: 0, width: 1920, height: 1440 }; }
   getContext() { return { clearRect() {}, drawImage() {}, putImageData() {} }; }
 }
+globalThis.ImageData = class {};
 const els = {
   dsk: new El('div', {
     'data-on': '1', 'data-dev': '1', 'data-csrf': 'csrf', 'data-identity': V.keys.agent_identity.public,
@@ -134,9 +135,10 @@ async function ready(pc) {
   pc.ch.auth.onmessage({ data: (await P.seal(await agentKey('auth s2c'), 0, frame('READY'))).buffer });
   await settle();
 }
-async function screen(pc, counter = 0, gen = 7) {
+async function screen(pc, counter = 0, gen = 7, desktop = 0) {
   const b = frame('SCREEN');
   b[2] = gen;
+  b[3] = desktop;
   pc.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), counter, b)).buffer });
   await settle();
 }
@@ -231,6 +233,38 @@ const page = () => ({
     win.fire('blur');
     await advance(100);
     out.afterRelease = await moves();
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
+  if (scenario === 'local-echo') {
+    // The PC's cursor shape and its use, then a tap with touch as a mouse, then keys.
+    for (const [counter, name] of [[1, 'CURSOR_SHAPE'], [2, 'CURSOR_USE']]) {
+      first.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), counter, frame(name))).buffer });
+      await settle();
+    }
+    const tapEl = byId('dsk-tap'), echoEl = byId('dsk-echo'), cur = byId('dsk-cursor');
+    const look = () => ({ cursor: cur.hidden ? null : cur.style.transform, ring: tapEl.hidden ? null : [tapEl.style.left, tapEl.style.top], echo: echoEl.hidden ? null : echoEl.textContent });
+    finger('pointerdown', 1, 500, 400);
+    finger('pointerup', 1, 500, 400);
+    await settle();
+    out.tapped = look();
+    await advance(500);
+    out.later = look();
+    const key = (code, k, more = {}) => doc.fire('keydown', { code, key: k, ...more });
+    key('KeyH', 'h'); key('KeyI', 'i'); key('Backspace', 'Backspace'); key('KeyO', 'o');
+    key('KeyC', 'c', { ctrlKey: true });
+    byId('dsk-type').fire('beforeinput', { inputType: 'insertText', data: 'yo' });
+    await settle();
+    out.typed = look().echo;
+    await advance(1600);
+    out.caughtUp = look().echo;
+    await screen(first, 3, 7, 1);
+    byId('dsk-type').fire('beforeinput', { inputType: 'insertText', data: 'pw' });
+    await settle();
+    out.locked = look().echo;
+    key('Enter', 'Enter');
+    await settle();
+    out.entered = look().echo;
     process.stdout.write(JSON.stringify(out));
     process.exit(0);
   }

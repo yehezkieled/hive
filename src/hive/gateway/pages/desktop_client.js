@@ -52,6 +52,7 @@
   var lockEl = $('dsk-lock'), noteEl = $('dsk-note'), meterEl = $('dsk-meter');
   var keysEl = $('dsk-keys'), typeEl = $('dsk-type'), pasteBox = $('dsk-paste'), pasteT = $('dsk-paste-text');
   var appsEl = $('dsk-apps'), stripEl = $('dsk-strip'), devEl = $('dsk-dev');
+  var tapEl = $('dsk-tap'), echoEl = $('dsk-echo');
 
   // ---- state -----------------------------------------------------------------------------
   var S = null; // the current connection: { pc, ch, keys, tx, rx, ... }
@@ -225,6 +226,7 @@
     contacts = [];
     gesture = null;
     last = null;
+    unecho();
     if (test) {
       test = null;
       $('dsk-test').disabled = false;
@@ -713,6 +715,45 @@
     cur.style.transform = 'translate(' + (pointer.x - r.left - sh.hx) + 'px,' + (pointer.y - r.top - sh.hy) + 'px)';
   }
 
+  // ---- local echo ----------------------------------------------------------------------------
+  // Over a 200 ms round trip the PC's picture shows a tap or a key a quarter of a second or
+  // more after it. So the page shows them at once: the pointer moves to where a finger clicked,
+  // a ring marks the tap, and what is typed shows at the foot of the picture until the picture
+  // has had time to catch up. On the lock screen and an admin prompt the characters are dots.
+  function pointAt(x, y) {
+    pointer = { x: x, y: y };
+    drawCursor();
+  }
+  function ring(x, y) {
+    var r = wrap.getBoundingClientRect();
+    // left and top, not a transform: the ring's own scale would scale a translate too
+    tapEl.style.left = (x - r.left) + 'px';
+    tapEl.style.top = (y - r.top) + 'px';
+    tapEl.classList.remove('is-on');
+    void tapEl.offsetWidth; // starts the animation again
+    tapEl.classList.add('is-on');
+    tapEl.hidden = false;
+    clearTimeout(ring.t);
+    ring.t = setTimeout(function () { tapEl.hidden = true; tapEl.classList.remove('is-on'); }, 450);
+  }
+  var ECHO_MS = 1500, ECHO_MAX = 24, echoed = [];
+  function echo(text) {
+    var chars = Array.from(text);
+    if (desktopKind !== 0) chars = chars.map(function () { return '\u2022'; });
+    echoed = echoed.concat(chars).slice(-ECHO_MAX);
+    paintEcho();
+  }
+  function unecho(n) {
+    echoed = n ? echoed.slice(0, -n) : [];
+    paintEcho();
+  }
+  function paintEcho() {
+    clearTimeout(paintEcho.t);
+    echoEl.textContent = echoed.join('');
+    echoEl.hidden = !echoed.length;
+    if (echoed.length) paintEcho.t = setTimeout(unecho, ECHO_MS);
+  }
+
   // MOVE and TOUCH_MOVE together at most 120 a second; the last position of the mouse and of
   // each contact always goes out, in the order they first waited.
   var moveAt = 0, moveT = 0, moveLast = {}, moveQ = [];
@@ -789,6 +830,7 @@
       if (c < 0) return;
       touches[e.pointerId].contact = c;
       ctl(P.enc.touch(gen, 0, c, p.x, p.y));
+      ring(e.clientX, e.clientY);
       return;
     }
     touchMouseDown(e);
@@ -847,7 +889,14 @@
         if (!gesture || gesture.kind !== 'one' || gesture.dragging) return;
         gesture.kind = 'held';
         var t = touches[gesture.id];
-        if (t && mayInput()) { var p = posOf(t.x, t.y); ptr(P.enc.move(gen, p.x, p.y)); click(p, 1); note('Right click'); }
+        if (t && mayInput()) {
+          var p = posOf(t.x, t.y);
+          ptr(P.enc.move(gen, p.x, p.y));
+          click(p, 1);
+          pointAt(t.x, t.y);
+          ring(t.x, t.y);
+          note('Right click');
+        }
       }, 550);
       return;
     }
@@ -909,6 +958,8 @@
       } else if (!cancelled && mayInput()) {
         ptr(P.enc.move(gen, p.x, p.y));
         click(p, 0);
+        pointAt(e.clientX, e.clientY);
+        ring(e.clientX, e.clientY);
       }
       gesture = null;
       return;
@@ -917,6 +968,8 @@
       if (!gesture.moved && !cancelled && Date.now() - gesture.t < 400 && mayInput()) {
         var q = posOf(gesture.cx, gesture.cy);
         click(q, 1);
+        pointAt(gesture.cx, gesture.cy);
+        ring(gesture.cx, gesture.cy);
         note('Right click');
       }
       if (!Object.keys(touches).length) gesture = null;
@@ -971,8 +1024,19 @@
       press(e.code);
       return;
     }
-    if (key(e.code, true)) e.preventDefault();
+    if (key(e.code, true)) {
+      e.preventDefault();
+      if (ready() && inputOpen) echoKey(e);
+    }
   });
+  // A key from a keyboard, shown as it types: a character, Backspace takes one back, Enter
+  // and Escape end the line. Shortcuts show nothing.
+  function echoKey(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.code === 'Backspace') unecho(1);
+    else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') unecho();
+    else if (e.key && Array.from(e.key).length === 1) echo(e.key);
+  }
   document.addEventListener('keyup', function (e) {
     if (!S || typing(e)) return;
     if (held[e.code]) { key(e.code, false); e.preventDefault(); }
@@ -981,10 +1045,10 @@
   typeEl.addEventListener('beforeinput', function (e) {
     if (!ready()) return;
     e.preventDefault();
-    if (e.inputType === 'deleteContentBackward') { press('Backspace'); return; }
-    if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') { press('Enter'); return; }
+    if (e.inputType === 'deleteContentBackward') { if (ready() && inputOpen) unecho(1); press('Backspace'); return; }
+    if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') { if (ready() && inputOpen) unecho(); press('Enter'); return; }
     var data = e.data || (e.dataTransfer && e.dataTransfer.getData('text')) || '';
-    if (data) sendText(data);
+    if (data && sendText(data)) echo(data);
   });
   typeEl.addEventListener('input', function () { typeEl.value = ''; });
   function sendText(text) {

@@ -172,3 +172,21 @@ def test_the_dev_profile_still_refuses_an_answer_from_a_lan_address() -> None:
         "state": "Not open",
         "sockets": 1,
     }
+
+
+def test_a_tap_and_what_is_typed_show_here_before_the_picture_catches_up() -> None:
+    """Over a 200 ms round trip the picture shows a tap or a key late: the page shows them now.
+
+    A tap with touch as a mouse moves the PC's cursor, drawn here, to the finger at once and
+    rings where it landed; typed characters show until the picture has had time to show them,
+    as dots on the lock screen; a shortcut shows nothing.
+    """
+    out = play("local-echo")
+    # the cursor's hot spot (0, 1) sits on the finger
+    assert out["tapped"]["cursor"] == "translate(500px,399px)"
+    assert out["tapped"]["ring"] == ["500px", "400px"]
+    assert out["later"] == {"cursor": "translate(500px,399px)", "ring": None, "echo": ""}
+    assert out["typed"] == "hoyo"
+    assert out["caughtUp"] is None
+    assert out["locked"] == "••"
+    assert out["entered"] is None
