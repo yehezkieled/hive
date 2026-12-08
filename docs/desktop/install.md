@@ -12,10 +12,9 @@ actions: `install`, `update`, `verify`, `off` and `uninstall`.
 PowerShell**, **Run as administrator**, then **Yes**. Everything raised is done at the PC
 itself, signed in as yourself.
 
-Status: written before the first install, 2026-12-08. The net helper and the passkey
-check are in the agent; the picture is still being wired in (another lane), so until a
-build has it a signed-off session shows no screen. Firstmate tells you when a build has
-it. `install` and `verify` work either way.
+Status: written before the first install, 2026-12-08. The net helper, the passkey
+check and the picture are in the agent; none of them has run on the PC yet, so the
+first sitting is also their first test there.
 
 ---
 
