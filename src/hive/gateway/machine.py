@@ -646,11 +646,6 @@ def read_claude_expiry(path: Path | None) -> float | Unknown:
     return text if isinstance(text, Unknown) else parse_claude_expiry(text)
 
 
-def _read_status_file(path: Path) -> bytes:
-    with path.open("rb") as fh:
-        return fh.read(desktop.STATUS_MAX + 1)
-
-
 async def read_desktop(sc: Path, root: Path) -> desktop.Status | Unknown:
     """The desktop agent as the desk sees it: its service from an unraised ``sc.exe query``
     and, while that runs, its ``status.json`` (protocol.md 5.5). Read-only; never arms."""
@@ -662,11 +657,7 @@ async def read_desktop(sc: Path, root: Path) -> desktop.Status | Unknown:
         return Unknown("the service query was not understood")
     if service != "running":
         return desktop.Status(service)
-    try:
-        raw = await asyncio.to_thread(_read_status_file, root / "public" / "status.json")
-    except OSError:
-        return desktop.Status("running")
-    return desktop.parse_status(raw) or desktop.Status("running")
+    return await desktop.read_running_status(root)
 
 
 async def probe_net(

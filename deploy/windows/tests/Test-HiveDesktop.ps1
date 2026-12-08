@@ -167,6 +167,12 @@ Assert-Equal 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;WD)(A;OICI;0
 # The net helper's account is named by no private folder (protocol.md, the net helper rights).
 foreach ($v in (Get-HiveDesktopFolderSddl 'S-1-5-21-1-2-3-1001').Values) { Assert-False ($v -match ';;;(LS|WD|AU|BU)\)' -and $v -notmatch '^D:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)\((A;;0x1200a9;;;WD|A;OICI;FR;;;WD)\)$') "no wide reader: $v" }
 
+# The folder-rules map's '' is the data folder itself, joined without Join-Path (Windows
+# PowerShell 5.1 refuses an empty child path).
+$lay = Get-HiveDesktopLayout
+Assert-Equal 'C:\ProgramData\HiveDesktop' (Get-HiveDataFolder $lay '') 'the data folder itself'
+Assert-Equal 'C:\ProgramData\HiveDesktop\pairing' (Get-HiveDataFolder $lay 'pairing') 'a data subfolder'
+
 # ---- the door ----------------------------------------------------------------------------------
 Assert-True (Test-HiveTailnetAddress '100.64.0.1') 'start of the tailnet range'
 Assert-True (Test-HiveTailnetAddress '100.127.255.254') 'end of the tailnet range'

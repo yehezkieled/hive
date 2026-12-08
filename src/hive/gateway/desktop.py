@@ -423,13 +423,7 @@ class DesktopService:
         service = await self._service_state(fresh, wait)
         st = Status(service)
         if service == "running":
-            path = self.settings.desktop_root / "public" / "status.json"
-            try:
-                raw = await asyncio.to_thread(_read_bounded, path)
-            except OSError:
-                raw = None
-            parsed = parse_status(raw) if raw is not None else None
-            st = parsed or Status("running")
+            st = await read_running_status(self.settings.desktop_root)
         self._observe(st)
         return st
 
@@ -774,3 +768,14 @@ def _sdp(value: object) -> bool:
 def _read_bounded(path: Path) -> bytes:
     with path.open("rb") as fh:
         return fh.read(STATUS_MAX + 1)
+
+
+async def read_running_status(root: Path) -> Status:
+    """A running agent's ``public/status.json`` under ``root``, read bounded; a plain
+    running status when it cannot be read or parsed. The desk's Desktop tab and the Machine
+    page both read it through here."""
+    try:
+        raw = await asyncio.to_thread(_read_bounded, root / "public" / "status.json")
+    except OSError:
+        return Status("running")
+    return parse_status(raw) or Status("running")
