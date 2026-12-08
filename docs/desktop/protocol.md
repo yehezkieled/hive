@@ -1033,6 +1033,7 @@ is its own program ([10.8](#108-the-net-helpers-rights)).
 The identity key and the pairing key files each hold the key's 32 bytes as 64 hex
 digits; white space around them (a line end) is allowed. The agent and the desk read the
 pairing key file the same way.
+
 The files in those folders are `config\settings.json`, `devices\devices.json`, the `off`
 marker `devices\off`, `secret\identity.key`, `pairing\pairing.key`,
 `public\status.json` and `public\identity.pub`. The installer makes both keys and
