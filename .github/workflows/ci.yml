@@ -90,8 +90,9 @@ jobs:
         run: cargo test --locked --workspace --all-features
 
   # Decision D5 (docs/desktop/README.md): the Windows program is built on the host with
-  # cargo-xwin; a Windows runner only tests. This lints and tests the picture's crates,
-  # the Windows-only one included, on Windows.
+  # cargo-xwin; a Windows runner only tests. This lints and tests, on Windows, the picture's
+  # crates, the agent (`hive-desktop.exe`, whose Win32 layer builds only there) with the
+  # supervisor, session, pipe and audit rules it runs, and the raised enrolment console.
   desktop-windows:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -109,7 +110,19 @@ jobs:
           workspaces: desktop
 
       - name: Lint
-        run: cargo clippy --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win -p hive-desktop-net --all-targets --all-features -- -D warnings
+        run: >-
+          cargo clippy --locked
+          -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win
+          -p hive-desktop-agent -p hive-desktop-supervisor -p hive-desktop-session
+          -p hive-desktop-pipe -p hive-desktop-audit -p hive-desktop-auth-console
+          -p hive-desktop-net
+          --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win -p hive-desktop-net --all-features
+        run: >-
+          cargo test --locked
+          -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win
+          -p hive-desktop-agent -p hive-desktop-supervisor -p hive-desktop-session
+          -p hive-desktop-pipe -p hive-desktop-audit -p hive-desktop-auth-console
+          -p hive-desktop-net
+          --all-features
