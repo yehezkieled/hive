@@ -597,6 +597,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hive-desktop-auth"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-keys",
+ "hive-desktop-vectors",
+ "hive-desktop-wire",
+ "p256",
+]
+
+[[package]]
+name = "hive-desktop-auth-console"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-auth",
+ "windows-sys",
+]
+
+[[package]]
 name = "hive-desktop-client"
 version = "0.1.0"
 dependencies = [
@@ -703,6 +721,7 @@ name = "hive-desktop-test-agent"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "hive-desktop-auth",
  "hive-desktop-client",
  "hive-desktop-desklink",
  "hive-desktop-keys",

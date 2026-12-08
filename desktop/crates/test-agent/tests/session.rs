@@ -346,7 +346,7 @@ fn every_failed_check_is_refuse_3() {
             .is_some()
     );
 
-    // No passkey check at all (the default until the auth lane's lands).
+    // The check that refuses every passkey (`NoPasskeyCheck`; the default is `WebAuthnCheck`).
     let mut s = settings();
     s.passkeys = Box::new(hive_desktop_test_agent::agent::NoPasskeyCheck);
     let mut w = world(s, Intent::Open, passkey(), PHONE);

@@ -36,8 +36,8 @@ for one connection. Then the page checks the PC's identity key, asks for your pa
 the passkey-guarded hard-off: only the PC can turn it on again.
 
 A device is set up once (**Set up this device**, shown while the PC is enrolling): the
-PC shows a fingerprint, the page shows its own, and you type `yes` at the PC only if
-they match.
+PC shows a fingerprint, the page shows its own, and you type the code shown in the
+console at the PC only if they match.
 
 ## While it is open
 

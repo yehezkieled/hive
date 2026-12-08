@@ -26,6 +26,7 @@ these and does not need to change them.
 | `netsim` | The network simulator: two ends over emulated links, in virtual time; profiles A, B and C | ladder.md 7 |
 | `media` | The agent's picture as a state machine: the capture and encoder traits, when to encode, key frames, the view and `gen`, `SCREEN`, the pointer's shapes; scaling and BT.709 conversion; fakes for tests | protocol.md 8.5, 9, 10.4; ladder.md 4, 5 |
 | `softenc` | The software H.264 encoder (OpenH264, built from source) behind `media`'s encoder trait: the fallback when NVENC is missing | protocol.md 9 |
+| `auth` | The agent's side of the captain's credentials: the passkey check, enrolment, the enrolled device list (`devices`, `revoke`), the device check's decisions over Tailscale's answers, and the replay and rate-limit rules. Feature `soft-passkey` adds a software passkey for tests | protocol.md 6.4, 6.6 to 6.9, 11 |
 
 When no ladder rung fits a client's `max_decode_pixels`, video stops rather than sending
 an oversized picture. When the view grows past the limit between two ladder ticks,
@@ -56,6 +57,15 @@ bindgen nvEncodeAPI.h \
 ```
 
 then run `rustfmt` on the output and put the header's notice back on top.
+
+`auth-console`: the raised console that confirms an enrolment (protocol.md
+6.8 step 6). Its line reader with a deadline is portable and tested on Linux; the
+Windows part only refuses to ask unless the process is elevated and its input is a real
+console, and flushes the console's input before each question. Each question shows a fresh
+code and only that code typed back answers yes, so nothing typed ahead can answer. The
+console says "Enrolled." only when its caller reports that the device is stored. CI does
+not build the Windows part; check it with
+`cargo clippy -p hive-desktop-auth-console --all-targets --target x86_64-pc-windows-msvc -- -D warnings`.
 
 The Windows program is cross-built on this host from WSL with
 [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`.
@@ -117,8 +127,9 @@ Features:
 - `insecure-dev` accepts `DEV_ASSERT` (type `07`) in place of a passkey (protocol.md
   13). Never build a program for real use with it.
 
-Without `insecure-dev`, the passkey check is a hook, `PasskeyCheck`. Until the auth
-lane's check is plugged in, it refuses every passkey.
+Without `insecure-dev`, the passkey check is the auth lane's (`WebAuthnCheck`, from
+`hive-desktop-auth`), behind the `PasskeyCheck` hook. The test agent keeps passkey
+counters in memory only.
 
 ## The simulator's bars
 

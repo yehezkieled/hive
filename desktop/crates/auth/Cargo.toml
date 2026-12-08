@@ -1,0 +1,27 @@
+[package]
+name = "hive-desktop-auth"
+description = "The agent's side of the captain's credentials (protocol.md section 6): the passkey check, enrolment, the enrolled device list, the device check's decisions, and the replay and rate-limit rules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# A software passkey that answers the way a browser and an authenticator do, for tests of
+# the agent and the client. It signs; it checks nothing. Never part of the service.
+soft-passkey = []
+
+[dependencies]
+hive-desktop-keys.workspace = true
+hive-desktop-wire.workspace = true
+p256.workspace = true
+
+[dev-dependencies]
+hive-desktop-vectors.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "flows"
+required-features = ["soft-passkey"]

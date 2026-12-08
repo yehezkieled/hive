@@ -9,9 +9,10 @@
 //! - No arming and no operating-system filters: it is armed while it runs. Its allowlist
 //!   is the device addresses in its file, applied by the transport.
 //! - No Tailscale: the device check is "the connection's address is a device in the file".
-//! - No passkey check of its own: [`PasskeyCheck`] is where the auth lane's check plugs in.
-//!   Until then every `ASSERT` and `TOUCH_ASSERT` fails. With the `insecure-dev` feature,
-//!   `DEV_ASSERT` (type `07`) skips the check at sign-off and nothing else.
+//! - The passkey check is the auth lane's ([`WebAuthnCheck`], `hive-desktop-auth`), behind
+//!   the [`PasskeyCheck`] hook; the counters it stores live in memory only. With the
+//!   `insecure-dev` feature, `DEV_ASSERT` (type `07`) skips the check at sign-off and
+//!   nothing else.
 //! - No lock screen, admin prompts, tiles or apps: the desktop is always the user's, and
 //!   tiles answer "not available on this PC".
 
@@ -19,6 +20,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use hive_desktop_auth::rules::{self, HelloLimit, HelloWindow, Pending, TouchFailures};
+use hive_desktop_auth::{Accepted, Answer, Site};
 use hive_desktop_keys::{self as keys, Ephemeral, IdentityKey, Transcript};
 use hive_desktop_ladder::{Decision, Input as LadderInput, Ladder, Rung, Tuning};
 use hive_desktop_rtc::agent::{AgentEvent, ConnId, OfferRefused};
@@ -39,15 +42,10 @@ use crate::pattern::Pattern;
 /// The development sign-off's message type (protocol.md section 13).
 pub const DEV_ASSERT: u8 = 0x07;
 
-/// The numbers of protocol.md section 11 that the test agent keeps.
+/// The numbers of protocol.md section 11 that the test agent keeps, besides the replay
+/// and rate-limit rules, which are the auth lane's ([`hive_desktop_auth::rules`]).
 pub mod limits {
     use std::time::Duration;
-    /// A pending challenge or touch nonce.
-    pub const CHALLENGE: Duration = Duration::from_secs(60);
-    /// `HELLO`s answered in any 60 s.
-    pub const HELLOS: usize = 3;
-    /// The window `HELLOS` is counted over.
-    pub const HELLO_WINDOW: Duration = Duration::from_secs(60);
     /// The session's length, and an extension's.
     pub const SESSION: Duration = Duration::from_secs(60 * 60);
     /// The "ending soon" notice, before the end.
@@ -60,8 +58,6 @@ pub mod limits {
     pub const SILENCE: Duration = Duration::from_secs(60);
     /// The secure window from a verified touch.
     pub const SECURE: Duration = Duration::from_secs(300);
-    /// Failed touches in a session.
-    pub const FAILED_TOUCHES: u8 = 3;
     /// Frames on `ctl` or `ptr` before sign-off, then the connection is dropped.
     pub const EARLY_FRAMES: u8 = 16;
     /// Key frames asked for by the client, at most one in this long.
@@ -107,7 +103,48 @@ pub trait PasskeyCheck {
     ) -> bool;
 }
 
-/// No passkey check yet: every passkey answer is refused.
+/// The passkey check of protocol.md section 6.6, from `hive-desktop-auth`. The host name
+/// (the passkey's RP ID) is the origin's. Each passkey's counter is kept in memory, so a
+/// security key's replayed answer is refused until the test agent restarts.
+#[derive(Debug, Default)]
+pub struct WebAuthnCheck {
+    counters: std::sync::Mutex<BTreeMap<Vec<u8>, u32>>,
+}
+
+impl PasskeyCheck for WebAuthnCheck {
+    fn check(
+        &self,
+        enrolled: &[Credential],
+        challenge: &[u8; 32],
+        assertion: &Assertion,
+        origin: &str,
+    ) -> bool {
+        let (Ok(site), Ok(answer)) = (Site::from_origin(origin), Answer::from_wire(assertion))
+        else {
+            return false;
+        };
+        let Ok(mut counters) = self.counters.lock() else {
+            return false;
+        };
+        let accepted: Vec<Accepted<'_>> = enrolled
+            .iter()
+            .map(|c| Accepted {
+                id: &c.id,
+                public: &c.public,
+                counter: counters.get(&c.id).copied().unwrap_or(0),
+            })
+            .collect();
+        match hive_desktop_auth::check(&site, challenge, &accepted, &answer) {
+            Ok(verified) => {
+                counters.insert(enrolled[verified.index].id.clone(), verified.counter);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// No passkey check: every passkey answer is refused.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoPasskeyCheck;
 
@@ -154,7 +191,7 @@ impl Settings {
             max_decode_pixels: None,
             tuning: Tuning::default(),
             start_kbps: 2_000,
-            passkeys: Box::new(NoPasskeyCheck),
+            passkeys: Box::new(WebAuthnCheck::default()),
             encode_delay: Duration::ZERO,
         }
     }
@@ -209,10 +246,10 @@ struct Session {
     secure_until: Instant,
     last_input: Instant,
     last_auth: Instant,
-    failed_touches: u8,
+    failed_touches: TouchFailures,
     ends_noticed: bool,
     idle_noticed: bool,
-    touch: Option<(Purpose, [u8; 32], Instant)>,
+    touch: Pending<(Purpose, [u8; 32])>,
     rung: Option<Rung>,
 }
 
@@ -228,7 +265,7 @@ pub struct TestAgent {
     conns: BTreeMap<ConnId, Conn>,
     session: Option<Session>,
     off: bool,
-    hellos: VecDeque<Instant>,
+    hellos: HelloLimit,
     log: VecDeque<String>,
 }
 
@@ -262,7 +299,7 @@ impl TestAgent {
             conns: BTreeMap::new(),
             session: None,
             off: false,
-            hellos: VecDeque::new(),
+            hellos: HelloLimit::new(),
             log: VecDeque::new(),
         }
     }
@@ -414,14 +451,7 @@ impl TestAgent {
         if hello.intent == Intent::Enrol {
             return self.refuse(now, conn, RefuseReason::EnrolClosed, "enrol-closed");
         }
-        while self
-            .hellos
-            .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) >= limits::HELLO_WINDOW)
-        {
-            self.hellos.pop_front();
-        }
-        if self.hellos.len() >= limits::HELLOS {
+        if !self.hellos.allows(now, HelloWindow::Live) {
             return self.refuse(now, conn, RefuseReason::NotNow, "hello-rate");
         }
         let busy = self
@@ -463,7 +493,7 @@ impl TestAgent {
         let Ok(bytes) = FromAgent::Challenge(challenge).encode() else {
             return self.refuse(now, conn, RefuseReason::Refused, "challenge");
         };
-        self.hellos.push_back(now);
+        self.hellos.count(now);
         self.send_plain(conn, &bytes);
         if let Some(c) = self.conns.get_mut(&conn) {
             c.phase = Phase::Challenged(Box::new(Challenged {
@@ -471,7 +501,7 @@ impl TestAgent {
                 client_eph: hello.client_eph,
                 intent: hello.intent,
                 th: transcript.hash(),
-                expires: now + limits::CHALLENGE,
+                expires: now + rules::limits::CHALLENGE,
             }));
         }
         self.note(format!(
@@ -564,16 +594,16 @@ impl TestAgent {
             secure_until: now,
             last_input: now,
             last_auth: now,
-            failed_touches: 0,
+            failed_touches: TouchFailures::new(),
             ends_noticed: false,
             idle_noticed: false,
-            touch: None,
+            touch: Pending::new(),
             rung: None,
         });
         let old = session.conn.replace(conn);
         session.secure_until = now + limits::SECURE;
         session.last_auth = now;
-        session.touch = None;
+        session.touch = Pending::new();
         let (id, ends, secure_until) = (session.id, session.ends, session.secure_until);
         if let Some(old) = old.filter(|o| *o != conn) {
             self.send_auth(old, &AuthS2c::End(EndReason::Replaced));
@@ -716,7 +746,7 @@ impl TestAgent {
                 let Ok(nonce) = keys::random::<32>() else {
                     return;
                 };
-                session.touch = Some((purpose, nonce, now + limits::CHALLENGE));
+                session.touch.set(now, (purpose, nonce));
                 self.send_auth(conn, &AuthS2c::TouchChallenge { purpose, nonce });
             }
             AuthC2s::TouchAssert(assertion) => self.on_touch(now, conn, assertion),
@@ -736,14 +766,11 @@ impl TestAgent {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let pending = session
-            .touch
-            .take()
-            .filter(|(_, _, expires)| now < *expires);
+        let pending = session.touch.take(now);
         let enrolled = device
             .map(|d| self.settings.devices[d].credentials.as_slice())
             .unwrap_or(&[]);
-        let verified = pending.is_some_and(|(purpose, nonce, _)| {
+        let verified = pending.is_some_and(|(purpose, nonce)| {
             let challenge = keys::touch_challenge(&th, purpose as u8, &nonce);
             self.settings
                 .passkeys
@@ -756,11 +783,9 @@ impl TestAgent {
                 session.ends = now + limits::SESSION;
                 session.ends_noticed = false;
             }
-        } else {
-            session.failed_touches += 1;
         }
-        let (ends, secure_until, failed) =
-            (session.ends, session.secure_until, session.failed_touches);
+        let last_failure = !verified && session.failed_touches.fail();
+        let (ends, secure_until) = (session.ends, session.secure_until);
         let result = AuthS2c::TouchResult {
             purpose,
             ok: verified,
@@ -769,7 +794,7 @@ impl TestAgent {
         };
         self.send_auth(conn, &result);
         self.note(format!("touch conn={conn} verified={verified}"));
-        if failed >= limits::FAILED_TOUCHES {
+        if last_failure {
             self.end_session(now, EndReason::Protocol);
         }
     }
@@ -877,9 +902,7 @@ impl TestAgent {
         let Some(s) = self.session.as_mut() else {
             return;
         };
-        if s.touch.is_some_and(|(_, _, expires)| now >= expires) {
-            s.touch = None;
-        }
+        s.touch.expire(now);
         let reason = if now >= s.ends {
             Some(EndReason::Time)
         } else if now.saturating_duration_since(s.last_input) >= limits::IDLE {

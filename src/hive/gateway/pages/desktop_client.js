@@ -530,7 +530,7 @@
       case 'ENROL_WAIT':
         overlay('', null);
         var same = !s.enrolPrint || s.enrolPrint === f.fingerprint;
-        overlay('Check the PC shows this fingerprint: ' + f.fingerprint + '. If it matches, type yes at the PC.' +
+        overlay('Check the PC shows this fingerprint: ' + f.fingerprint + '. If it matches, type the code shown in the console at the PC.' +
           (same ? '' : ' It does NOT match the passkey this device just made: type no.'));
         return;
       case 'ENROL_DONE':

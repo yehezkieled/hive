@@ -109,7 +109,7 @@ DETAIL = {
     ),
     "enrol": (
         "Sets this device up for the desktop. The PC shows a fingerprint: check it matches "
-        "the one here, then type yes at the PC."
+        "the one here, then type the code shown in the console at the PC."
     ),
 }
 LABEL = {
