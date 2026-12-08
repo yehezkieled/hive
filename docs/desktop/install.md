@@ -151,8 +151,11 @@ You need the PC and the iPad side by side.
    a device**.
 2. On the iPad: **Machine**, **Desktop**, **Set up this device**. Face ID (twice, the
    first time: once to make the passkey, once to use it).
-3. **You should see** in PowerShell the iPad's Tailscale name and a code, and the same
-   code on the iPad. If they match, type `yes`. If not, type `no` and tell firstmate.
+3. **You should see** in PowerShell the iPad's Tailscale name, its owner and a
+   fingerprint (five groups of four letters and digits), and the same fingerprint on the
+   iPad. Below them PowerShell shows a short code. If the fingerprints match, type that
+   code and press Enter within 2 minutes. If they do not, type anything else (or just wait)
+   and tell firstmate: nothing is enrolled.
 4. `& "C:\Program Files\Hive\Desktop\hive-desktop.exe" devices`.
    **You should see** `1. <your iPad's name>  enrolled <today>  passkey <code>`.
 
