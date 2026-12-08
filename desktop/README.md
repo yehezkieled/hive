@@ -40,7 +40,8 @@ fits. The test agent exposes this as `TestAgent::no_rung_fits` and logs the cond
 Protocol v1 has no message to tell the client; that remains open.
 
 **Windows-only.** These build only for Windows; elsewhere they are empty, except
-`agent`, whose command line and `version` also build on Linux.
+`agent`, whose command line, `version` and the session helper's picture rules also build
+on Linux.
 
 | Crate | What it is | Contract |
 |---|---|---|
@@ -91,7 +92,7 @@ not install or start the service, so the agent's Win32 layer is linted there, no
 
 | Crate | What it is | Contract |
 |---|---|---|
-| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands; the service starts `hive-desktop-net.exe` with its low-rights token and relays the media pipes. A thin Win32 layer over `supervisor`, `session`, `pipe` and `audit`; on Linux only its command line and `version` build and are tested | protocol.md 10 |
+| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands; the service starts `hive-desktop-net.exe` with its low-rights token and relays the media pipes. A thin Win32 layer over `supervisor`, `session`, `pipe`, `audit`, `media` and `media-win`; on Linux only its command line, `version` and the session helper's picture rules (`src/picture.rs`) build and are tested | protocol.md 10 |
 
 ```sh
 rustup target add x86_64-pc-windows-msvc        # once, on the host that builds it
