@@ -150,6 +150,7 @@ def add_page_routes(app: FastAPI, s: Services) -> None:
             now,
             s.monitor.started_at,
             door_until=until if until is not None and until > now else None,
+            desktop_on=s.settings.desktop,
         )
         return HTMLResponse(pages.render_machine(view, await s.ctx_for(snap, "/machine")))
 

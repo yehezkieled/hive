@@ -25,7 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hive import gonedark
-from hive.gateway import machine, pages
+from hive.gateway import desktop, machine, pages
 from hive.gateway.app import _safe_next, create_app
 from hive.gateway.assets import FONTS_DIR
 from hive.gateway.live import LiveHub
@@ -1329,3 +1329,81 @@ async def test_the_page_shows_the_alarm_line_and_never_the_address(tmp_path: Pat
     summary = re.search(r"<ul class=mach__sum.*?</ul>", main, re.S)
     assert summary is not None
     assert sum(map(int, re.findall(r">(\d+) ", summary.group(0)))) == 9
+
+
+# ---- the desktop agent's line ----------------------------------------------------------------
+
+
+def _agent(service: str = "running", state: str = "idle", **more: object) -> desktop.Status:
+    fields = {"since": int(NOW - 600), "version": "0.1.0", **more}
+    return desktop.Status(service, state, **fields)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("agent", "on", "state", "headline", "words"),
+    [
+        (_agent(), True, "ok", "Ready", "Closed until a Desktop tile opens it · version 0.1.0"),
+        (_agent(), False, "ok", "Ready", "The desk's Desktop tab is switched off"),
+        (_agent(state="armed"), True, "ok", "Opening", "Waiting for a device"),
+        (_agent(state="enrol"), True, "warn", "Setting up a device", "Enrolment"),
+        (_agent(state="live", ends=int(NOW + 1800)), True, "ok", "In use", "Ends in 30 min"),
+        (_agent(state="ending", ends=int(NOW - 1)), True, "ok", "Closing", "Ending now"),
+        (_agent(state="off"), True, "warn", "Turned off", "hive-desktop.exe on"),
+        (_agent(state="fault", fault="tailscale"), True, "down", "Fault", "Tailscale is not"),
+        (_agent(state="fault", fault="zzz"), True, "down", "Fault", "not known here"),
+        (_agent(state="unknown"), True, "unknown", "Unknown", "status file could not be read"),
+        (_agent("stopped"), True, "down", "Stopped", "service is not running"),
+        (_agent("stopped"), False, "down", "Stopped", "switched off"),
+        (_agent("missing"), True, "warn", "Not installed", "see install.md in docs/desktop"),
+        (machine.Unknown("the service query did not answer"), True, "unknown", "Unknown", "did"),
+    ],
+)
+def test_desktop_line_states(
+    agent: object, on: bool, state: str, headline: str, words: str
+) -> None:
+    row = machine.build_view(good(desktop=agent), NOW, NOW - 4000, 4242, desktop_on=on).desktop
+    assert row is not None and (row.state, row.headline) == (state, headline)
+    assert words in row.detail
+
+
+@pytest.mark.parametrize(
+    "agent", [None, _agent("missing"), machine.Unknown("the service query did not answer")]
+)
+def test_desktop_line_is_left_out_on_a_desk_that_does_not_use_it(agent: object) -> None:
+    """Not read here, or not installed (or unreadable) while the Desktop tab is off."""
+    readings = good() if agent is None else good(desktop=agent)
+    assert machine.build_view(readings, NOW, NOW - 4000, 4242, desktop_on=False).desktop is None
+
+
+async def test_the_page_reads_the_agent_and_shows_its_line(tmp_path: Path) -> None:
+    """A round reads ``sc.exe query`` unraised and, while it runs, ``status.json``; never
+    anything that could arm it."""
+    sc_log, root = tmp_path / "sc-calls", tmp_path / "HiveDesktop"
+    (root / "public").mkdir(parents=True)
+    (root / "public" / "status.json").write_text(
+        json.dumps(
+            {"v": 1, "state": "idle", "since": int(NOW - 60), "fault": "", "version": "0.1.0"}
+        )
+    )
+    sc = _exe(
+        tmp_path / "sc.exe",
+        f"echo \"$*\" >> '{sc_log}'\n"
+        "echo 'SERVICE_NAME: HiveDesktop'\necho '        STATE              : 4  RUNNING'",
+    )
+    r = rig(tmp_path, desktop_sc=sc, desktop_root=root)
+    readings = await monitor_for(r).fresh()
+    assert sc_log.read_text().split("\n") == ["query HiveDesktop", ""]
+    view = machine.build_view(readings, NOW, NOW - 4000, 4242, desktop_on=True)
+    main = _main(pages.render_machine(view, _ctx()))
+    assert "<p class=sl>Desktop agent</p>" in main
+    assert "Desktop agent</b> · Ready</p>" in main
+    summary = re.search(r"<ul class=mach__sum.*?</ul>", main, re.S)
+    assert summary is not None  # not a link in the chain: the summary still counts the nine
+    assert sum(map(int, re.findall(r">(\d+) ", summary.group(0)))) == 9
+
+    (tmp_path / "sc.exe").write_text(
+        "#!/usr/bin/env bash\necho '[SC] OpenService FAILED 1060:'\nexit 1060\n"
+    )
+    readings = await monitor_for(r).fresh()
+    gone = machine.build_view(readings, NOW, NOW - 4000, 4242, desktop_on=True).desktop
+    assert gone is not None and gone.headline == "Not installed"

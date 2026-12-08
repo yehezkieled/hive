@@ -29,6 +29,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from hive import gonedark
+from hive.gateway import desktop
 from hive.gateway.settings import GatewaySettings
 from hive.gateway.wake import StatusCache, last_activity
 from hive.gateway.watchdog import View
@@ -271,6 +272,7 @@ class Readings:
     net: Reading[Net]
     gonedark: Reading[Alarm] | None = None  # None: not set up to be read here
     remote_desktop: Reading[RemoteDesktop] | None = None  # None: not read in this round
+    desktop: Reading[desktop.Status] | None = None  # the desktop agent; None: no sc.exe here
 
 
 # ---- parsers: text in, a typed reading or Unknown out; never raise -------------------------
@@ -644,6 +646,29 @@ def read_claude_expiry(path: Path | None) -> float | Unknown:
     return text if isinstance(text, Unknown) else parse_claude_expiry(text)
 
 
+def _read_status_file(path: Path) -> bytes:
+    with path.open("rb") as fh:
+        return fh.read(desktop.STATUS_MAX + 1)
+
+
+async def read_desktop(sc: Path, root: Path) -> desktop.Status | Unknown:
+    """The desktop agent as the desk sees it: its service from an unraised ``sc.exe query``
+    and, while that runs, its ``status.json`` (protocol.md 5.5). Read-only; never arms."""
+    code, out = await desktop.run_command([str(sc), "query", desktop.SERVICE], PROBE_TIMEOUT_S)
+    if code == -1:
+        return Unknown("the service query did not answer")
+    service = desktop.parse_sc_query(out)
+    if service == "unknown":
+        return Unknown("the service query was not understood")
+    if service != "running":
+        return desktop.Status(service)
+    try:
+        raw = await asyncio.to_thread(_read_status_file, root / "public" / "status.json")
+    except OSError:
+        return desktop.Status("running")
+    return desktop.parse_status(raw) or desktop.Status("running")
+
+
 async def probe_net(
     target: tuple[str, int] | None, timeout_s: float | None = None
 ) -> Net | Unknown:
@@ -772,6 +797,8 @@ class MachineMonitor:
         }
         if s.gonedark_env is not None and s.gonedark_state is not None:
             probes["gonedark"] = asyncio.to_thread(read_alarm, s.gonedark_env, s.gonedark_state)
+        if s.desktop_sc is not None:
+            probes["desktop"] = read_desktop(s.desktop_sc, s.desktop_root)
         kept: dict[str, Reading] = {}
         for name, command, parse in (
             ("boot", PS_BOOT, parse_boot),
@@ -851,6 +878,7 @@ class MachineView:
     note: str = ""  # why there are no live readings ("Not checked yet", "Checking")
     alarm: Row | None = None  # the gone-dark alarm's one line; None: not shown
     remote_desktop: Row | None = None  # Windows' Remote Desktop; None: not shown
+    desktop: Row | None = None  # the desktop agent's one line; None: not shown
 
 
 CHAIN = (
@@ -1159,6 +1187,57 @@ def remote_desktop_row(
     return Row(key, RDP_LABEL, OK, "On, firewall shut", detail, at)
 
 
+DESKTOP_LABEL = "Desktop agent"
+DESKTOP_HELP = "see install.md in docs/desktop"
+_DESKTOP = {
+    "idle": (OK, "Ready", "Closed until a Desktop tile opens it"),
+    "armed": (OK, "Opening", "Waiting for a device to sign in, for 2 minutes at most"),
+    "enrol": (WARN, "Setting up a device", "Enrolment was opened at the PC"),
+    "live": (OK, "In use", ""),
+    "ending": (OK, "Closing", "The PC locks itself"),
+    "off": (WARN, "Turned off", "Only the PC turns it on: hive-desktop.exe on, raised"),
+}
+
+
+def desktop_row(
+    reading: Reading[desktop.Status | Unknown] | None, now: float, switched_on: bool
+) -> Row | None:
+    """The desktop agent: not installed, stopped, or its state, with a fault in plain words.
+
+    Shown when the desk's Desktop tab is switched on or the agent is installed; a PC that
+    never had it, on a desk that does not use it, shows nothing."""
+    if reading is None:
+        return None
+    st, key, at = reading.value, "desktop", reading.at
+    tab = "" if switched_on else "The desk's Desktop tab is switched off"
+    if isinstance(st, Unknown):
+        if not switched_on:
+            return None
+        return Row(key, DESKTOP_LABEL, UNKNOWN, "Unknown", _sentence(st.why), at)
+    if st.service == "missing":
+        if not switched_on:
+            return None
+        detail = f"Install it at the PC: {DESKTOP_HELP}"
+        return Row(key, DESKTOP_LABEL, WARN, "Not installed", detail, at)
+    if st.service == "stopped":
+        why = f"Its Windows service is not running: start it at the PC, {DESKTOP_HELP}"
+        detail = " · ".join(d for d in (why, tab) if d)
+        return Row(key, DESKTOP_LABEL, DOWN, "Stopped", detail, at)
+    version = f"version {st.version}" if st.version else ""
+    if st.state == "fault":
+        why = desktop.FAULT_TEXT.get(st.fault, "It reported a fault not known here.")
+        detail = " · ".join(d for d in (why.rstrip("."), version, tab) if d)
+        return Row(key, DESKTOP_LABEL, DOWN, "Fault", detail, at, Moment("since", st.since))
+    if st.state not in _DESKTOP:
+        detail = "Its status file could not be read"
+        return Row(key, DESKTOP_LABEL, UNKNOWN, "Unknown", detail, at)
+    state, headline, detail = _DESKTOP[st.state]
+    if st.state in ("live", "ending") and st.ends:
+        detail = f"Ends in {span(st.ends - now)}" if st.ends > now else "Ending now"
+    detail = " · ".join(d for d in (detail, version, tab) if d)
+    return Row(key, DESKTOP_LABEL, state, headline, detail, at, Moment("since", st.since))
+
+
 def patch_tuesday(year: int, month: int) -> datetime:
     """Microsoft's monthly update release: the second Tuesday, about 18:00 UTC."""
     first = date(year, month, 1)
@@ -1233,6 +1312,7 @@ def build_view(
     started_at: float,
     pid: int | None = None,
     door_until: float | None = None,
+    desktop_on: bool = False,
 ) -> MachineView:
     """Rows and risks for the page. Missing or old readings show as unknown, never as ok.
 
@@ -1244,6 +1324,7 @@ def build_view(
         rows = tuple(Row(key, label, UNKNOWN, *words, at) for key, label in CHAIN)
         return MachineView(rows, (), at, "Checking again" if at else "Not checked yet")
     r = readings
+    desktop_line = desktop_row(r.desktop, now, desktop_on)
     rows = (
         _power_row(r, now),
         _session_row(r),
@@ -1261,4 +1342,5 @@ def build_view(
         r.at,
         alarm=alarm_row(r.gonedark, now),
         remote_desktop=remote_desktop_row(r.remote_desktop, door_until),
+        desktop=desktop_line,
     )

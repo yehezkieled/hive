@@ -142,6 +142,14 @@ def render_machine(view: machine.MachineView, ctx: Ctx) -> str:
         for title, a in (("Remote Desktop", view.remote_desktop), ("Gone-dark alarm", view.alarm))
         if a is not None
     )
+    d = view.desktop
+    desk = (
+        "<p class=sl>Desktop agent</p><ol class='chain chain--one'>"
+        + _mrow(d.state, False, d.label, d.headline, [esc(d.detail), _moment(d.moment, ctx)])
+        + "</ol>"
+        if d is not None
+        else ""
+    )
     return _page(
         "Machine · Hive desk",
         f"{_machine_tabs('health', ctx.terminal)}"
@@ -161,7 +169,7 @@ def render_machine(view: machine.MachineView, ctx: Ctx) -> str:
         )
         + "<section class='pn mach__col is-on' data-tp=chain><div class=pn__h><h2>The chain</h2>"
         "<span class=meta>Read-only</span></div>"
-        f"<div class=pn__b><ol class=chain>{rows}</ol>{alarm}</div></section>"
+        f"<div class=pn__b><ol class=chain>{rows}</ol>{alarm}{desk}</div></section>"
         "<section class='pn mach__col' data-tp=risks><div class=pn__h><h2>Upcoming risks</h2>"
         + (f"<span class='hexn hexn--q'>{len(view.risks)}</span>" if view.risks else "")
         + "</div><div class=pn__b>"

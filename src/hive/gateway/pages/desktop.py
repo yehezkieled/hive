@@ -16,6 +16,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from hive.gateway.desktop import FAULT_TEXT
 from hive.gateway.pages.shell import Ctx, _machine_tabs, _page, esc
 
 _HERE = Path(__file__).parent
@@ -37,15 +38,7 @@ TILES = (
     ("Whole screen", "The PC’s whole screen."),
 )
 
-FAULTS = {
-    "tailscale": "Tailscale is not running or not connected on the PC.",
-    "no-device": "No set-up device is known to Tailscale.",
-    "port": "The PC could not open its network port.",
-    "helper": "A helper on the PC would not start or kept stopping.",
-    "screen": "No session owns the PC’s screen, or capture failed.",
-    "encoder": "The PC could not start its video encoder.",
-    "settings": "The PC could not read its settings or its device list.",
-}
+FAULTS = FAULT_TEXT
 
 
 @dataclass(frozen=True)
