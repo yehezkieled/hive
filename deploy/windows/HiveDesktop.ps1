@@ -348,6 +348,12 @@ function Test-HiveTailnetAddress([string]$Address) {
   return ($b[0] -eq 100 -and ($b[1] -band 0xC0) -eq 64)
 }
 
+function Select-HiveOwnedBy($Connections, $Processes) {
+  # The connections whose OwningProcess is one of $Processes. $Processes may be empty.
+  $ids = @($Processes | ForEach-Object { $_.Id })
+  return @($Connections | Where-Object { $ids -contains $_.OwningProcess })
+}
+
 function Get-HiveDoorVerdict($Endpoints, [bool]$RuleScoped, [string]$State) {
   # The door from what is listening on the agent's UDP port: shut (nothing), tailnet-only
   # (only on tailnet addresses, while the agent is armed, enrolling or live, and every
@@ -1025,7 +1031,7 @@ function Invoke-HiveVerify {
     $nets = @($agents | Where-Object { $_.ProcessName -eq 'hive-desktop-net' })
     Write-HiveStep 'info' 'processes' "$($agents.Count - $nets.Count) hive-desktop.exe, $($nets.Count) hive-desktop-net.exe"
     if ($nets.Count -and -not $armed) { Write-HiveStep 'problem' 'processes' "a net helper runs while the agent is not armed ($state)" }
-    $tcp = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $agents.Id -contains $_.OwningProcess })
+    $tcp = @(Select-HiveOwnedBy @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue) $agents)
     if ($tcp.Count) { Write-HiveStep 'problem' 'TCP' ("the agent listens on " + (($tcp | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ', ')) }
   } catch {
     Write-HiveStep 'skipped' 'port' "could not be read: $($_.Exception.Message)"

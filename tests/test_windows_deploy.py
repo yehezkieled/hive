@@ -39,9 +39,7 @@ needs_pwsh = pytest.mark.skipif(_pwsh() is None, reason="PowerShell not installe
 
 
 @needs_pwsh
-@pytest.mark.parametrize(
-    "script", ["Test-HiveAdminHelper.ps1", "Test-HiveInstall.ps1", "Test-HiveDesktop.ps1"]
-)
+@pytest.mark.parametrize("script", ["Test-HiveAdminHelper.ps1", "Test-HiveInstall.ps1"])
 def test_powershell_suite(script):
     result = _run_pwsh(["-ExecutionPolicy", "Bypass", "-File", _ps_path(WIN / "tests" / script)])
     assert result.returncode == 0, result.stdout + result.stderr
@@ -68,8 +66,8 @@ def test_powershell_parses_and_lints():
 
 
 @needs_pwsh
-def test_installer_identity_key_halves_match(tmp_path):
-    """identity.pub is the public half of identity.key, as the agent derives it."""
+def test_installer_suite_and_identity_key_halves_match(tmp_path):
+    """The HiveDesktop.ps1 suite passes, and identity.pub is the public half of identity.key."""
     ec = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ec")
     out = tmp_path / "key"
     env = {**os.environ, "HIVE_DESKTOP_KEY_OUT": str(out)}
@@ -85,6 +83,7 @@ def test_installer_identity_key_halves_match(tmp_path):
         env=env,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "failed=0" in result.stdout
     private, public = out.read_text().split()
     key = ec.derive_private_key(int(private, 16), ec.SECP256R1())
     point = key.public_key().public_numbers()

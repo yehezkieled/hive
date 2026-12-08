@@ -38,8 +38,6 @@ TILES = (
     ("Whole screen", "The PC’s whole screen."),
 )
 
-FAULTS = FAULT_TEXT
-
 
 @dataclass(frozen=True)
 class DesktopView:
@@ -91,7 +89,7 @@ def _status(view: DesktopView) -> tuple[str, str, bool]:
         "fault": (
             "warn",
             "The PC’s agent reported a fault: "
-            + esc(FAULTS.get(view.fault, "an unknown one."))
+            + esc(FAULT_TEXT.get(view.fault, "an unknown one."))
             + " A tile tries again.",
             True,
         ),
