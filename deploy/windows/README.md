@@ -190,13 +190,13 @@ is 1 if any step failed or `verify` found a problem.
 | Program check | `hive-desktop.exe` (or `-Binary`) and `hive-desktop-net.exe` beside it against `SHA256SUMS` when present; `hive-desktop.exe version` must answer. The net helper is never run here (it refuses an administrator). Without it the install goes on with a problem: the agent cannot open a session. | - |
 | Data folder owners | Refuses to go on if anything under `C:\ProgramData\HiveDesktop` is owned by an account other than SYSTEM or administrators (one that made a file there first could change its rules later). | - |
 | Program folder | `C:\Program Files\Hive\Desktop`, owner administrators, protected: SYSTEM and administrators full, everyone and `LOCAL SERVICE` (the net helper's account) read and run. `hive-desktop.exe`, `hive-desktop-net.exe` and `HiveDesktop.ps1` copied in. If either installed program differs, the service is stopped first. | Same rules, same file hashes. |
-| Data folders | `config`, `devices` (SYSTEM, administrators), `secret` (SYSTEM writes, administrators read), `pairing` (plus the captain reads), `public` (everyone reads), the folder itself (everyone may list it). Exactly `audit/src/acl.rs`'s SDDL; a test keeps them equal. None names `LOCAL SERVICE`, so the net helper reads none of them. | Same SDDL and owner. |
+| Data folders | `config`, `devices` (SYSTEM, administrators), `secret` (SYSTEM writes, administrators read), `pairing` (plus the captain reads), `public` (everyone reads), the folder itself (everyone may list it). Exactly `audit/src/acl.rs`'s SDDL; a test keeps them equal. None names `LOCAL SERVICE`, so the net helper reads none of them. | Same owner and same rules by meaning (protected, same entries in order; Windows' `AI`/`AR` read-back flags ignored). |
 | Keys | `secret\identity.key` (P-256 private scalar, 64 hex digits) with `public\identity.pub` (`04…`, 130 hex digits and a line end), and `pairing\pairing.key` (32 random bytes, 64 hex digits). Made with the folder closed to administrators-only, then `secret` closed to SYSTEM-only writing. | Both files present and well formed: kept. |
 | Settings | `config\settings.json`: the settings file with `owner_sid` added (and `port` 48446 if absent), UTF-8 without a byte order mark. Warns when a tile's program does not exist. | Byte for byte the same. |
 | Event Log source | `HiveDesktop` in the Application log. | Exists. |
 | Service | `HiveDesktop`: `"C:\Program Files\Hive\Desktop\hive-desktop.exe" service`, LocalSystem, automatic; restart after 5 s, 5 s, 60 s on failure; rules `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCRPWPDTLOCRRC;;;<captain>)`, so no other account can query, start, stop or arm it. | Same program, start, account and rules. |
 | Firewall | No rule is made: the service adds `Hive Desktop net helper (armed)` (group `Hive Desktop`; inbound allow, UDP on its port, for `hive-desktop-net.exe`, from the enrolled devices' addresses) only while armed, and removes it (protocol.md 10.8). Any other rule naming either program or in the `Hive Desktop` group is removed. | No such other rule. |
-| Start | Starts the service; reads `public\status.json`. A `fault` is a problem. | Running. |
+| Start | Starts the service; when the keys or settings step changed something, stops and starts a running service, since the agent reads them only when it starts. Reads `public\status.json`. A `fault` is a problem. | Running, and keys and settings unchanged. |
 | Verify | As below. | - |
 
 ### `update`
@@ -248,9 +248,11 @@ is left on this PC."
 `tests/Test-HiveDesktop.ps1` covers the pure parts: the SID rule, the folder and service
 SDDL and the check of the service's rules, the settings check against the agent's own
 broken cases, the settings JSON, key generation, the program folder's rules, the tailnet
-range, the door verdict and the armed rule check. `tests/test_windows_deploy.py` also checks that the folder SDDL
-and paths are `acl.rs`'s and `paths.rs`'s (the net helper's too, once `paths.rs` names it), and that `identity.pub` is the public half of
-`identity.key`. `supervisor/src/files.rs` checks that the agent reads the shipped
+range, the door verdict, the armed rule check and the by-meaning rule comparison.
+`desktop/crates/agent/src/paths.rs` runs the installer's `Get-HiveDesktopLayout` and
+`Get-HiveDesktopFolderSddl` in `pwsh` and checks them against `paths.rs` and `acl.rs`
+(skipped without `pwsh`). `tests/test_windows_deploy.py` checks that `identity.pub` is the
+public half of `identity.key`. `supervisor/src/files.rs` checks that the agent reads the shipped
 settings once `owner_sid` is in. Nothing here has run on Windows yet; the open checks are
 listed at the end of `docs/desktop/install.md`.
 
