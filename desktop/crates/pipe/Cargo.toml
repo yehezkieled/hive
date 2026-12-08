@@ -1,0 +1,16 @@
+[package]
+name = "hive-desktop-pipe"
+description = "The pipes between the agent's three roles (protocol.md section 10.4): framing, the fixed-layout records, and the net helper's side of turning network messages into them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The net helper links this crate. It must never depend on the crates that hold keys
+# (keys, seal): threat-model.md S3. A test asks cargo for the resolved graph to keep it so.
+[dependencies]
+hive-desktop-wire.workspace = true
+hive-desktop-audit.workspace = true
+
+[lints]
+workspace = true

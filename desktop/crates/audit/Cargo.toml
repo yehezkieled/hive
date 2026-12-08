@@ -1,0 +1,13 @@
+[package]
+name = "hive-desktop-audit"
+description = "The agent's audit log (protocol.md section 12): typed events, the line format, the coarse Event Log mirror and the log's access list."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-wire.workspace = true
+
+[lints]
+workspace = true

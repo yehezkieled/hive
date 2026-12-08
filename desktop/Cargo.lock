@@ -597,6 +597,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hive-desktop-agent"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hive-desktop-audit",
+ "hive-desktop-auth",
+ "hive-desktop-auth-console",
+ "hive-desktop-keys",
+ "hive-desktop-pipe",
+ "hive-desktop-session",
+ "hive-desktop-supervisor",
+ "hive-desktop-wire",
+ "windows-sys",
+]
+
+[[package]]
+name = "hive-desktop-audit"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-wire",
+]
+
+[[package]]
 name = "hive-desktop-auth"
 version = "0.1.0"
 dependencies = [
@@ -689,6 +712,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-pipe"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-audit",
+ "hive-desktop-wire",
+]
+
+[[package]]
 name = "hive-desktop-rtc"
 version = "0.1.0"
 dependencies = [
@@ -707,6 +738,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-desktop-session"
+version = "0.1.0"
+dependencies = [
+ "hive-desktop-pipe",
+ "hive-desktop-wire",
+]
+
+[[package]]
 name = "hive-desktop-softenc"
 version = "0.1.0"
 dependencies = [
@@ -714,6 +753,24 @@ dependencies = [
  "hive-desktop-wire",
  "openh264",
  "openh264-sys2",
+]
+
+[[package]]
+name = "hive-desktop-supervisor"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hive-desktop-audit",
+ "hive-desktop-auth",
+ "hive-desktop-keys",
+ "hive-desktop-pipe",
+ "hive-desktop-seal",
+ "hive-desktop-wire",
+ "p256",
+ "serde",
+ "serde_json",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

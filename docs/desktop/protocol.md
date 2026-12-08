@@ -114,7 +114,11 @@ The supervisor is always in exactly one state. It publishes the state in the sta
 | `ending` | Being stopped | Closing; filters removed | Done (`idle`, or `off` for reason 6) |
 | `fault` | Supervisor only | Closed; filters removed | Fault clears on a later arm, service restarts, or raised-console `off` |
 
-`off` is kept in a file and survives a restart of the service and of the PC.
+`off` is kept in a file and survives a restart of the service and of the PC. The agent
+says `off`, and answers `OFF_DONE`, only once that file is written; if it cannot be
+written the agent faults with `settings` instead
+([section 12.4](#124-when-the-agent-cannot-write)). At service start a marker that cannot
+be looked at counts as set.
 
 ### 4.2 Arming
 
@@ -173,7 +177,7 @@ All timers are the supervisor's. Values are in [section 11](#11-limits-and-timer
 | 4 | `silence` | 60 s without a valid `auth` message |
 | 5 | `replaced` | Sent to the old connection when a new sign-off takes the session over; the session itself goes on |
 | 6 | `off` | A passkey-checked sign-off with intent `off`, or raised-console `off` at the PC |
-| 7 | `fault` | A helper stopped or failed and could not be restarted |
+| 7 | `fault` | A helper stopped or failed and could not be restarted, or the agent could not write its audit log or one of its files ([12.4](#124-when-the-agent-cannot-write)) |
 | 8 | `stopping` | The service is stopping or Windows is shutting down |
 | 9 | `protocol` | A sealed frame did not open, or a message broke a rule of this document |
 | 10 | `device` | The device was removed from the enrolled list, or Tailscale no longer vouches for it |
@@ -201,7 +205,11 @@ the 60 s the session has ended and the PC is locked, and opening again is a new 
   the session that now owns the screen. The connection and its keys carry on, because the
   supervisor holds them: the client sees a new `SCREEN` and a fresh key frame. A session
   helper that starts in the middle of a session first lets go of the modifier keys and
-  the mouse buttons, in case the old one was holding any.
+  the mouse buttons, in case the old one was holding any. So does one started only to
+  lock, before it locks.
+- **The session helper stops while no session owns the screen** (between a sign-out and
+  the next sign-in). The supervisor starts none and does not end the session: the new
+  owner gets a new helper, within the 30 s below.
 - **The net helper stops.** The connection is lost. The supervisor starts a new net
   helper and the client comes back as in [section 4.5](#45-coming-back).
 - A helper is started again at most 3 times in any 60 s. After that, or when no session
@@ -638,9 +646,13 @@ with reason 9.
 ### 6.8 Enrolment
 
 Enrolment is opened only at the PC, by the captain, in a raised console:
-`hive-desktop.exe enrol`. The supervisor moves to `enrol` for at most 10 minutes. In that
-state the device check admits every device of the captain's own Tailscale user (not
-tagged, not shared in, not the PC itself) instead of only enrolled ones.
+`hive-desktop.exe enrol`. "At the PC" is checked, not assumed: the supervisor refuses
+`enrol`, and the answer of step 6, from a raised console in any session but the one that
+owns the PC's own screen (a Remote Desktop session, for example), exactly as it refuses
+`off` and `on` ([10.2](#102-the-command-line)). The supervisor moves to `enrol` for at
+most 10 minutes. In that state the device check admits every device of the captain's own
+Tailscale user (not tagged, not shared in, not the PC itself) instead of only enrolled
+ones.
 
 On the device, the Desktop tab offers **Set up this device** while the status is `enrol`.
 
@@ -671,7 +683,8 @@ On the device, the Desktop tab offers **Set up this device** while the status is
    fingerprint, and whether the passkey is new or already enrolled for another device.
    With them it shows a short code, drawn fresh for this question, and waits up to 2
    minutes for the captain to type that code back. Nothing typed before the code was
-   shown can answer.
+   shown can answer. The supervisor keeps the time: an answer typed later is told
+   "too late" and enrols nothing.
 7. The supervisor stores the device and sends `ENROL_DONE(1)`, or `ENROL_DONE(0)` if he
    typed anything else or time ran out. Nothing in WSL and nothing in his unraised
    Windows session can answer the console.
@@ -679,7 +692,8 @@ On the device, the Desktop tab offers **Set up this device** while the status is
 An enrolled device record holds: a label (letters, digits, space, `.`, `_`, `-`, at most
 32 characters, approved at the console), the device's Tailscale stable node id, the
 credential id, the public key, the counter and the date. `hive-desktop.exe devices` lists
-them and `hive-desktop.exe revoke <n>` removes one; both need a raised console.
+them and `hive-desktop.exe revoke <n>` removes one; both need a raised console, in any
+session: they can only show or remove access, never give it.
 
 The passkey belongs to the desk's host name. If the PC or the tailnet is renamed, every
 device has to be enrolled again.
@@ -964,14 +978,37 @@ changes by a pull request to this document.
 |---|---|---|
 | `hive-desktop.exe version` | - | Prints the version |
 | `hive-desktop.exe status` | - | Prints the status file |
-| `hive-desktop.exe enrol` | Raised console | Opens enrolment ([6.8](#68-enrolment)) |
-| `hive-desktop.exe devices` | Raised console | Lists enrolled devices |
-| `hive-desktop.exe revoke <n>` | Raised console | Removes device *n* and ends its session |
+| `hive-desktop.exe enrol` | Raised console at the PC | Opens enrolment and takes the captain's answer ([6.8](#68-enrolment)): the supervisor draws the question's code and judges the line typed after it; the command asks only from a real console (not a pipe or a file), with its input flushed before the question |
+| `hive-desktop.exe devices` | Raised console, any session | Lists enrolled devices |
+| `hive-desktop.exe revoke <n>` | Raised console, any session | Removes device *n* and ends its session |
 | `hive-desktop.exe off` | Raised console at the PC | Ends any session with reason 6, stops helpers, removes filters and stores `off`; no passkey required. It cannot arm, start a session, enrol or turn the agent on. |
 | `hive-desktop.exe on` | Raised console at the PC | Returns `off` to `idle`; does not arm |
 
 The raised commands talk to the supervisor over a named pipe that only administrators
-and SYSTEM can open. The roles themselves (`service`, `session-helper`, `net-helper`)
+and SYSTEM can open. "At the PC" means the command runs in the session that owns the
+PC's own screen, keyboard and mouse; the service reads the client's session from the
+pipe, and the supervisor refuses `off`, `on`, `enrol` and the enrolment answer from any
+other session. `devices` and `revoke` are accepted from any raised console, because
+they can only show or remove access.
+
+Two rules keep an unraised program from standing in for the service on that pipe:
+
+- **The service makes the pipe or faults.** It makes the pipe at start, as the first
+  instance of its name. If the name is already taken, or the pipe cannot be made for any
+  other reason, the supervisor faults with `settings` and does not arm until the service
+  is restarted and makes its pipe: an agent that cannot be turned off at the PC does not
+  run. (An agent that was `off` stays `off`.)
+- **The command checks who serves the pipe.** Before it sends anything, the command
+  asks Windows for the process that made the pipe and continues only if that process
+  runs as LocalSystem. Otherwise it says so, sends nothing and exits non-zero; it never
+  reports "off" or "removed" on the word of anything but the service.
+
+The pipe serves one connection at a time, and a command opens a connection for each
+request and closes it after the reply. A command that is waiting, such as `enrol`
+waiting for a device or for the captain to type the code, therefore never keeps `off`
+out.
+
+The roles themselves (`service`, `session-helper`, `net-helper`)
 are started by Windows and the supervisor, and refuse to run when started any other way.
 
 ### 10.3 Files
@@ -979,7 +1016,7 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 | Path | Holds | Write | Read |
 |---|---|---|---|
 | `C:\Program Files\Hive\Desktop\` | The program | SYSTEM, administrators | Everyone |
-| `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
+| `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the captain's account SID (`owner_sid`), the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\devices\` | Enrolled devices and passkey public keys; the `off` marker | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\secret\` | The agent identity private key | SYSTEM | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account |
@@ -989,6 +1026,15 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 The audit log is readable by the captain's account so the desk, which runs as him, can
 show its last lines; it never holds a keystroke, clipboard text or anything from the
 screen ([section 12](#12-audit)).
+
+The settings key `owner_sid` is required: the captain's Windows account as a SID string
+of the form `S-1-5-21-a-b-c-rid`, digits only between the dashes. The installer (lane I)
+must write it. Settings without it, or with any other form of SID, are a `settings`
+fault. Each time the service opens the audit log, whether the file is new or was already
+there, it puts this access list on the open file, protected so that nothing is inherited
+from the folder: SYSTEM and administrators full access, the `owner_sid` account read
+only. If the settings cannot be read or the list cannot be set, the log counts as not
+opened ([section 12.4](#124-when-the-agent-cannot-write)).
 
 ### 10.4 Pipes
 
@@ -1026,9 +1072,47 @@ another self-describing network value.
 | From helper | `RX_DEV_ASSERT` | Connection number; development builds only, no body |
 | From helper | `RX_SEALED` | Connection number, channel, counter, ciphertext length, 16,616-byte zero-padded ciphertext slot and 16-byte tag; supervisor checks length and authenticates before opening contents |
 | From helper | `PEER_DOWN` | Connection number |
+| From helper | `RX_BAD` | Record type `0x8B`. Connection number, channel, and one byte for why: `1` a `HELLO` of another protocol version, `2` an unsealed message that is not well formed, `3` a sealed frame shorter or longer than the bounds of [section 7.1](#7-sealing). No byte of the message itself. |
+
+`RX_BAD` is what lets the supervisor answer and log a message the helper could not turn
+into a record; the helper still decides nothing. What the supervisor does with it:
+
+- On the session's connection: why `3` on `ptr` counts as one `ptr` frame that did not
+  open (100 in a session end it with reason 9); anything else ends the session with
+  reason 9.
+- On any other connection, for `ctl` or `ptr`: it counts as one frame before sign-off
+  (16, then the connection is dropped).
+- On any other connection, for `auth`: `REFUSE 1` for why `1`, otherwise `REFUSE 3`;
+  the connection is dropped and a `sign-off` line is written with result `version` or
+  `malformed`.
+
+The same holds for any other record that would refuse or reset a connection that carries
+something: a second `HELLO`, an `RX_ASSERT` or `RX_ENROL_KEY` that fits no challenge, or
+a `PEER_UP` that gives the connection's number again.
+
+- On the session's connection: the session ends with reason 9, in the order of
+  [section 4.4](#44-how-a-session-ends). No `REFUSE` is sent.
+- On the connection waiting for the enrolment answer: the enrolment ends unenrolled
+  (`ENROL_DONE(0)`, an `enrol` audit line) and the opening closes.
+
+`RX_BAD` was added while building the supervisor and is waiting for the security lane's
+review ([section 14](#14-versions-and-changing-this-document), open point 15).
 
 The net helper keeps at most two connections: the one that is signed off and one that is
 signing off. A third is refused until one of them is gone.
+
+The supervisor holds the helper to that, because the helper is not trusted:
+
+- It keeps at most two connections itself. A `PEER_UP` for a third is a helper fault:
+  the helper is stopped and handled as one that stopped by itself
+  ([4.6](#46-when-a-helper-stops-or-the-screen-changes-hands)), which counts against
+  the three restarts in 60 s.
+- A connection it refuses or drops (`PEER_DROP`) is forgotten at once. A later record
+  with that number, or with any number it was never given in a `PEER_UP`, is answered
+  like any other record that fits nothing, and keeps nothing.
+- It writes at most 20 `sign-off` lines for refused sign-offs in any 60 s. Further ones
+  are refused and dropped in the same way but not logged, so the helper cannot fill the
+  disk through the log.
 
 **Supervisor and session helper** (frames of at most 64 KiB)
 
@@ -1119,7 +1203,8 @@ be set from the desk.
 | Sealed frame | 16,640 bytes | Both |
 | `ptr` frames that do not open | 100 per session | Supervisor |
 | Frames on `ctl` or `ptr` before sign-off | 16, then the connection is dropped | Supervisor |
-| Connections kept | 2: one signed off, one signing off | Net helper |
+| Connections kept | 2: one signed off, one signing off | Net helper; supervisor (a third is a helper fault) |
+| Refused sign-offs logged | 20 in any 60 s | Supervisor |
 | `MOVE` rate | 120 a second | Client |
 | Credential id; credentials listed | 255 bytes; 8 | Both |
 | Authenticator data; client data; signature | 256; 1024; 72 bytes | Both |
@@ -1156,7 +1241,7 @@ that `audit.log` restricts.
 | `disarm` | No keys; written when `armed` returns to `idle` after 120 s with no session |
 | `control-ignored` | `code` |
 | `device-check` | `result` (`ok`, or the failing step), `device` |
-| `sign-off` | `intent`, `result` (`ok`, or a word of [6.6](#66-the-passkey-check), or `version`, `malformed`, `state`, `tries`, `device`), `device` |
+| `sign-off` | `intent`, `result` (`ok`, or a word of [6.6](#66-the-passkey-check), or `version`, `malformed`, `state`, `tries`, `device`), `device`. Refused ones: at most 20 lines in any 60 s ([10.4](#104-pipes)) |
 | `session-start`, `session-resume` | `session`, `device`, `path` |
 | `touch` | `session`, `purpose`, `result` |
 | `desktop` | `session`, `screen` (`user`, `lock`, `secure`) |
@@ -1189,7 +1274,29 @@ down; each offer relayed; each push alert sent.
 Tailscale), `port` (the UDP port could not be bound), `helper` (a helper would not start
 or kept stopping), `screen` (no session owns the screen, or capture failed), `encoder`
 (no encoder could be started), `settings` (the settings or the device list could not be
-read).
+read, the audit log, the `off` marker or the device list could not be written, or the
+raised console's pipe could not be made, [10.2](#102-the-command-line)).
+
+### 12.4 When the agent cannot write
+
+The agent does not run unaudited. If the audit log cannot be opened at service start
+(which includes putting its access list on it, [section 10.3](#103-files)), or
+any audit line cannot be written, the supervisor faults with `settings`:
+
+- It does not arm, open enrolment, or accept a sign-off that would open or resume a
+  session or enrol a device. A sign-off with intent `off` is still honoured: turning off
+  is always allowed.
+- A live session ends with reason 7, in the order of
+  [section 4.4](#44-how-a-session-ends), so the PC is locked; then the state is `fault`.
+- `armed` and `enrol` close the port and become `fault`. `off` stays `off`.
+- The fault clears only when a later arm, or a later enrolment opened at the PC, first
+  writes the `fault` line to the log. If the log could not be opened at all, only a
+  restart of the service tries again.
+
+The same holds when the agent cannot store something it must keep across a restart: the
+`off` marker of a desk hard-off (no `OFF_DONE` is sent and the connection is dropped), or
+a passkey's new counter after a sign-off or a touch. A failed store at the raised console
+(`off`, `on`, `revoke`, the right code typed for an enrolment) fails there and changes nothing.
 
 ## 13. Profiles
 
@@ -1247,6 +1354,7 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 | 12 | Whether service-set Windows Filtering Platform filters can bind the net-helper application and UDP port to the Tailscale interface and allowlisted remote addresses in both directions, with its loopback desk link | Checkpoint 2, forged-request script | Keep the port unreachable unless the filters are installed |
 | 13 | Arming to a proved desk link takes well under the desk's 8 s wait | Checkpoint 2 | Raise the wait; the arm window is 120 s |
 | 14 | Whether the session helper or only the service may raise Ctrl+Alt+Del | Checkpoint 2 | The supervisor makes the call ([10.4](#104-pipes)) |
+| 15 | Whether the net-helper record `RX_BAD` (`0x8B`, [10.4](#104-pipes)) stays. It is security-relevant: it is a record from the untrusted helper that the supervisor acts on (it can end a session with reason 9, drop a connection, and cause a `REFUSE` and a `sign-off` audit line). It carries a connection number, a channel and a one-byte reason, and no network bytes. | The security lane's review ([section 14](#14-versions-and-changing-this-document)) | Remove the record; the helper drops such messages, and a `HELLO` of another version gets no `REFUSE 1` |
 
 ## Appendix: where this differs from the build plan
 

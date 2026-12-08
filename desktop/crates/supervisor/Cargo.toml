@@ -1,0 +1,26 @@
+[package]
+name = "hive-desktop-supervisor"
+description = "The supervisor's rules without I/O (protocol.md sections 4, 6, 7, 10, 12): states, arming, timers, sign-off, sealing, the session's ends and the lock, hard-off, enrolment."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hive-desktop-wire.workspace = true
+hive-desktop-seal.workspace = true
+hive-desktop-keys.workspace = true
+hive-desktop-pipe.workspace = true
+hive-desktop-audit.workspace = true
+hive-desktop-auth.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+zeroize.workspace = true
+subtle.workspace = true
+
+[dev-dependencies]
+p256.workspace = true
+
+[lints]
+workspace = true
