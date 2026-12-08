@@ -14,7 +14,9 @@
                rule: the service adds its own, for the net helper and the
                enrolled devices only, while armed (protocol.md 10.8), and this
                step removes any other rule for the agent's programs. Then it
-               starts the service and checks the door. Safe to run again: every
+               starts the service (stops and starts it when the settings or keys
+               changed, since the agent reads them only when it starts) and checks
+               the door. Safe to run again: every
                step checks first and changes only what differs. Keys that
                already exist are kept.
     update     Stops the service, replaces the two programs and this script,
@@ -145,6 +147,28 @@ function Get-HiveDesktopServiceSddl([string]$OwnerSid) {
   'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)' +
   "(A;;CCLCRPWPDTLOCRRC;;;$OwnerSid)" +
   'S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'
+}
+
+function ConvertTo-HiveAccessMeaning([string]$Sddl) {
+  # An access list (and the audit list after it, as sc.exe sdshow prints one) as what it
+  # means: whether each is protected, and its entries in order. AI and AR only record how
+  # the list was set, so a protected list Windows reads back as D:PAI is the D:P written.
+  # $null when the text is not such a list.
+  if ($null -eq $Sddl -or $Sddl -cnotmatch '^D:(?<df>(?:P|AI|AR)*)(?<da>(?:\([^()]*\))*)(?:S:(?<sf>(?:P|AI|AR)*)(?<sa>(?:\([^()]*\))*))?$') { return $null }
+  $out = 'D:'
+  if ($Matches['df'].Contains('P')) { $out += 'P' }
+  $out += $Matches['da']
+  if ($Matches.ContainsKey('sa')) {
+    $out += 'S:'
+    if ($Matches['sf'].Contains('P')) { $out += 'P' }
+    $out += $Matches['sa']
+  }
+  return $out
+}
+
+function Test-HiveSameAccess([string]$Have, [string]$Want) {
+  $h = ConvertTo-HiveAccessMeaning $Have
+  $null -ne $h -and $h -ceq (ConvertTo-HiveAccessMeaning $Want)
 }
 
 function Get-HiveServiceSddlProblems([string]$Sddl, [string]$OwnerSid) {
@@ -447,7 +471,7 @@ function Set-HiveFolder([string]$Path, [string]$Sddl) {
   $acl = Get-Acl -LiteralPath $Path
   $owner = $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Owner)
   $now = $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
-  if ($now -ne $Sddl -or $owner -ne 'O:BA') {
+  if (-not (Test-HiveSameAccess $now $Sddl) -or $owner -ne 'O:BA') {
     # Only the parts that differ are written: the owner needs a right the secret folder's
     # rules do not give administrators, and is set once, when the folder is made.
     $sec = New-Object System.Security.AccessControl.DirectorySecurity
@@ -609,7 +633,7 @@ function Install-HiveService($L, [string]$OwnerSid) {
   if ($LASTEXITCODE -ne 0) { throw "sc.exe failure: $out" }
   $want = Get-HiveDesktopServiceSddl $OwnerSid
   $have = (& sc.exe sdshow $L.Service 2>&1 | Out-String).Trim()
-  if ($have -ne $want) {
+  if (-not (Test-HiveSameAccess $have $want)) {
     $out = & sc.exe sdset $L.Service $want 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "sc.exe sdset: $out" }
     $done += 'permissions set'
@@ -662,18 +686,26 @@ function Remove-HiveArmedRules($L) {
   return @('changed', "removed $($rules.Count)")
 }
 
-function Start-HiveService($L) {
+function Start-HiveService($L, [string]$Reload = '') {
+  # Starts the service. The agent reads its settings and keys only when it starts, so when
+  # $Reload names what changed, a service that runs is stopped and started again.
   Set-Service -Name $L.Service -StartupType Automatic
   $s = Get-Service -Name $L.Service
+  $how = 'running'
+  if ($Reload -and [string]$s.Status -ne 'Stopped') {
+    [void](Stop-HiveService $L)
+    $s = Get-Service -Name $L.Service
+    $how = "restarted for the new $Reload, running"
+  }
   if ([string]$s.Status -ne 'Running') {
     Start-Service -Name $L.Service
     if (-not (Wait-HiveService $L.Service 'Running' 30)) { throw 'the service did not start within 30 s' }
   }
   Start-Sleep -Seconds 2
   $st = Read-HiveStatus $L
-  if ($null -eq $st) { return @('problem', 'running, but public\status.json could not be read') }
-  if ($st.state -eq 'fault') { return @('problem', "running, state fault ($($st.fault)); see the audit log") }
-  return @('ok', "running, state $($st.state), version $($st.version)")
+  if ($null -eq $st) { return @('problem', "$how, but public\status.json could not be read") }
+  if ($st.state -eq 'fault') { return @('problem', "$how, state fault ($($st.fault)); see the audit log") }
+  return @('ok', "$how, state $($st.state), version $($st.version)")
 }
 
 function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe, [string]$Owner) {
@@ -710,13 +742,19 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe
     }
     if ($changed) { 'changed' } else { 'unchanged' }
   }
-  Invoke-HiveStep 'keys' { Install-HiveKeys $L $ownerSid }
+  $reload = New-Object System.Collections.Generic.List[string]
+  Invoke-HiveStep 'keys' {
+    $r = Install-HiveKeys $L $ownerSid
+    if ($r[0] -eq 'changed') { $reload.Add('keys') }
+    $r
+  }
   Invoke-HiveStep 'settings' {
     $json = ConvertTo-HiveDesktopSettingsJson $s $ownerSid
     $now = $null
     if (Test-Path -LiteralPath $L.Settings) { $now = [System.IO.File]::ReadAllText($L.Settings) }
     if ($now -ceq $json) { return 'unchanged' }
     Write-HiveTextFile $L.Settings $json
+    $reload.Add('settings')
     foreach ($tile in @('admin_shell', 'wsl', 'firstmate')) {
       $t = $s.PSObject.Properties[$tile]
       if ($t -and $null -ne $t.Value -and -not (Test-Path -LiteralPath $t.Value.program)) { Write-HiveStep 'problem' "tile $tile" "$($t.Value.program) does not exist" }
@@ -730,7 +768,7 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe
   }
   Invoke-HiveStep 'service' { Install-HiveService $L $ownerSid }
   Invoke-HiveStep 'firewall' { Remove-HiveOtherRules $L }
-  Invoke-HiveStep 'start the service' { Start-HiveService $L }
+  Invoke-HiveStep 'start the service' { Start-HiveService $L ($reload -join ' and ') }
   Write-Host ''
   Invoke-HiveVerify | Out-Null
 }
@@ -997,10 +1035,10 @@ function Invoke-HiveVerify {
           try { $have = Get-HiveSddl $path } catch { $have = "(unreadable: $($_.Exception.Message))" }
           $name = "folder $($L.DataDir)"
           if ($k) { $name = "folder $k" }
-          if ($have -eq $want[$k]) { Write-HiveStep 'ok' $name 'access rules as protocol.md 10.3' } else { Write-HiveStep 'problem' $name "rules are $have, not $($want[$k])" }
+          if (Test-HiveSameAccess $have $want[$k]) { Write-HiveStep 'ok' $name 'access rules as protocol.md 10.3' } else { Write-HiveStep 'problem' $name "rules are $have, not $($want[$k])" }
         }
         $have = Get-HiveSddl $L.ProgramDir
-        if ($have -eq (Get-HiveProgramSddl)) { Write-HiveStep 'ok' 'program folder' 'access rules as protocol.md 10.3' } else { Write-HiveStep 'problem' 'program folder' "rules are $have" }
+        if (Test-HiveSameAccess $have (Get-HiveProgramSddl)) { Write-HiveStep 'ok' 'program folder' 'access rules as protocol.md 10.3' } else { Write-HiveStep 'problem' 'program folder' "rules are $have" }
         $foreign = @(Get-HiveForeignOwners $L.DataDir)
         if ($foreign.Count) { Write-HiveStep 'problem' 'owners' ($foreign -join '; ') }
       } else {
