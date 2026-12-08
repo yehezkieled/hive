@@ -23,7 +23,7 @@ fi
 host=${BASH_REMATCH[1]}
 
 # The release build, default features only: never insecure-dev (protocol.md 13). The net
-# helper (protocol.md 10.7) is built with it once its crate is in the workspace.
+# helper (protocol.md, the net helper rights) is built with it once its crate is in the workspace.
 packages=(-p hive-desktop-agent)
 programs=(hive-desktop.exe)
 if [[ -f "$root/desktop/crates/net/Cargo.toml" ]]; then
