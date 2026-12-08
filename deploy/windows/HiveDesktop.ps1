@@ -474,17 +474,25 @@ function Get-HiveSddl([string]$Path) {
   (Get-Acl -LiteralPath $Path).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
 }
 
-function Set-HiveFolder([string]$Path, [string]$Sddl) {
+function Set-HiveFolder([string]$Path, [string]$Sddl, [switch]$Data) {
   # Makes the folder if needed; gives it to administrators and puts the protected rule on
   # it, which Windows passes down to the files below that inherit. Returns whether it
-  # changed anything.
+  # changed anything. With -Data, a folder that was already there and is owned by an
+  # account other than SYSTEM and administrators is refused, not taken over: until the
+  # data folder has its own rule it inherits C:\ProgramData's, so another account can make
+  # one of its folders and keep a handle that may still change its rules after a takeover.
   $changed = $false
+  $made = $false
   if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
     New-Item -ItemType Directory -Path $Path -Force | Out-Null
     $changed = $true
+    $made = $true
   }
   $acl = Get-Acl -LiteralPath $Path
   $owner = $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Owner)
+  if ($Data -and -not $made -and $owner -ne 'O:BA' -and $owner -ne 'O:SY') {
+    throw "$Path is owned by $($owner -replace '^O:', ''), not SYSTEM or administrators, so the data folder is not used. Run 'uninstall', then 'install'."
+  }
   $now = $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
   if (-not (Test-HiveSameAccess $now $Sddl) -or $owner -ne 'O:BA') {
     # Only the parts that differ are written: the owner needs a right the secret folder's
@@ -629,14 +637,14 @@ function Install-HiveKeys($L, [string]$OwnerSid) {
   $havePub = (Test-Path -LiteralPath $L.IdentityPub) -and (Test-HiveIdentityPubText ([System.IO.File]::ReadAllText($L.IdentityPub)))
   if (-not ($haveKey -and $havePub)) {
     $secret = Split-Path -Parent $L.IdentityKey
-    [void](Set-HiveFolder $secret $writable)
+    [void](Set-HiveFolder $secret $writable -Data)
     $k = New-HiveIdentityKey
     Write-HiveTextFile $L.IdentityKey $k.Private
     Write-HiveTextFile $L.IdentityPub ($k.Public + "`n")
     $k = $null
     $done += 'identity key made'
   }
-  [void](Set-HiveFolder (Split-Path -Parent $L.IdentityKey) $sddl['secret'])
+  [void](Set-HiveFolder (Split-Path -Parent $L.IdentityKey) $sddl['secret'] -Data)
   if (-not ((Test-Path -LiteralPath $L.PairingKey) -and (Test-HiveKeyText ([System.IO.File]::ReadAllText($L.PairingKey))))) {
     Write-HiveTextFile $L.PairingKey (New-HivePairingKey)
     $done += 'pairing key made'
@@ -767,7 +775,7 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe
     $changed = $false
     foreach ($k in $sddl.Keys) {
       if ($k -eq 'secret') { continue } # made by the keys step, which needs it writable first
-      if (Set-HiveFolder (Get-HiveDataFolder $L $k) $sddl[$k]) { $changed = $true }
+      if (Set-HiveFolder (Get-HiveDataFolder $L $k) $sddl[$k] -Data) { $changed = $true }
     }
     if ($changed) { 'changed' } else { 'unchanged' }
   }
