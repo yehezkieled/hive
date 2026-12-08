@@ -204,7 +204,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\HiveDesktop.ps1 update
 sha256 …`, `stop the service`, `replace the program`, `start the service: running, state
 idle`, then the door check ending in `door: SHUT`. A live session ends and the PC locks
 when the service stops. Settings, keys and the enrolled iPad are kept. A changed
-`desktop-settings.json` needs `install` instead of `update`.
+`desktop-settings.json` needs `install` instead of `update`; it restarts the running
+service so the agent reads it (`start the service: restarted for the new settings`).
 
 ---
 

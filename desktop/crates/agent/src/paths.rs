@@ -48,4 +48,61 @@ mod tests {
         assert!(key_from_text(&"ab".repeat(31)).is_err());
         assert!(key_from_text("zz").is_err());
     }
+
+    /// The installer (deploy/windows/HiveDesktop.ps1), run in PowerShell, lays out the
+    /// files this agent reads, with the audit crate's access rules. Skipped where
+    /// PowerShell (`pwsh`) is not installed.
+    #[test]
+    fn the_installer_lays_out_what_the_agent_reads() {
+        use hive_desktop_audit::acl::{ADMIN_ONLY, PUBLIC, SECRET, pairing_sddl};
+        const SID: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../deploy/windows/HiveDesktop.ps1"
+        )
+        .replace('\'', "''");
+        let command = format!(
+            ". '{script}'; $l = Get-HiveDesktopLayout; $f = Get-HiveDesktopFolderSddl '{SID}'; \
+             $l.Service; $l.EventSource; $l.ProgramDir; $l.Settings; $l.IdentityKey; \
+             $l.PairingKey; $l.Status; $l.OffMarker; $l.AuditLog; \
+             $f['config']; $f['devices']; $f['secret']; $f['public']; $f['pairing']"
+        );
+        let out = match std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+            .output()
+        {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skipped: pwsh is not installed");
+                return;
+            }
+            Err(e) => panic!("pwsh: {e}"),
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let pairing = pairing_sddl(SID).unwrap();
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            [
+                SERVICE,
+                EVENT_SOURCE,
+                PROGRAM_DIR,
+                SETTINGS,
+                IDENTITY_KEY,
+                PAIRING_KEY,
+                STATUS,
+                OFF_MARKER,
+                AUDIT_LOG,
+                ADMIN_ONLY,
+                ADMIN_ONLY,
+                SECRET,
+                PUBLIC,
+                pairing.as_str(),
+            ]
+        );
+    }
 }
