@@ -177,6 +177,13 @@ helper, which never calls `set_bitrate`, so there `str0m` pads nothing and probe
 nothing, and the estimate can stay where it first settled. A pipe record for it is the
 next change.
 
+**Known limit: probes burn out on a still picture.** The ladder is not told the picture
+is still, so its probes run while the transport pads nothing. The estimate cannot grow,
+each probe counts as failed, and the wait between probes grows to 160 s; after about
+2 minutes of a still screen, the next motion can wait that long for a probe and stay a
+rung low. It shows only where `set_bitrate` is called (the test agent and the simulator
+today). The pipe record change will fix it by telling the ladder the picture is still.
+
 - Normally `padding` is the encoder's bitrate and `desired` is `min(A, hi(rung))`, so
   `str0m`'s own probes, which burst above the estimate, run only when asked for.
 - A **probe** for the next rung up runs when the estimate is under what that rung needs
@@ -199,8 +206,9 @@ next change.
 - While the picture is still, the estimate the ladder reads is no lower than it was while
   the picture last moved, unless the link has lost 5% or more for 2 s (a quiet picture
   sends so few packets that one report's loss is noisy: on a link losing 2%, single
-  reports reach 5%). At the first frame after a still spell, if the estimate has fallen,
-  `str0m`'s estimator starts again from that value; otherwise its pacer holds back an
+  reports reach 5%). At the first frame after a still spell, and again when padding
+  turns back on (output may scroll straight after typing, with no gap), if the estimate
+  has fallen, `str0m`'s estimator starts again from that value; otherwise its pacer holds back an
   encoder set from the held estimate, the queue reads as overuse, and the estimate falls
   on down. A picture that sends almost nothing drives the estimate down (on a jittery link
   delay noise counts as overuse, which cuts the estimate to 85% of what was acknowledged),

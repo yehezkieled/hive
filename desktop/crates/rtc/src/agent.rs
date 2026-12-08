@@ -300,8 +300,9 @@ impl Conn {
         }
     }
 
-    /// At the first frame after a still spell: if the estimate fell while the picture was
-    /// still, str0m starts again from the estimate it had while the picture moved, so the
+    /// At the first frame after a still spell, and again when the picture starts to count
+    /// as moving (motion may follow small frames with no gap): if the estimate fell while
+    /// the picture was quiet, str0m starts again from the estimate it had while the picture moved, so the
     /// pacer does not hold the frames back to a rate the link never showed. Any fall: the
     /// ladder has been given the held estimate all along, so the encoder comes back at a
     /// rate set from it, and a pacer below that rate builds a queue that str0m reads as
@@ -356,10 +357,15 @@ impl Conn {
     }
 
     /// Tells str0m what to pad to and probe towards: the minimum only while the picture
-    /// moves, nothing while it is still.
+    /// moves, nothing while it is still. When padding turns on, the held estimate is
+    /// restored first, before the next estimate from str0m replaces it.
     fn apply_bitrate(&mut self, now: Instant) {
         self.tidy(now);
-        self.padding = self.moving(now);
+        let moving = self.moving(now);
+        if moving && !self.padding {
+            self.restore_estimate(now);
+        }
+        self.padding = moving;
         let minimum = if self.padding { self.minimum_kbps } else { 0 };
         self.rtc.bwe().set_bitrate(
             Bitrate::kbps(u64::from(minimum)),

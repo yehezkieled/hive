@@ -201,6 +201,46 @@ fn typing_on_a_still_screen_is_not_motion() {
     );
 }
 
+/// Output scrolling straight after typing keeps the estimate (ladder.md section 4,
+/// "Asking the link for more"): on the 220 ms relayed profile the picture goes still, a
+/// key is pressed four times a second for 15 s, and the picture moves again 250 ms after
+/// the last key, so no still second separates the keys from the motion. The estimate that
+/// fell while typing is not handed to the ladder when padding comes back.
+#[test]
+fn motion_straight_after_typing_keeps_the_estimate() {
+    let mut profile = Profile::c();
+    profile.blackout = None;
+    let keys = (0..60)
+        .map(|i| s(35) + Duration::from_millis(250 * i))
+        .collect();
+    let scenario = Scenario {
+        taps: Taps::At(keys),
+        motion: vec![(s(30), false), (s(50), true)],
+        ..Scenario::bars(profile, SEED, s(75))
+    };
+    let out = run(&scenario);
+    assert_eq!(out.ended, None);
+    let before = out.decisions.iter().rev().find(|(t, _)| *t < s(36));
+    let lowest = before
+        .into_iter()
+        .chain(
+            out.decisions
+                .iter()
+                .filter(|(t, _)| *t >= s(36) && *t < s(75)),
+        )
+        .map(|(_, d)| d.target_kbps)
+        .min()
+        .unwrap();
+    assert!(
+        lowest >= 500,
+        "the budget fell to {lowest} kbit/s when motion followed typing"
+    );
+    assert!(
+        out.arrived.iter().filter(|t| **t >= s(52)).count() > 100,
+        "frames after the picture moves again"
+    );
+}
+
 /// The picture never uses more than the ladder allows, on the 115 ms direct profile and
 /// on the 220 ms relayed one with 2% loss at 1.5 Mbit/s.
 #[test]
