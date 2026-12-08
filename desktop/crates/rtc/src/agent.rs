@@ -176,6 +176,9 @@ impl std::error::Error for VideoError {}
 pub struct Drops {
     /// From an address outside the allowlist.
     pub not_allowed: u64,
+    /// The source address of the latest of those, for the log: it tells which device was
+    /// refused (a tailnet address is not a secret; the datagram itself is never kept).
+    pub last_not_allowed: Option<IpAddr>,
     /// Over [`MAX_DATAGRAM`], either way.
     pub oversize: u64,
     /// Claimed by no connection, or not readable.
@@ -528,6 +531,7 @@ impl Endpoint for Agent {
     fn receive(&mut self, now: Instant, source: SocketAddr, destination: SocketAddr, data: &[u8]) {
         if !self.config.allowlist.contains(&source.ip()) {
             self.drops.not_allowed += 1;
+            self.drops.last_not_allowed = Some(source.ip());
             return;
         }
         if data.len() > MAX_DATAGRAM {

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for sc.exe: the test agent's "service" always runs. The arm code is only
+# logged: the test agent is armed while it runs (protocol.md section 13).
+[ -n "${INTEROP_RUN-}" ] && echo "$(date +%s) $*" >> "$INTEROP_RUN/sc.log"
+echo "SERVICE_NAME: HiveDesktop"
+echo "        STATE              : 4  RUNNING"

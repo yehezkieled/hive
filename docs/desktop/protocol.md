@@ -1024,6 +1024,10 @@ are started by Windows and the supervisor, and refuse to run when started any ot
 | `C:\ProgramData\HiveDesktop\public\` | `status.json`, `identity.pub` | SYSTEM, administrators | Everyone |
 | `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account or any other account |
 
+The identity key and the pairing key files each hold the key's 32 bytes as 64 hex
+digits; white space around them (a line end) is allowed. The agent and the desk read the
+pairing key file the same way.
+
 The audit log is readable by the captain's account so the desk, which runs as him, can
 show its last lines; it never holds a keystroke, clipboard text or anything from the
 screen ([section 12](#12-audit)).
