@@ -67,3 +67,72 @@ pub fn encode_video(capture_us: u64, keyframe: bool, annex_b: &[u8]) -> Vec<u8> 
         .0;
     encode_frame(VIDEO, &body)
 }
+
+/// One `VIDEO` record as the net helper reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Video {
+    /// Capture time, µs.
+    pub capture_us: u64,
+    /// A key frame.
+    pub keyframe: bool,
+    /// The Annex B frame.
+    pub annex_b: Vec<u8>,
+}
+
+/// Reads a `VIDEO` record (the net helper's side).
+pub fn decode_video(frame: &Frame) -> Result<Video, PipeError> {
+    if frame.kind != VIDEO {
+        return Err(PipeError::UnknownType(frame.kind));
+    }
+    let mut r = In::new(&frame.body);
+    let capture_us = r.u64()?;
+    let keyframe = match r.u8()? {
+        0 => false,
+        1 => true,
+        _ => return Err(PipeError::Range("keyframe")),
+    };
+    let annex_b = r.rest().to_vec();
+    if annex_b.is_empty() {
+        return Err(PipeError::Range("frame"));
+    }
+    Ok(Video {
+        capture_us,
+        keyframe,
+        annex_b,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Deframer, MEDIA_FRAME_MAX};
+
+    fn frame(bytes: &[u8]) -> Frame {
+        let mut d = Deframer::new(MEDIA_FRAME_MAX);
+        d.push(bytes);
+        d.next_frame().unwrap().unwrap()
+    }
+
+    #[test]
+    fn video_and_feedback_go_through() {
+        let v = decode_video(&frame(&encode_video(42, true, &[0, 0, 0, 1, 0x65]))).unwrap();
+        assert_eq!(
+            v,
+            Video {
+                capture_us: 42,
+                keyframe: true,
+                annex_b: vec![0, 0, 0, 1, 0x65]
+            }
+        );
+        assert!(decode_video(&frame(&encode_video(1, false, &[]))).is_err());
+        let f = Feedback {
+            kbps: 900,
+            rtt_ms: 180,
+            loss_permille: 3,
+            queued_ms: 20,
+            keyframe: true,
+        };
+        assert_eq!(Feedback::decode(&frame(&f.encode())).unwrap(), f);
+        assert!(Feedback::decode(&frame(&encode_video(1, false, &[1]))).is_err());
+    }
+}
