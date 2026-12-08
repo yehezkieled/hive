@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.websockets import WebSocket
 
-from hive.gateway import actions, pages
+from hive.gateway import actions, pages, rdp
 from hive.gateway.actions import Tokens
 from hive.gateway.auth import is_owner_websocket
 from hive.gateway.desktop import APPS, WORDS, DesktopService, is_agent_link
@@ -58,8 +59,11 @@ def add_desktop_routes(app: FastAPI, s: Services, desk: DesktopService | None) -
         this page: the picture only ever arrives over WebRTC, after the agent's own checks."""
         snap = await s.provider.get()
         ctx = await s.ctx_for(snap, DESKTOP_PATH)
+        # the backup's card, from the door's last reading (never waits; see rdproutes.py)
+        door = s.door.peek() if s.door is not None else None
+        backup = pages.rdp_card(rdp.build_view(door, None, time.time(), s.settings), ctx)
         if desk is None:
-            return HTMLResponse(pages.render_desktop(ctx, None))
+            return HTMLResponse(pages.render_desktop(ctx, None, backup))
         st = await desk.status()
         identity = await asyncio.to_thread(desk.identity)
         view = pages.DesktopView(
@@ -70,7 +74,7 @@ def add_desktop_routes(app: FastAPI, s: Services, desk: DesktopService | None) -
             ends=st.ends,
             fault=st.fault,
         )
-        return HTMLResponse(pages.render_desktop(ctx, view))
+        return HTMLResponse(pages.render_desktop(ctx, view, backup))
 
     @app.websocket("/machine/desktop/ws")
     async def desktop_socket(ws: WebSocket) -> None:

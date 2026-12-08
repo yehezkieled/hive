@@ -27,7 +27,7 @@ Telegram bot's `/health` then ([telegram.md](telegram.md)).
 | Row | What it shows | When it is not OK |
 |---|---|---|
 | PC power | How long Windows has been up, and when it started. | Unknown only: the Windows read failed. See "Unknown rows" below. |
-| Windows session | Signed in, Locked (signed in with the screen locked; both are OK) or Nobody signed in. | **Nobody signed in:** sign in at the PC. Tailscale, WSL and the desk start with that sign-in. |
+| Windows session | Signed in, Locked (signed in with the screen locked; both are OK), Remote session (signed in and used over Remote Desktop; the PC's own screen shows the lock screen meanwhile; OK) or Nobody signed in. | **Nobody signed in:** sign in at the PC. Tailscale, WSL and the desk start with that sign-in. |
 | Tailscale | Whether the PC's Tailscale is connected, and when its key expires. | **Key expired:** use the admin page's temporary extension to reach the PC, then turn off key expiry; see [Sign-ins](signins.md#tailscale). **Logged out:** sign in at the PC. **Turned off:** turn it on at the PC. **Waiting for approval:** approve the PC in Tailscale's admin page. **Running, offline:** check the PC's internet. **Starting:** wait a minute. A key inside 14 days is a Warning: turn key expiry off for the PC in Tailscale's admin page ([signins.md](signins.md#tailscale)). |
 | WSL | How long the Linux side has been up. | Unknown only. A WSL that is down cannot serve this page. |
 | Desk | How long this desk has been up, and whether it runs as its service. | **Not installed as a service / its service is failed:** the desk was started by hand and will not come back after a restart. Reinstall the service ([fleet-up.md](fleet-up.md#windows-wsl-install)). |
@@ -42,6 +42,15 @@ never the address: **Off** (nothing alerts your phone when the PC goes dark), **
 **Ping skipped** or **Last ping failed** with the reason, **On, no ping yet**, or **On,
 not running** (no tick for two intervals: check `hive-gonedark.service`). See
 [gone-dark.md](gone-dark.md).
+
+Above it, one **Remote Desktop** line (also outside the chain): Windows' own Remote Desktop
+switch and who its firewall lets in. **Off**; **On, tailnet only** (the trip backup's rule,
+[anywhere-sitting.md](anywhere-sitting.md#remote-desktop-from-the-ipad-the-trip-backup));
+**On, firewall shut** (no network reaches it except the Desktop tab's optional door,
+[rdp.md](rdp.md)); **On, door open** (with the time it shuts). A Warning when Windows' own
+Remote Desktop firewall rules are on or any rule on port 3389 lets more than the tailnet in
+(**firewall open**: switch them off, the backup's step 4), or when the rules cannot be read.
+Read unelevated from the registry; nothing on Windows is changed.
 
 ## Upcoming risks
 

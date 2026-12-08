@@ -135,13 +135,12 @@ def render_machine(view: machine.MachineView, ctx: Ctx) -> str:
         else ""
     )
     note = esc(view.note) or "Nothing to report."
-    a = view.alarm
-    alarm = (
-        "<p class=sl>Gone-dark alarm</p><ol class='chain chain--one'>"
+    alarm = "".join(
+        f"<p class=sl>{title}</p><ol class='chain chain--one'>"
         + _mrow(a.state, False, a.label, a.headline, [esc(a.detail), _moment(a.moment, ctx)])
         + "</ol>"
+        for title, a in (("Remote Desktop", view.remote_desktop), ("Gone-dark alarm", view.alarm))
         if a is not None
-        else ""
     )
     return _page(
         "Machine · Hive desk",

@@ -235,12 +235,13 @@ background:var(--card);border-top:1px solid var(--line2);box-shadow:0 -8px 24px 
 """
 
 
-def _off(ctx: Ctx, head: str) -> str:
+def _off(ctx: Ctx, head: str, backup: str = "") -> str:
     return _page(
         "Desktop · Machine · Hive desk",
         f"{head}<div class='pgb dsk' id=dsk data-on=0><div class=banner role=status>The Desktop is "
         "switched off on this desk (<code>HIVE_GATEWAY_DESKTOP</code> is not <code>on</code>). "
-        "Nothing on this tab reaches the PC; the Terminal tab is the way in today.</div></div>",
+        "Nothing on this tab reaches the PC; the Terminal tab is the way in today.</div>"
+        f"{backup}</div>",
         "desktop",
         "",
         ctx,
@@ -248,15 +249,16 @@ def _off(ctx: Ctx, head: str) -> str:
     )
 
 
-def render_desktop(ctx: Ctx, view: DesktopView | None) -> str:
-    """The Desktop tab. ``view`` is None while ``HIVE_GATEWAY_DESKTOP`` is off."""
+def render_desktop(ctx: Ctx, view: DesktopView | None, backup: str = "") -> str:
+    """The Desktop tab. ``view`` is None while ``HIVE_GATEWAY_DESKTOP`` is off. ``backup`` is
+    the card for Windows' own Remote Desktop (``pages/rdp.py``), shown either way."""
     head = (
         f"{_machine_tabs('desktop', ctx.terminal)}"
         "<div class=ph><h1>Desktop</h1>"
         "<span class=sub>Touch and type on the PC’s real screen, from here.</span></div>"
     )
     if view is None:
-        return _off(ctx, head)
+        return _off(ctx, head, backup)
     kind, text, open_ = _status(view)
     banner = (
         f"<div class='banner{' ok' if kind == 'ok' else ''}' role=status>{text}</div>"
@@ -316,7 +318,7 @@ def render_desktop(ctx: Ctx, view: DesktopView | None) -> str:
         f"<li>{_ICON['clock']}<span>Closes by itself after its time; Extend asks again.</span></li>"
         f"<li>{_ICON['lock']}<span>The PC locks when the desktop closes. Nothing is recorded.</span></li></ul>"
         "<noscript><p class=dnote>The desktop needs the page script.</p></noscript>"
-        "</section>"
+        f"{backup}</section>"
         "<section class=dlive id=dsk-live hidden aria-label='The PC’s screen'>"
         "<div class=dwrap id=dsk-wrap tabindex=0 aria-label='The PC’s screen. Keys typed here go to the PC.'>"
         "<div class=dstage id=dsk-stage><video id=dsk-video autoplay playsinline muted></video></div>"

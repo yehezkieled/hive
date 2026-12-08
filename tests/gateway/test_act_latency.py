@@ -8,6 +8,9 @@ work keeps going; the same request id asked again returns its result, or its fai
 The Machine page is held to the same second: its probes (PowerShell, Tailscale, systemctl)
 hang on the same switch, and the page answers from what it has instead of waiting for them.
 
+The Remote Desktop door asks the same fake Tailscale and systemctl (the probe), so an open is
+still going when its answer is due. No real ``tailscale serve`` command runs.
+
 Wake and Restart run a fake fleet-up script on the same switch. Firstmate shows as down, or,
 while ``session`` exists, as a session whose watcher is silent (what Restart is for); the fake
 killer only removes that file. No real session is read, started or signalled.
@@ -169,6 +172,7 @@ def client(home: Path) -> Iterator[TestClient]:
         desktop=True,
         desktop_root=home / "desktop",
         desktop_sc=home / "sc",
+        rdp=True,  # the Remote Desktop door; its Tailscale and systemctl are the probe
     )
     app = create_app(settings, tokens=CSRF, wake=_wake_service(settings, home))
     before = _descendants()
@@ -276,6 +280,8 @@ CASES: dict[str, Callable[[str], dict]] = {
         "tile": "6",
         "step": CSRF.step_up("desktop", f"open:6:0:{rid}"),
     },
+    # the door's first question (is the shut timer running?) hangs while the switch is on
+    "rdp": lambda rid: {"rid": rid, "do": "open", "step": CSRF.step_up("rdp", f"open:{rid}")},
     # firstmate is down and the fleet-up step hangs while the switch is on
     "wake": lambda rid: {"rid": rid, "step": CSRF.step_up("wake", f"firstmate:{rid}")},
     "restart": lambda rid: {"rid": rid, "step": CSRF.step_up("restart", f"firstmate:{rid}")},

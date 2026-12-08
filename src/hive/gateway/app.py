@@ -1,9 +1,10 @@
 """ASGI app: builds the desk's services, the auth middleware, and registers the routes.
 
 The pages and the live stream are route groups in ``routes.py``, the static files in
-``assets.py``; ``POST /act/{name}`` is here and runs the handlers in ``handlers.py``. The three
+``assets.py``; ``POST /act/{name}`` is here and runs the handlers in ``handlers.py``. The
 remote-access pages each have their routes and /act handler in a module of their own:
-``runroutes.py``, ``signinroutes.py`` and ``terminalroutes.py``.
+``runroutes.py``, ``signinroutes.py``, ``terminalroutes.py``, ``desktoproutes.py`` and
+``rdproutes.py`` (the Desktop tab's optional Remote Desktop door).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import Response
 
-from hive.gateway import actions, machine, pages, signinalerts, signins, terminal
+from hive.gateway import actions, machine, pages, rdp, signinalerts, signins, terminal
 from hive.gateway.actions import ActionError, Outcome, RunOnce, Tokens
 from hive.gateway.assets import add_asset_routes
 from hive.gateway.auth import (
@@ -41,6 +42,7 @@ from hive.gateway.handlers import (
 from hive.gateway.live import LiveHub
 from hive.gateway.push import Alert, PushService
 from hive.gateway.quota import QuotaProvider
+from hive.gateway.rdproutes import _rdp, add_rdp_routes
 from hive.gateway.repos import RepoNames
 from hive.gateway.responses import (
     Confirm,
@@ -87,13 +89,14 @@ ACT_NAMES = (
     "run",
     "terminal",
     "desktop",
+    "rdp",
     "watchdog",
     *FIRSTMATE_ACTIONS,
     *REVIEW_ACTIONS,
 )
 PUSH_POSTS = ("/push/subscribe", "/push/unsubscribe")
 NEXT_RE = re.compile(
-    r"^/(chat|config|links|machine|machine/terminal|machine/desktop|run|signins|terminal|p/[A-Za-z0-9%._~-]{1,200}|\?focus=[A-Za-z0-9%._~-]{1,200})?$"
+    r"^/(chat|config|links|machine|machine/terminal|machine/desktop|machine/desktop/rdp|run|signins|terminal|p/[A-Za-z0-9%._~-]{1,200}|\?focus=[A-Za-z0-9%._~-]{1,200})?$"
 )
 
 
@@ -113,6 +116,7 @@ def create_app(
     signin: signins.SignInService | None = None,
     term: terminal.TerminalService | None = None,
     desk: DesktopService | None = None,
+    door: rdp.DoorService | None = None,
 ) -> FastAPI:
     settings = settings or GatewaySettings.from_env()
     settings.check()
@@ -166,9 +170,17 @@ def create_app(
     # The Desktop tab's set-up path; None while HIVE_GATEWAY_DESKTOP is off (the default).
     desk = (desk or DesktopService(settings, push.notify)) if settings.desktop else None
     desk_csp = desktop_csp(settings.origin)
+    # The Desktop tab's optional Remote Desktop door. Off unless switched on: with no door
+    # service the desk cannot run a ``tailscale serve`` command for it at all.
+    if not settings.rdp:
+        door = None
+    elif door is None:
+        door = rdp.DoorService(settings, on_change=lambda: hub.publish("rdp"))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if door is not None:
+            await door.start()  # whatever the last run left, the door is shut before serving
         if settings.live:
             hub.start()
             watchdog.start()
@@ -181,6 +193,8 @@ def create_app(
         finally:
             await expiry.stop()
             await signin.stop()  # a login command must not outlive the desk
+            if door is not None:
+                await door.stop()  # a clean stop shuts an open door
             if term is not None:
                 await term.stop()
             if desk is not None:
@@ -230,6 +244,7 @@ def create_app(
         push=push,
         hub=hub,
         terminal=term is not None,
+        door=door,
     )
     add_page_routes(app, services)
     add_live_routes(app, services)
@@ -240,6 +255,7 @@ def create_app(
     add_signin_routes(app, services, signin)
     add_terminal_routes(app, services, term)
     add_desktop_routes(app, services, desk)
+    add_rdp_routes(app, services, door)
 
     # ---- every write action ------------------------------------------------------------------
 
@@ -264,6 +280,8 @@ def create_app(
             return await _terminal_open(form, term, tokens, settings.owner_login, wants_json)
         if name == "desktop":  # the PC's desktop agent, not the snapshot
             return await desktop_act(form, desk, tokens, settings.owner_login, wants_json)
+        if name == "rdp":  # the Remote Desktop door; nothing of firstmate's
+            return await _rdp(form, door, settings, tokens, runs, wants_json)
         if name in REVIEW_ACTIONS:  # Lavish state, not the snapshot
             return await _review_action(
                 name, form, settings, tokens, runs, nxt, wants_json, hub.publish

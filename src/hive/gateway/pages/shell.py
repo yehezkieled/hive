@@ -364,8 +364,9 @@ NAV = (
 )
 
 
-# The Machine link covers three pages: its tabs (see ``_machine_tabs``) keep one link current.
-_NAV_GROUP = {"terminal": "machine", "desktop": "machine"}
+# The Machine link covers its tabs' pages and the Desktop tab's door page: its tabs (see
+# ``_machine_tabs``) keep one link current.
+_NAV_GROUP = {"terminal": "machine", "desktop": "machine", "rdp": "machine"}
 
 
 def _nav(active: str) -> str:
