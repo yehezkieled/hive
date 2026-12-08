@@ -153,7 +153,15 @@ def _wake_service(settings: GatewaySettings, home: Path) -> WakeService:
 
 
 @pytest.fixture
-def client(home: Path) -> Iterator[TestClient]:
+def warm_desktop() -> bool:
+    """Whether the client visits the Desktop tab before the switch. That page's backup card
+    peeks at the Machine readings, which starts a probe round, so a test of the Machine page
+    with no reading yet turns this off."""
+    return True
+
+
+@pytest.fixture
+def client(home: Path, warm_desktop: bool) -> Iterator[TestClient]:
     settings = GatewaySettings(
         owner_login=OWNER,
         allowed_hosts=(HOST,),
@@ -181,8 +189,11 @@ def client(home: Path) -> Iterator[TestClient]:
         page = c.get("/", headers={k: v for k, v in GOOD.items() if k != "accept"})
         assert page.status_code == 200
         # the Desktop tab's page reads the agent's service state, as a visit before a tap does
-        page = c.get("/machine/desktop", headers={k: v for k, v in GOOD.items() if k != "accept"})
-        assert page.status_code == 200
+        if warm_desktop:
+            page = c.get(
+                "/machine/desktop", headers={k: v for k, v in GOOD.items() if k != "accept"}
+            )
+            assert page.status_code == 200
         (home / "slow").write_text("")  # from here on everything firstmate runs is slow
         yield c
         # A run left going is still a child process (with its own children). The test is over,
@@ -403,6 +414,7 @@ def test_a_slow_start_is_pending_then_the_same_request_says_how_it_ended(
     assert "herdr server did not come up within 20s" in late.json()["message"]
 
 
+@pytest.mark.parametrize("warm_desktop", [False])  # the Desktop tab would take a reading
 def test_the_machine_page_answers_within_a_second_when_every_probe_is_slow(
     client: TestClient, home: Path
 ) -> None:
