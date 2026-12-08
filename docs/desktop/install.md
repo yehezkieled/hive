@@ -86,8 +86,8 @@ What it changed on the PC:
 It makes no firewall rule, so at rest nothing can reach the agent. While a session is
 being opened or is live, the service itself adds one rule, "Hive Desktop net helper
 (armed)", letting only your enrolled devices' Tailscale addresses reach the net helper's
-UDP port 48446, and removes it when the session ends ([protocol.md
-10.8](protocol.md#108-tailscale-and-the-packet-filters)). `install` removes any other rule
+UDP port 48446, and removes it when the session ends ([protocol.md](protocol.md),
+Tailscale and the packet filters). `install` removes any other rule
 for the agent's programs, such as one Windows made after asking "allow this app?".
 
 It downloads nothing and changes nothing else. Running it again is safe: it keeps the
@@ -240,6 +240,6 @@ Written and tested on Linux only. The first install settles each of these.
 | The desk reads `public\status.json`, `public\identity.pub` and `pairing\pairing.key` through `/mnt/c` with these access rules | Health shows **Ready**; the Desktop tab opens without "could not read" |
 | An unraised `verify` can read the firewall rules and the service's permissions | Step 4 run from an unraised PowerShell shows them instead of `skipped` |
 | `netsh wfp show filters` lists the agent's packet filters by a name with "Hive" in it | `verify`, raised, during a live session, shows them |
-| The service can start the net helper as a cut-down LOCAL SERVICE ([protocol.md 10.7](protocol.md#107-the-net-helpers-rights)), which needs nothing more from the installer; if not, the fallback is a second service, and `install` gains it | Checkpoint 2: Health shows **Opening** after the first tap, not **Fault** |
+| The service can start the net helper as a cut-down LOCAL SERVICE ([protocol.md](protocol.md), the net helper rights), which needs nothing more from the installer; if not, the fallback is a second service, and `install` gains it | Checkpoint 2: Health shows **Opening** after the first tap, not **Fault** |
 | Windows lists the service's armed rule under its name "Hive Desktop net helper (armed)" (`verify` and `uninstall` look for it by that name and by its group "Hive Desktop") | `verify`, raised, during a live session, shows it |
 | Both programs find `VCRUNTIME140.dll` (the PC has it in System32) | Step 3's `start the service` says `running` |

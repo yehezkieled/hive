@@ -12,7 +12,7 @@
                settings (from desktop-settings.json), the Event Log source and
                the HiveDesktop service and its permissions. It makes no firewall
                rule: the service adds its own, for the net helper and the
-               enrolled devices only, while armed (protocol.md 10.8), and this
+               enrolled devices only, while armed (protocol.md, Tailscale and the packet filters), and this
                step removes any other rule for the agent's programs. Then it
                starts the service (stops and starts it when the settings or keys
                changed, since the agent reads them only when it starts) and checks
@@ -89,7 +89,7 @@ function Get-HiveDesktopLayout {
     AuditLog     = "$data\audit.log"
     DiagLog      = "$data\diag.log"
     # The one firewall rule there may be: the service's own, made while armed and removed
-    # when it disarms or starts (protocol.md 10.8). The installer makes none.
+    # when it disarms or starts (protocol.md, Tailscale and the packet filters). The installer makes none.
     ArmedRule    = 'Hive Desktop net helper (armed)'
     RuleGroup    = 'Hive Desktop'
     Tailnet      = '100.64.0.0/10'
@@ -133,7 +133,7 @@ function Get-HiveDesktopFolderSddl([string]$OwnerSid) {
 
 function Get-HiveProgramSddl {
   # The program folder: written by SYSTEM and administrators, read and run by everyone,
-  # and by name by LOCAL SERVICE, the net helper's account (protocol.md 10.3, 10.7).
+  # and by name by LOCAL SERVICE, the net helper's account (protocol.md 10.3; protocol.md, the net helper rights).
   'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;WD)(A;OICI;0x1200a9;;;LS)'
 }
 
@@ -372,7 +372,7 @@ function Test-HiveTailnetRemote([string]$Entry) {
 }
 
 function Get-HiveArmedRuleProblems($Rule, [string]$NetExe, [int]$Port) {
-  # The service's armed rule (protocol.md 10.8 "the admit") against what it must be:
+  # The service's armed rule (protocol.md, Tailscale and the packet filters, "the admit") against what it must be:
   # inbound allow, UDP on the agent's port, for the net helper only, every profile, and
   # remote addresses the enrolled devices' tailnet addresses. $Rule: Direction, Action,
   # Enabled, Protocol, LocalPort, RemoteAddress, Program, Profile, as plain strings or
@@ -665,7 +665,7 @@ function Get-HiveProgramRules($L) {
 }
 
 function Remove-HiveOtherRules($L) {
-  # The installer makes no rule (protocol.md 10.8). Any rule for the agent's programs but
+  # The installer makes no rule (protocol.md, Tailscale and the packet filters). Any rule for the agent's programs but
   # the service's armed one (such as one Windows made when asked to allow a program)
   # could open the port wider: removed. The armed rule is the service's to remove.
   $done = @()
@@ -951,7 +951,7 @@ function Invoke-HiveVerify {
   }
 
   # The firewall: the profiles and every rule for the agent's programs. The installer makes
-  # none; the service makes one, for the net helper, only while armed (protocol.md 10.8).
+  # none; the service makes one, for the net helper, only while armed (protocol.md, Tailscale and the packet filters).
   $ruleScoped = $true
   $armed = $state -in @('armed', 'enrol', 'live', 'ending')
   try {
