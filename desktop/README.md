@@ -28,7 +28,7 @@ these and does not need to change them.
 | `softenc` | The software H.264 encoder (OpenH264, built from source) behind `media`'s encoder trait: the fallback when NVENC is missing | protocol.md 9 |
 | `auth` | The agent's side of the captain's credentials: the passkey check, enrolment, the enrolled device list (`devices`, `revoke`), the device check's decisions over Tailscale's answers, and the replay and rate-limit rules. Feature `soft-passkey` adds a software passkey for tests | protocol.md 6.4, 6.6 to 6.9, 11 |
 | `pipe` | The fixed-layout records on the pipes between the agent's roles: supervisor and net helper, supervisor and session helper, the media pipes and the supervisor's relay between them, the raised console | protocol.md 10.1, 10.4 |
-| `net` | The net helper, `hive-desktop-net.exe`: the UDP port, WebRTC's ICE-lite end, the allowlist drop, the desk link with the supervisor as prover, `VIDEO` out and `FEEDBACK` back. Portable; `tests/e2e.rs` runs it between the supervisor core, a stand-in desk and the scripted client on loopback | protocol.md 5.3, 5.4, 10.4, 10.7 |
+| `net` | The net helper, `hive-desktop-net.exe`: the UDP port, WebRTC's ICE-lite end, the allowlist drop, the desk link with the supervisor as prover, `VIDEO` out and `FEEDBACK` back. Portable; `tests/e2e.rs` runs it between the supervisor core, a stand-in desk and the scripted client on loopback | protocol.md 5.3, 5.4, 10.4, 10.8 |
 | `audit` | The agent's audit log: typed events, one line each, the coarse Event Log words, and the files' access rules as SDDL | protocol.md 10.3, 12.1, 12.3 |
 | `supervisor` | The supervisor's rules without I/O: states, arming, sign-off, the device check's rules, sealing, every timer, the ends and the lock, enrolment, `off`, the settings and device files | protocol.md 4, 6, 7, 10, 11 |
 | `session` | The session helper's rules without I/O: the input gate, held keys and buttons, tiles, letting go and locking at the end | protocol.md 4.4, 8.6, 10.6 |
@@ -99,12 +99,14 @@ cargo clippy -p hive-desktop-agent -p hive-desktop-net --target x86_64-pc-window
 cargo xwin build -p hive-desktop-agent -p hive-desktop-net --target x86_64-pc-windows-msvc --release
 ```
 
-What the agent does not do yet, and how it fails safe meanwhile: it reads no Tailscale
-status (open point 6) and installs no packet filters (open point 12), so arming always
-ends in `fault` before the net helper starts; it captures nothing (lane D); and it sends
-no Ctrl+Alt+Del (open point 14). The passkey check is the auth lane's
-(`hive-desktop-auth`). The net helper runs as a cut-down `LOCAL SERVICE` at Low
-integrity (protocol.md 10.7), which only the PC can prove.
+It reads Tailscale's status and `whois` from tailscaled's local API pipe, and installs
+the net helper's packet filters (Windows Filtering Platform bounds plus a Windows Firewall
+admit, only while armed), as protocol.md 10.7 describes; both are still unproven on the
+PC (`deploy/windows/Probe-HiveDesktopTailnet.ps1` is the read-only probe for them). The
+net helper runs as a cut-down `LOCAL SERVICE` at Low integrity (protocol.md 10.8), which
+only the PC can prove too. The passkey check is the auth lane's (`hive-desktop-auth`).
+What the agent does not do yet: it captures nothing (lane P), so a signed-off client gets
+no picture yet; and it sends no Ctrl+Alt+Del (open point 14).
 
 What fails on the PC is written to `C:\ProgramData\HiveDesktop\diag.log` (SYSTEM and
 administrators only): each step that failed with its Windows error, and the net

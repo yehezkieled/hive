@@ -1,4 +1,4 @@
-//! The net helper (protocol.md sections 5.3, 5.4, 6.9 step 5, 10.1, 10.4 and 10.7).
+//! The net helper (protocol.md sections 5.3, 5.4, 6.9 step 5, 10.1, 10.4 and 10.8).
 //!
 //! `hive-desktop-net.exe` is the one part of the agent that reads the network. It runs at
 //! low rights, holds no key and decides nothing: it binds the tailnet address and one UDP

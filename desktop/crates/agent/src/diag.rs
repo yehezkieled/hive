@@ -1,4 +1,4 @@
-//! The diagnostic log's rules (protocol.md 10.3 and 10.7): what a line may hold and how
+//! The diagnostic log's rules (protocol.md 10.3 and 10.8): what a line may hold and how
 //! many may be written. Portable; the Windows layer writes the file.
 //!
 //! `diag.log` says what failed and the Windows error code, for the first runs on the PC.

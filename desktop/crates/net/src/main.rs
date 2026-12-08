@@ -1,4 +1,4 @@
-//! `hive-desktop-net.exe`: the net helper (protocol.md section 10.7). Started only by the
+//! `hive-desktop-net.exe`: the net helper (protocol.md section 10.8). Started only by the
 //! `HiveDesktop` service, with its pipe to the supervisor as standard input and output, a
 //! pipe for its log as standard error, and the two ends of its media pipe named on its
 //! command line: `hive-desktop-net.exe --media <video> <feedback>`.

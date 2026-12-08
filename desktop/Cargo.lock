@@ -609,6 +609,7 @@ dependencies = [
  "hive-desktop-session",
  "hive-desktop-supervisor",
  "hive-desktop-wire",
+ "windows",
  "windows-sys",
 ]
 

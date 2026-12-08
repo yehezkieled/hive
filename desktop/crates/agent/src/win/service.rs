@@ -224,7 +224,7 @@ fn serve(reporter: &mut Reporter, sender: Sender<Ev>, events: Receiver<Ev>) {
         (Some(boot), Some(audit)) => (boot, audit),
         (_, audit) => return serve_broken(reporter, &clock, audit, &events),
     };
-    let mut host = WinHost::new(sender.clone(), audit);
+    let mut host = WinHost::new(sender.clone(), audit, boot.settings.desk);
     let mut sup = Supervisor::new(clock.now(), boot, &mut host);
     if console.is_none() {
         sup.screen_owner(clock.now(), false, &mut host);

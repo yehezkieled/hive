@@ -2,10 +2,9 @@
 //! reports.
 //!
 //! The supervisor reads Tailscale's status and asks `whois`, read-only, through
-//! `tailscale.exe` under Program Files or Tailscale's local API. Those calls, and reading
-//! their output into the typed [`Node`] below, are Windows work and not here: the field
-//! names on the Windows build are open (section 15, point 6). What is here is every
-//! decision made from the answers, so each rule is tested on Linux:
+//! Tailscale's local API (section 10.7). Those calls, and reading their output into the
+//! typed [`Node`] below, are not here. What is here is every decision made from the
+//! answers, so each rule is tested on Linux:
 //!
 //! - which peers may be enrolled, or pass when enrolled (step 2 and step 8);
 //! - the allowlist when arming, and in enrolment (step 3);

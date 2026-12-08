@@ -5,9 +5,6 @@
 //!
 //! Not here yet, and failing safe until they are:
 //!
-//! - Reading Tailscale's status and `whois` (open point 6): refused, so arming faults with
-//!   `tailscale` before anything is started.
-//! - The packet filters (open point 12): refused, so arming faults with `port`.
 //! - Capture and encoding (lane P): the session helper sends no picture; its media pipe
 //!   is made and relayed already.
 //! - Ctrl+Alt+Del (open point 14): the session helper does nothing on `SAS`.
@@ -18,11 +15,13 @@ mod console;
 mod diag;
 mod eventlog;
 mod files;
+mod filters;
 mod helper;
 mod host;
 mod service;
 mod session;
 mod sys;
+mod tailscale;
 
 use crate::cli::Command;
 

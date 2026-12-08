@@ -1,6 +1,6 @@
 [package]
 name = "hive-desktop-net"
-description = "The net helper (protocol.md sections 5.3, 5.4, 6.9 step 5, 10.4, 10.7): hive-desktop-net.exe, the low-rights process that holds the UDP port, speaks WebRTC and keeps the desk link, and passes typed records to the supervisor."
+description = "The net helper (protocol.md sections 5.3, 5.4, 6.9 step 5, 10.4, 10.8): hive-desktop-net.exe, the low-rights process that holds the UDP port, speaks WebRTC and keeps the desk link, and passes typed records to the supervisor."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,7 @@ hive-desktop-rtc.workspace = true
 hive-desktop-desklink.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# Kernel and security calls only: nothing from user32.dll (protocol.md 10.7).
+# Kernel and security calls only: nothing from user32.dll (protocol.md 10.8).
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",

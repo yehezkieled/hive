@@ -9,6 +9,7 @@ reference behind it.
 | `Install-HiveAnywhere.ps1` | The one-sitting script. Run once as administrator. Idempotent; `-WhatIf` previews. |
 | `Register-HiveWsl.ps1` | The WSL keep-alive task. The installer calls it with `-LogonOnly`. Also usable alone (see `docs/fleet-up.md`). |
 | `HiveAdminHelper.ps1` | The narrow admin helper. Copied by the installer to `C:\Program Files\Hive\AdminHelper\`. |
+| `Probe-HiveDesktopTailnet.ps1` | Read-only probe for the desktop agent's Tailscale reading and packet filters ([protocol.md 10.7](../../docs/desktop/protocol.md#107-tailscale-and-the-packet-filters)). Run raised; changes nothing. |
 | `tests/` | PowerShell tests (no Pester) and the shared request cases. Run by `tests/test_windows_deploy.py` when `pwsh` is installed. |
 
 ## What the installer changes

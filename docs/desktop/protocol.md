@@ -703,8 +703,9 @@ probe of stage 0 answers it. The fallback is to open the Desktop tab in Safari.
 
 ### 6.9 The device check
 
-Done by the supervisor with Tailscale on Windows, read-only, through `tailscale.exe`
-found under Program Files (never through `PATH`), or Tailscale's local API.
+Done by the supervisor with Tailscale on Windows, read-only, through Tailscale's local
+API on tailscaled's named pipe; the supervisor starts no program for it
+([10.7](#107-tailscale-and-the-packet-filters)).
 
 **When arming:**
 
@@ -719,9 +720,9 @@ found under Program Files (never through `PATH`), or Tailscale's local API.
    this port in both directions only with addresses in the allowlist on the Tailscale
    interface, and allow its loopback link to the desk. The helper runs at low rights
    and cannot change the filters. With no filter installed, no packet reaches the port.
-   Remove the filters
-   when disarming. `[UNSURE]` Windows Filtering Platform filters set by the service,
-   per application, remote address and Tailscale interface.
+   Remove the filters when disarming. How, in
+   [10.7](#107-tailscale-and-the-packet-filters): Windows Filtering Platform filters set
+   by the service, per application, remote address and Tailscale interface.
 5. Give the allowlist to the net helper as a second layer. It **must** drop every
    datagram whose source address is not on it before parsing the message.
 
@@ -749,10 +750,10 @@ hint against its allowlist and Tailscale's answer. The helper's own source drop 
 second layer. What a program on the PC itself can and cannot do here is in
 [threat-model.md](threat-model.md#43-a-program-running-as-the-captain-in-wsl-or-in-windows).
 
-`[UNSURE]` about the exact fields in `tailscale status --json` on the Windows build;
-they were read from Tailscale's source (`ipnstate.PeerStatus`: `ID`, `UserID`, `Tags`,
-`TailscaleIPs`; `apitype.WhoIsResponse`: `Node.StableID`, `Node.User`, `Node.Tags`), not
-from the PC.
+The fields read are listed in [10.7](#107-tailscale-and-the-packet-filters). The CLI's
+`--json` output of Tailscale 1.104.5 on the PC has them; `[UNSURE]` that the local API
+returns the same shape over the pipe to a LocalSystem client, which the read-only probe
+and checkpoint 2 settle.
 
 ## 7. Sealing
 
@@ -1010,13 +1011,13 @@ out.
 
 The roles themselves (`service`, `session-helper`) are started by Windows and the
 supervisor, and refuse to run when started any other way; so does the net helper, which
-is its own program ([10.7](#107-the-net-helpers-rights)).
+is its own program ([10.8](#108-the-net-helpers-rights)).
 
 ### 10.3 Files
 
 | Path | Holds | Write | Read |
 |---|---|---|---|
-| `C:\Program Files\Hive\Desktop\` | The programs: `hive-desktop.exe` and `hive-desktop-net.exe` ([10.7](#107-the-net-helpers-rights)) | SYSTEM, administrators | Everyone, and `LOCAL SERVICE` read and execute |
+| `C:\Program Files\Hive\Desktop\` | The programs: `hive-desktop.exe` and `hive-desktop-net.exe` ([10.8](#108-the-net-helpers-rights)) | SYSTEM, administrators | Everyone, and `LOCAL SERVICE` read and execute |
 | `C:\ProgramData\HiveDesktop\config\` | Settings: origin, host name, UDP port, desk address, the captain's account SID (`owner_sid`), the tile commands and the app list | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\devices\` | Enrolled devices and passkey public keys; the `off` marker | SYSTEM, administrators | SYSTEM, administrators |
 | `C:\ProgramData\HiveDesktop\secret\` | The agent identity private key | SYSTEM | SYSTEM, administrators |
@@ -1203,7 +1204,86 @@ After a tile that starts something, the session helper places the new window in 
 focus region and changes the view to it when the capability bit says it can. The lock
 screen, the sign-in screen and admin prompts are always shown whole.
 
-### 10.7 The net helper's rights
+### 10.7 Tailscale and the packet filters
+
+Settles open points 6 and 12 for the first install; checkpoint 2 proves them. Everything
+here is the supervisor's, in the service process. The rules applied to Tailscale's answers
+are those of [6.9](#69-the-device-check); this is how the answers are read and how the
+filters are made.
+
+**Reading Tailscale.** The supervisor opens tailscaled's local API pipe,
+`\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled` (only administrators and
+LocalSystem can make a pipe under that prefix), with identification-only quality of
+service. Before it sends anything it asks Windows which process serves the pipe, and
+goes on only if that process runs as LocalSystem from
+`C:\Program Files\Tailscale\tailscaled.exe`. It sends one fixed request, with
+`Host: local-tailscaled.sock` and `Connection: close`, and reads until tailscaled closes
+the connection, at most 4 MiB, at most 5 s:
+
+| Request | Used for |
+|---|---|
+| `GET /localapi/v0/status` | Arming (steps 1 to 3), and read again before each 60 s recheck; the path of a session's device comes from the last one read (a sign-off sees the path at arming, a recheck the current one), so whois itself is one exchange |
+| `GET /localapi/v0/whois?addr=<a.b.c.d>` | Steps 6 and 7, at sign-off and every 60 s; the address is formatted by the supervisor from four bytes |
+
+The response must be a `200` whose body is complete by its `Content-Length` or its
+chunked framing; anything else is no answer. The JSON is read strictly for the fields
+below and any other field is ignored:
+
+| Answer | Field | Becomes |
+|---|---|---|
+| status | `BackendState` | Running and connected only when it is `Running` |
+| status | `Self` and each value of `Peer`: `ID`, `UserID`, `TailscaleIPs`, `DNSName` (else `HostName`), `Tags`, `CurAddr`, `PeerRelay`, `Relay` | Stable node id, user, the first IPv4 address, name, tagged when `Tags` is not empty, never shared in (the status does not say it: `ShareeNode` marks a node shared *to* this one's owner, not in from another tailnet, so it is ignored; a status peer is eligible only by its user, and whois's `Sharer` refuses a shared-in node), the path (direct when `CurAddr` is set, else peer relay, else relay, else unknown) |
+| status | `User[<id>].LoginName` | The owner shown at the console |
+| whois | `Node.StableID`, `Node.User`, `Node.Addresses`, `Node.Tags`, `Node.Sharer`, `Node.Name` | Stable node id, user, tagged, shared in when `Sharer` is not 0, name. The answer counts only if `Node.Addresses` holds the asked address as a `/32` and `UserProfile.ID` equals `Node.User` |
+| whois | `UserProfile.LoginName` | The owner |
+
+The PC's own node without an IPv4 address, or a user id that is not positive, is no
+answer; a peer without one is left out and can never be on the allowlist.
+
+**The filters.** All of them apply to the net helper's program only,
+`C:\Program Files\Hive\Desktop\hive-desktop-net.exe`, by its Windows Filtering Platform
+application id, and exist only while armed or enrolling:
+
+1. **The bounds.** The supervisor opens a WFP *dynamic* session and, in one transaction,
+   adds its own sublayer at the highest weight (65535) and these filters at the
+   application layer enforcement points:
+
+   | Layer | Action | Matches, besides the program |
+   |---|---|---|
+   | IPv4 inbound first packet | permit | UDP; local address the PC's tailnet address; local port the agent's; the interface that holds the tailnet address; remote address any one on the allowlist |
+   | IPv4 outbound first packet | permit | The same |
+   | IPv4 outbound first packet | permit | TCP; remote address and port the desk's, on loopback |
+   | IPv4 and IPv6, inbound, outbound and listen | **hard** block | Everything |
+
+   Within the sublayer a permit outweighs the block. The blocks clear their action
+   right, so no other sublayer's permit can override them; the permits do not, so they
+   never widen what any other filter blocks. The interface is found by the address it
+   holds, not by its name. A dynamic session's objects are deleted by Windows when the
+   session closes, which the supervisor does to remove them, and also when the service
+   process dies, so no filter outlives the process that vouches for it.
+2. **The admit.** Windows Firewall blocks unsolicited inbound packets by default, before
+   anything of the agent's can permit them. So, after the bounds are in place, the
+   supervisor adds one Windows Firewall rule through the firewall's COM interface,
+   `Hive Desktop net helper (armed)`: inbound, allow, UDP, the agent's port, remote
+   addresses the allowlist, all profiles, for the net helper's program. It widens
+   nothing the bounds forbid. It is removed before the bounds when disarming, and any
+   rule of that name is removed when the service starts (Windows restarts it on
+   failure), so a service that died while armed leaves nothing open for long. The net
+   helper must exit when its pipe to the supervisor closes, so it does not outlive the
+   bounds either `[UNSURE]` until the net helper is built. The
+   installer makes no firewall rule for the net helper; the uninstaller removes any rule
+   of that name.
+
+If any step fails, everything made so far is removed, no net helper is started and the
+arm faults with `port`.
+
+`[UNSURE]`, settled by the read-only probe
+(`deploy/windows/Probe-HiveDesktopTailnet.ps1`) and checkpoint 2: that tailscaled lets a
+LocalSystem client read `status` and `whois` over the pipe; that no other sublayer on the
+PC sits at weight 65535 with a hard permit for all programs; and that a Windows Firewall
+allow rule is what lets the first packet in on this build.
+
+### 10.8 The net helper's rights
 
 Settles open point 11 for the first install; checkpoint 2 proves it. The packet filters
 (open point 12) are keyed on this program: they apply to `hive-desktop-net.exe` only.
@@ -1399,13 +1479,13 @@ exchange, the identity signature and the sealing are unchanged. The rules for it
 | 3 | Which H.264 profiles and sizes iPad Safari decodes over WebRTC | Stage 0 iPad probe | Lower the top rung |
 | 4 | `tailscale serve` passes the websocket upgrade with the owner header (already open for the Terminal page, `docs/terminal.md`) | Checkpoint 1 | The set-up path needs another carrier; this document changes |
 | 5 | An unraised `sc.exe control` from WSL reaches the service with the rights the installer sets | Checkpoint 2 | Arm through a one-line request file, as the admin helper does |
-| 6 | The field names in Tailscale's status and `whois` output on the Windows build | Stage 0, the read-only Windows probes | Adjust [6.9](#69-the-device-check) |
+| 6 | The field names in Tailscale's status and `whois` output on the Windows build, as the local API gives them to a LocalSystem client. Proposed in [10.7](#107-tailscale-and-the-packet-filters); the CLI's output on the PC has them | The read-only probe, then checkpoint 2 | Adjust [10.7](#107-tailscale-and-the-packet-filters) |
 | 7 | Typing a Windows Hello PIN with injected scancodes works on the lock screen | Checkpoint 2 | Use the password box |
 | 8 | The low-rights account can bind the UDP port and reach `127.0.0.1:8480` | Checkpoint 2 | The supervisor's installer grants exactly that and no more |
 | 9 | Text typed as characters (`TEXT`) is accepted on the lock screen and admin prompts | Checkpoint 2 | The on-screen keyboard maps to scancodes for those screens |
 | 10 | The on-screen keyboard of iPadOS reports usable key names to a page | Stage 0 iPad probe | It sends `TEXT` only |
-| 11 | Which Windows mechanism gives the net helper its low rights and still lets it be started with inherited pipes. Proposed in [10.7](#107-the-net-helpers-rights): a cut-down `LOCAL SERVICE` token at Low integrity | The security lane reviews, checkpoint 2 proves | The net helper becomes its own Windows service and the pipes get names that only it and SYSTEM can open |
-| 12 | Whether service-set Windows Filtering Platform filters can bind the net-helper application and UDP port to the Tailscale interface and allowlisted remote addresses in both directions, with its loopback desk link | Checkpoint 2, forged-request script | Keep the port unreachable unless the filters are installed |
+| 11 | Which Windows mechanism gives the net helper its low rights and still lets it be started with inherited pipes. Proposed in [10.8](#108-the-net-helpers-rights): a cut-down `LOCAL SERVICE` token at Low integrity | The security lane reviews, checkpoint 2 proves | The net helper becomes its own Windows service and the pipes get names that only it and SYSTEM can open |
+| 12 | Whether service-set Windows Filtering Platform filters can bind the net-helper application and UDP port to the Tailscale interface and allowlisted remote addresses in both directions, with its loopback desk link. Proposed in [10.7](#107-tailscale-and-the-packet-filters): WFP bounds in a dynamic session plus a Windows Firewall admit while armed | Checkpoint 2, forged-request script | Keep the port unreachable unless the filters are installed |
 | 13 | Arming to a proved desk link takes well under the desk's 8 s wait | Checkpoint 2 | Raise the wait; the arm window is 120 s |
 | 14 | Whether the session helper or only the service may raise Ctrl+Alt+Del | Checkpoint 2 | The supervisor makes the call ([10.4](#104-pipes)) |
 | 15 | Whether the net-helper record `RX_BAD` (`0x8B`, [10.4](#104-pipes)) stays. It is security-relevant: it is a record from the untrusted helper that the supervisor acts on (it can end a session with reason 9, drop a connection, and cause a `REFUSE` and a `sign-off` audit line). It carries a connection number, a channel and a one-byte reason, and no network bytes. | The security lane's review ([section 14](#14-versions-and-changing-this-document)) | Remove the record; the helper drops such messages, and a `HELLO` of another version gets no `REFUSE 1` |

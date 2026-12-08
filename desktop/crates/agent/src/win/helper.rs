@@ -8,7 +8,7 @@
 //!
 //! The session helper runs with a copy of the service's own token, moved to the session
 //! that owns the screen. The net helper runs with a cut-down `LOCAL SERVICE` token at Low
-//! integrity, from its own program (section 10.7).
+//! integrity, from its own program (section 10.8).
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -408,7 +408,7 @@ pub fn start_role(
     })
 }
 
-/// The net helper's token (10.7): `LOCAL SERVICE` from a service logon, every privilege
+/// The net helper's token (10.8): `LOCAL SERVICE` from a service logon, every privilege
 /// removed, integrity lowered to Low. Each step that fails says which.
 fn net_token() -> Result<OwnedHandle, String> {
     let step = |what: &str| format!("{what}: {}", last_error());
@@ -491,7 +491,7 @@ fn net_token() -> Result<OwnedHandle, String> {
 }
 
 /// Starts the net helper, `hive-desktop-net.exe --media <video> <feedback>`, from the
-/// program's own folder with its low-rights token (10.7), in session 0 with no console and
+/// program's own folder with its low-rights token (10.8), in session 0 with no console and
 /// no desktop. Its standard error goes to `on_log` a line at a time. Records and its exit
 /// go to `on_frame` and `on_exit` as in [`start_role`]. A failure says which step failed
 /// and the Windows error, never more.

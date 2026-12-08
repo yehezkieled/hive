@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(p("session-helper --media 12 12"), Err(USAGE));
         assert_eq!(p("session-helper --media 0 12"), Err(USAGE));
         assert_eq!(p("session-helper --media 12"), Err(USAGE));
-        // The net helper is its own program (10.7).
+        // The net helper is its own program (10.8).
         assert_eq!(p("net-helper"), Err(USAGE));
     }
 

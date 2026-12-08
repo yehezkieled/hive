@@ -1,4 +1,4 @@
-//! `diag.log` (protocol.md 10.3, 10.7): one line per thing that failed, with the Windows
+//! `diag.log` (protocol.md 10.3, 10.8): one line per thing that failed, with the Windows
 //! error code, for the first runs on the PC. SYSTEM and administrators only. Never a key,
 //! a message's bytes or anything a client sent; the net helper's own lines are untrusted
 //! text and are cleaned and rate-held like every other source's ([`crate::diag`]).

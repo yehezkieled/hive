@@ -3,7 +3,7 @@
 //! One program, three roles: the `service` (the supervisor, LocalSystem in session 0), the
 //! `session-helper` (SYSTEM, in the session that owns the screen) and the raised console
 //! commands. The net helper is its own program, `hive-desktop-net.exe` (crate
-//! `hive-desktop-net`, section 10.7). The rules live in the
+//! `hive-desktop-net`, section 10.8). The rules live in the
 //! portable crates `hive-desktop-supervisor`, `hive-desktop-session`, `hive-desktop-pipe`
 //! and `hive-desktop-audit`; `src/win/` only carries them out on Windows.
 //!

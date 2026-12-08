@@ -1,6 +1,6 @@
 //! The Windows half: the checks that the helper was started the way the service starts
 //! it, and the media pipe's inherited handles. Kernel and security calls only; nothing here loads
-//! `user32.dll` (protocol.md 10.7).
+//! `user32.dll` (protocol.md 10.8).
 
 use std::ffi::c_void;
 use std::fs::File;
