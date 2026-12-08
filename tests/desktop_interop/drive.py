@@ -1,7 +1,8 @@
 """Drives the desk's Desktop page in Chrome against the Rust test agent, over the Chrome
 DevTools Protocol with trusted input: two taps, offer and answer through the desk, ICE to
 the ICE-lite agent, sign-off (a virtual-authenticator passkey, or DEV_ASSERT on a dev-none
-desk), the picture, a click and three keys, Extend (a fresh passkey touch) and Close.
+desk), the picture, a click and three keys, Extend (a fresh passkey touch), a 12 s network
+drop that comes back to the same session, and Close.
 
 Writes ``result.json`` and screenshots into the run folder and exits 0 only when every step
 passed.
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -111,6 +113,19 @@ async def until(c: CDP, pred: Any, timeout: float) -> tuple[dict, bool]:
         if loop.time() > end:
             return st, False
         await asyncio.sleep(0.25)
+
+
+def link(up: bool) -> None:
+    """Takes this namespace's link to the PC down or up, as a phone losing its network.
+    Taking it down drops its routes, so they are added again with it."""
+    if not up:
+        subprocess.run(["ip", "link", "set", "ipad0", "down"], check=True)
+        return
+    subprocess.run(["ip", "link", "set", "ipad0", "up"], check=True)
+    subprocess.run(["ip", "route", "replace", f"{PC}/32", "dev", "ipad0"], check=True)
+    subprocess.run(
+        ["ip", "route", "replace", "default", "dev", "ipad0", "src", "100.64.0.2"], check=True
+    )
 
 
 def agent_log() -> str:
@@ -251,10 +266,29 @@ async def main() -> int:
                 note=st["note"],
             )
 
+        # The network goes for 12 s (protocol.md 4.5): the page notices, comes back once it
+        # returns, and the agent carries the same session on (one passkey touch).
+        loop = asyncio.get_running_loop()
+        link(False)
+        t0 = loop.time()
+        st, lost = await until(c, lambda s: s["state"] == "Reconnecting", 30)
+        noticed = round(loop.time() - t0, 1)
+        await asyncio.sleep(max(0.0, 12 - (loop.time() - t0)))
+        link(True)
+        st, back = await until(c, lambda s: (s["w"] or 0) > 0 and s["bar"] == "live", 45)
+        await c.shot("05-came-back")
+        step(
+            "a 12 s drop comes back to the same session",
+            lost and back and "came_back=true" in agent_log(),
+            noticed_after_s=noticed,
+            live_after_s=round(loop.time() - t0, 1),
+            **st,
+        )
+
         await c.js("document.getElementById('dsk-close').click()")
         st, ok = await until(c, lambda s: s["bar"] != "live", 8)
         await asyncio.sleep(1)
-        await c.shot("05-closed")
+        await c.shot("06-closed")
         step("Close ends the session", ok and "end reason=1 word=closed" in agent_log(), **st)
         return finish(out, c)
 

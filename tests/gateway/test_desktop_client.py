@@ -83,6 +83,27 @@ def test_a_come_back_gives_up_after_50_seconds() -> None:
     }
 
 
+def test_a_short_disconnected_blip_is_left_to_mend() -> None:
+    """The browser says 'disconnected' for a moment on a weak link; that is not a drop."""
+    out = play("disconnected-blip")
+    assert out["after"] == {"gate": False, "note": "", "state": "Live", "sockets": 1}
+
+
+def test_a_connection_disconnected_for_4_seconds_comes_back_at_once() -> None:
+    """A lost network reads 'failed' only well after 'disconnected'; coming back starts 4 s
+    after 'disconnected' (4.5)."""
+    out = play("disconnected-drop")
+    assert out["back"]["state"] == "Live"
+
+
+def test_the_come_back_is_timed_from_the_drop_not_from_failed() -> None:
+    """The agent's 60 s run from the drop, so the page stops 50 s after it, not 50 s after
+    the browser calls the connection failed (4.5)."""
+    out = play("disconnected-past-the-budget")
+    assert out["failed"]["gate"] is True
+    assert "too long" in out["failed"]["note"]
+
+
 def test_close_while_coming_back_says_the_desktop_is_still_open_on_the_pc() -> None:
     """It said "Closed. Nothing was opened." though the session lives on until it locks."""
     out = play("close-while-coming-back")

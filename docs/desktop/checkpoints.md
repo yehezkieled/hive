@@ -125,6 +125,8 @@ Steps 1 to 3 are scripted, with a passkey from Chrome's virtual authenticator an
 the development profile: `uv run pytest -m integration tests/desktop_interop`. It builds the
 test agent, runs the desk, the agent and Chrome in network namespaces of their own with
 tailnet-range addresses, and reads the click and the keys back from the decoded picture.
+It also takes the browser's network away for 12 s and checks that the page comes back to
+the same session ([protocol.md, section 4.5](protocol.md#45-coming-back)).
 
 ### 1.2 The real desktop on home wifi
 
