@@ -1251,7 +1251,12 @@ What each row means and what to do about it: [machine.md](machine.md). Below the
 chain, one **Gone-dark alarm** line shows whether the outbound ping to a
 dead-man's-switch service is on and how its last tick went (never the address); the
 sender is `hive-gonedark.service`, set up with `scripts/gonedark-setup.sh`
-([gone-dark.md](gone-dark.md)).
+([gone-dark.md](gone-dark.md)). Below it, one **Desktop agent** line shows the remote
+desktop agent's state (not installed, stopped, ready, in use, off, a fault in plain
+words), read with an unraised `sc.exe query HiveDesktop` and its `status.json`; it is
+left out when the agent is not installed and the Desktop tab is off. The agent is
+installed, updated, checked and removed with `deploy/windows/HiveDesktop.ps1`
+([desktop/install.md](desktop/install.md)).
 
 **Sign-ins (`/signins`, ADR 0036).** In the menu, and linked from the Machine page. It shows the
 state of the Claude, GitHub and Tailscale sign-ins on the PC, and **Renew** for

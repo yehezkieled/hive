@@ -104,7 +104,7 @@ the net helper's packet filters (Windows Filtering Platform bounds plus a Window
 admit, only while armed), as protocol.md 10.7 describes; both are still unproven on the
 PC (`deploy/windows/Probe-HiveDesktopTailnet.ps1` is the read-only probe for them). The
 net helper runs as a cut-down `LOCAL SERVICE` at Low integrity (protocol.md 10.8), which
-only the PC can prove too. The passkey check is the auth lane's (`hive-desktop-auth`).
+only the PC can prove too; the installer makes no account for it. The passkey check is the auth lane's (`hive-desktop-auth`).
 What the agent does not do yet: it captures nothing (lane P), so a signed-off client gets
 no picture yet; and it sends no Ctrl+Alt+Del (open point 14).
 
@@ -112,6 +112,14 @@ What fails on the PC is written to `C:\ProgramData\HiveDesktop\diag.log` (SYSTEM
 administrators only): each step that failed with its Windows error, and the net
 helper's own lines, cut to printable text and rate-held. It holds no keys and no
 message bytes.
+
+### Installing it
+
+`deploy/windows/make-desktop-bundle.sh <folder> <origin>` builds the release program and
+puts it beside `deploy/windows/HiveDesktop.ps1`, the settings and their checksums. That
+script installs, updates, checks, turns off and removes the agent, raised at the PC
+([reference](../deploy/windows/README.md#the-desktop-agent-hivedesktopps1)); the captain's
+steps are [`docs/desktop/install.md`](../docs/desktop/install.md).
 
 ### Turning it off at the PC
 

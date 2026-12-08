@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Install, update, check, turn off or remove the Hive Desktop agent (hive-desktop.exe).
+  Install, update, check, turn off or remove the Hive Desktop agent (hive-desktop.exe and
+  its net helper, hive-desktop-net.exe).
 
 .DESCRIPTION
   One script for every sitting at the PC. Run it from PowerShell opened with
@@ -8,29 +9,33 @@
 
     install    Everything the agent needs: the program folder, the data folders
                and their access rules, the identity and pairing keys, the
-               settings (from desktop-settings.json), the Event Log source, the
-               HiveDesktop service and its permissions, and the one tailnet-only
-               firewall rule. Then it starts the service and checks the door.
-               Safe to run again: every step checks first and changes only what
-               differs. Keys that already exist are kept.
-    update     Stops the service, replaces hive-desktop.exe and this script,
+               settings (from desktop-settings.json), the Event Log source and
+               the HiveDesktop service and its permissions. It makes no firewall
+               rule: the service adds its own, for the net helper and the
+               enrolled devices only, while armed (protocol.md 10.8), and this
+               step removes any other rule for the agent's programs. Then it
+               starts the service and checks the door. Safe to run again: every
+               step checks first and changes only what differs. Keys that
+               already exist are kept.
+    update     Stops the service, replaces the two programs and this script,
                starts the service again. About a minute. Settings, keys and
                enrolled devices are kept.
-    verify     Prints the service, the firewall rule, the packet filters, the
+    verify     Prints the service, the firewall rules, the packet filters, the
                port and the access rules, then one line: the door is shut,
                tailnet-only or OPEN. Changes nothing. Exit code 0 only when the
                door is shut or tailnet-only and nothing is wrong.
     off        Break-glass: hive-desktop.exe off (ends any session, locks the PC,
                stores "off"), then stops the service, sets it to Disabled and
-               disables the firewall rule. "install" again, then
-               "hive-desktop.exe on" at the PC, undoes it.
-    uninstall  Stops and deletes the service, the firewall rules, the Event Log
-               source, the program folder and the data folder (keys, enrolled
-               devices, audit log). Leaves nothing behind.
+               removes the service's armed firewall rule if one was left.
+               "install" again, then "hive-desktop.exe on" at the PC, undoes it.
+    uninstall  Stops and deletes the service, the firewall rules for the agent's
+               programs, the Event Log source, the program folder and the data
+               folder (keys, enrolled devices, logs). Leaves nothing behind.
 
-  Nothing here downloads anything. The program comes from the folder this
-  script is in (or -Binary); its SHA-256 is checked against SHA256SUMS when that
-  file is beside it. The steps for each sitting are in docs/desktop/install.md;
+  Nothing here downloads anything. The programs come from the folder this
+  script is in (or -Binary, with hive-desktop-net.exe beside it); their SHA-256
+  is checked against SHA256SUMS when that file is beside them. The steps for
+  each sitting are in docs/desktop/install.md;
   the contract is docs/desktop/protocol.md section 10.
 
 .EXAMPLE
@@ -45,7 +50,8 @@ param(
   [string]$Action = 'verify',
   # The settings to install. Default: desktop-settings.json beside this script.
   [string]$Settings = '',
-  # The program to install. Default: hive-desktop.exe beside this script.
+  # The program to install. Default: hive-desktop.exe beside this script. The net
+  # helper, hive-desktop-net.exe, is taken from the same folder.
   [string]$Binary = '',
   # The captain's Windows account (name or SID): the one account besides SYSTEM
   # and administrators that may read the audit log and the pairing key, and send
@@ -69,6 +75,7 @@ function Get-HiveDesktopLayout {
     EventSource  = 'HiveDesktop'
     ProgramDir   = $program
     Exe          = Join-Path $program 'hive-desktop.exe'
+    NetExe       = Join-Path $program 'hive-desktop-net.exe'
     Script       = Join-Path $program 'HiveDesktop.ps1'
     DataDir      = $data
     Settings     = Join-Path $data 'config\settings.json'
@@ -78,8 +85,10 @@ function Get-HiveDesktopLayout {
     Status       = Join-Path $data 'public\status.json'
     OffMarker    = Join-Path $data 'devices\off'
     AuditLog     = Join-Path $data 'audit.log'
-    RuleName     = 'HiveDesktop-UDP-In'
-    RuleDisplay  = 'Hive Desktop (tailnet only)'
+    DiagLog      = Join-Path $data 'diag.log'
+    # The one firewall rule there may be: the service's own, made while armed and removed
+    # when it disarms or starts (protocol.md 10.8). The installer makes none.
+    ArmedRule    = 'Hive Desktop net helper (armed)'
     RuleGroup    = 'Hive Desktop'
     Tailnet      = '100.64.0.0/10'
   }
@@ -121,8 +130,9 @@ function Get-HiveDesktopFolderSddl([string]$OwnerSid) {
 }
 
 function Get-HiveProgramSddl {
-  # The program folder: written by SYSTEM and administrators, read and run by everyone.
-  'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;WD)'
+  # The program folder: written by SYSTEM and administrators, read and run by everyone,
+  # and by name by LOCAL SERVICE, the net helper's account (protocol.md 10.3, 10.7).
+  'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;WD)(A;OICI;0x1200a9;;;LS)'
 }
 
 function Get-HiveDesktopServiceSddl([string]$OwnerSid) {
@@ -316,7 +326,8 @@ function Test-HiveTailnetAddress([string]$Address) {
 
 function Get-HiveDoorVerdict($Endpoints, [bool]$RuleScoped, [string]$State) {
   # The door from what is listening on the agent's UDP port: shut (nothing), tailnet-only
-  # (only on tailnet addresses, behind a rule scoped to the tailnet) or open (anything
+  # (only on tailnet addresses, while the agent is armed, enrolling or live, and every
+  # inbound allow for its programs is scoped to tailnet addresses) or open (anything
   # else). $Endpoints: objects with LocalAddress.
   $list = @($Endpoints | Where-Object { $null -ne $_ })
   if ($list.Count -eq 0) { return 'shut' }
@@ -328,21 +339,33 @@ function Get-HiveDoorVerdict($Endpoints, [bool]$RuleScoped, [string]$State) {
   return 'tailnet-only'
 }
 
-function Get-HiveRuleProblems($Rule, [string]$Exe, [int]$Port, [string]$Tailnet) {
-  # $Rule: Direction, Action, Enabled, Protocol, LocalPort, RemoteAddress, LocalAddress,
-  # Program, Profile, as plain strings or string arrays.
+function Test-HiveTailnetRemote([string]$Entry) {
+  # One remote-address entry of a firewall rule, as Windows prints it, inside the tailnet:
+  # a single address (bare, /32 or /255.255.255.255) or the tailnet range itself.
+  if ($Entry -in @('100.64.0.0/10', '100.64.0.0/255.192.0.0')) { return $true }
+  $ip = $Entry -replace '/(32|255\.255\.255\.255)$', ''
+  return (Test-HiveTailnetAddress $ip)
+}
+
+function Get-HiveArmedRuleProblems($Rule, [string]$NetExe, [int]$Port) {
+  # The service's armed rule (protocol.md 10.8 "the admit") against what it must be:
+  # inbound allow, UDP on the agent's port, for the net helper only, every profile, and
+  # remote addresses the enrolled devices' tailnet addresses. $Rule: Direction, Action,
+  # Enabled, Protocol, LocalPort, RemoteAddress, Program, Profile, as plain strings or
+  # string arrays.
   $problems = @()
-  if ($null -eq $Rule) { return @('the firewall rule is missing') }
   $want = [ordered]@{
     Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'UDP'
-    LocalPort = [string]$Port; RemoteAddress = $Tailnet; LocalAddress = $Tailnet; Program = $Exe; Profile = 'Any'
+    LocalPort = [string]$Port; Program = $NetExe; Profile = 'Any'
   }
   foreach ($k in $want.Keys) {
     $have = (@($Rule.$k) | ForEach-Object { [string]$_ }) -join ','
-    $norm = $have
-    if ($k -in @('RemoteAddress', 'LocalAddress')) { $norm = $have -replace '^100\.64\.0\.0/255\.192\.0\.0$', '100.64.0.0/10' }
-    if ($norm -ne $want[$k]) { $problems += "rule ${k} is '$have', not '$($want[$k])'" }
+    if ($have -ne $want[$k]) { $problems += "rule ${k} is '$have', not '$($want[$k])'" }
   }
+  $remote = @($Rule.RemoteAddress | ForEach-Object { [string]$_ } | Where-Object { $_ })
+  if ($remote.Count -eq 0) { $problems += 'rule RemoteAddress is empty' }
+  $wide = @($remote | Where-Object { -not (Test-HiveTailnetRemote $_) })
+  if ($wide.Count) { $problems += "rule RemoteAddress has '$($wide -join ',')', outside the tailnet" }
   return $problems
 }
 
@@ -470,6 +493,25 @@ function Get-HiveBinaryCheck([string]$Exe) {
   return [pscustomobject]@{ Hash = $hash; Version = $version }
 }
 
+function Get-HiveNetCheck([string]$NetExe) {
+  # The net helper's SHA-256, after checking SHA256SUMS when it is beside it; $null when
+  # the file is not there. It is never run here: it refuses an administrator's token.
+  if (-not (Test-Path -LiteralPath $NetExe -PathType Leaf)) { return $null }
+  $hash = (Get-FileHash -LiteralPath $NetExe -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sums = Join-Path (Split-Path -Parent $NetExe) 'SHA256SUMS'
+  if (Test-Path -LiteralPath $sums) {
+    $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+\*?hive-desktop-net\.exe$' } | Select-Object -First 1
+    if (-not $line) { throw "SHA256SUMS has no line for hive-desktop-net.exe" }
+    $want = ([regex]::Match($line, '^[0-9a-fA-F]{64}')).Value.ToLowerInvariant()
+    if ($want -ne $hash) { throw "hive-desktop-net.exe is not the one SHA256SUMS names ($hash)" }
+  }
+  return [pscustomobject]@{ Hash = $hash }
+}
+
+function Test-HiveSameFile([string]$From, [string]$To) {
+  (Test-Path -LiteralPath $To) -and (Get-FileHash -LiteralPath $From).Hash -eq (Get-FileHash -LiteralPath $To).Hash
+}
+
 function Get-HiveService([string]$Name) {
   Get-CimInstance Win32_Service -Filter "Name='$Name'" -ErrorAction SilentlyContinue
 }
@@ -492,13 +534,13 @@ function Stop-HiveService($L) {
     Stop-Service -Name $L.Service -Force -ErrorAction SilentlyContinue
     if (-not (Wait-HiveService $L.Service 'Stopped' 40)) { throw 'the service did not stop within 40 s' }
   }
-  $left = @(Get-Process -Name 'hive-desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $L.Exe })
+  $left = @(Get-Process -Name 'hive-desktop', 'hive-desktop-net' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $L.Exe -or $_.Path -ieq $L.NetExe) })
   foreach ($p in $left) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
   return 'changed'
 }
 
 function Copy-HiveFile([string]$From, [string]$To) {
-  if ((Test-Path -LiteralPath $To) -and (Get-FileHash -LiteralPath $From).Hash -eq (Get-FileHash -LiteralPath $To).Hash) { return $false }
+  if (Test-HiveSameFile $From $To) { return $false }
   for ($i = 0; ; $i++) {
     try { Copy-Item -LiteralPath $From -Destination $To -Force; return $true }
     catch { if ($i -ge 9) { throw } ; Start-Sleep -Seconds 1 }
@@ -512,9 +554,10 @@ function Read-HiveStatus($L) {
   } catch { return $null }
 }
 
-function Install-HiveProgram($L, [string]$Exe) {
+function Install-HiveProgram($L, [string]$Exe, [string]$NetExe) {
   $changed = Set-HiveFolder $L.ProgramDir (Get-HiveProgramSddl)
   if (Copy-HiveFile $Exe $L.Exe) { $changed = $true }
+  if ((Test-Path -LiteralPath $NetExe -PathType Leaf) -and (Copy-HiveFile $NetExe $L.NetExe)) { $changed = $true }
   if ($PSCommandPath -and $PSCommandPath -ne $L.Script) {
     if (Copy-HiveFile $PSCommandPath $L.Script) { $changed = $true }
   }
@@ -589,36 +632,34 @@ function Get-HiveRuleView($Rule) {
 }
 
 function Get-HiveProgramRules($L) {
-  # Every firewall rule that names the agent's program or sits in its group.
-  @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program -and $_.Program -ieq $L.Exe } | Get-NetFirewallRule -ErrorAction SilentlyContinue) +
-  @(Get-NetFirewallRule -Group "$($L.RuleGroup)*" -ErrorAction SilentlyContinue) |
+  # Every firewall rule that names one of the agent's programs, sits in its group or has
+  # the armed rule's name.
+  @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program -and ($_.Program -ieq $L.Exe -or $_.Program -ieq $L.NetExe) } | Get-NetFirewallRule -ErrorAction SilentlyContinue) +
+  @(Get-NetFirewallRule -Group "$($L.RuleGroup)*" -ErrorAction SilentlyContinue) +
+  @(Get-NetFirewallRule -DisplayName $L.ArmedRule -ErrorAction SilentlyContinue) |
     Where-Object { $null -ne $_ } | Sort-Object -Property Name -Unique
 }
 
-function Install-HiveFirewallRule($L, [int]$Port) {
+function Remove-HiveOtherRules($L) {
+  # The installer makes no rule (protocol.md 10.8). Any rule for the agent's programs but
+  # the service's armed one (such as one Windows made when asked to allow a program)
+  # could open the port wider: removed. The armed rule is the service's to remove.
   $done = @()
-  # A rule for this program that is not the installer's or the agent's own (such as one
-  # Windows made when asked to allow it) could open the port wider: remove it.
   foreach ($r in (Get-HiveProgramRules $L)) {
-    if ($r.Name -ne $L.RuleName -and -not ([string]$r.Group).StartsWith($L.RuleGroup)) {
+    if ($r.DisplayName -ne $L.ArmedRule) {
       Remove-NetFirewallRule -Name $r.Name
-      $done += "removed rule '$($r.DisplayName)'"
+      $done += "removed '$($r.DisplayName)'"
     }
   }
-  $rule = Get-NetFirewallRule -Name $L.RuleName -ErrorAction SilentlyContinue
-  if ($null -ne $rule -and (Get-HiveRuleProblems (Get-HiveRuleView $rule) $L.Exe $Port $L.Tailnet).Count) {
-    Remove-NetFirewallRule -Name $L.RuleName
-    $rule = $null
-  }
-  if ($null -eq $rule) {
-    New-NetFirewallRule -Name $L.RuleName -DisplayName $L.RuleDisplay -Group $L.RuleGroup `
-      -Description 'Hive Desktop: its UDP port, from and to Tailscale addresses only. Made by HiveDesktop.ps1.' `
-      -Direction Inbound -Action Allow -Protocol UDP -LocalPort $Port -Program $L.Exe `
-      -RemoteAddress $L.Tailnet -LocalAddress $L.Tailnet -Profile Any -EdgeTraversalPolicy Block -Enabled True | Out-Null
-    $done += 'rule set'
-  }
   if ($done.Count) { return @('changed', ($done -join ', ')) }
-  return 'unchanged'
+  return @('unchanged', 'no rule but the service''s own while armed')
+}
+
+function Remove-HiveArmedRules($L) {
+  $rules = @(Get-NetFirewallRule -DisplayName $L.ArmedRule -ErrorAction SilentlyContinue)
+  if ($rules.Count -eq 0) { return @('unchanged', 'none left') }
+  $rules | ForEach-Object { Remove-NetFirewallRule -Name $_.Name }
+  return @('changed', "removed $($rules.Count)")
 }
 
 function Start-HiveService($L) {
@@ -635,7 +676,7 @@ function Start-HiveService($L) {
   return @('ok', "running, state $($st.state), version $($st.version)")
 }
 
-function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$Owner) {
+function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe, [string]$Owner) {
   Assert-HiveRaised
   $L = Get-HiveDesktopLayout
   Write-Host 'Hive Desktop: install'
@@ -645,18 +686,21 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$Owner)
   $s = $raw | ConvertFrom-Json
   $problems = @(Get-HiveDesktopSettingsProblems $s)
   if ($problems.Count) { throw "$SettingsPath`: $($problems -join '; ')" }
-  $port = 48446
-  if ($s.PSObject.Properties['port']) { $port = [int]$s.port }
   $bin = Get-HiveBinaryCheck $Exe
   Write-HiveStep 'ok' 'program' "$($bin.Version), sha256 $($bin.Hash)"
+  $net = Get-HiveNetCheck $NetExe
+  if ($null -eq $net) { Write-HiveStep 'problem' 'net helper' "$NetExe is missing: the agent installs, but cannot open a session" }
+  else { Write-HiveStep 'ok' 'net helper' "hive-desktop-net.exe, sha256 $($net.Hash)" }
   $foreign = @(Get-HiveForeignOwners $L.DataDir)
   if ($foreign.Count) { throw "these are not owned by SYSTEM or administrators, so the data folder is not used: $($foreign -join '; '). Run 'uninstall', then 'install'." }
 
   $svc = Get-Service -Name $L.Service -ErrorAction SilentlyContinue
-  if ($null -ne $svc -and (Test-Path -LiteralPath $L.Exe) -and (Get-FileHash -LiteralPath $L.Exe).Hash.ToLowerInvariant() -ne $bin.Hash) {
-    Invoke-HiveStep 'stop the service to replace the program' { Stop-HiveService $L }
+  $differs = ((Test-Path -LiteralPath $L.Exe) -and -not (Test-HiveSameFile $Exe $L.Exe)) -or
+    ($null -ne $net -and (Test-Path -LiteralPath $L.NetExe) -and -not (Test-HiveSameFile $NetExe $L.NetExe))
+  if ($null -ne $svc -and $differs) {
+    Invoke-HiveStep 'stop the service to replace the programs' { Stop-HiveService $L }
   }
-  Invoke-HiveStep 'program folder' { Install-HiveProgram $L $Exe }
+  Invoke-HiveStep 'program folder' { Install-HiveProgram $L $Exe $NetExe }
   Invoke-HiveStep 'data folders' {
     $sddl = Get-HiveDesktopFolderSddl $ownerSid
     $changed = $false
@@ -685,13 +729,13 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$Owner)
     'changed'
   }
   Invoke-HiveStep 'service' { Install-HiveService $L $ownerSid }
-  Invoke-HiveStep 'firewall rule' { Install-HiveFirewallRule $L $port }
+  Invoke-HiveStep 'firewall' { Remove-HiveOtherRules $L }
   Invoke-HiveStep 'start the service' { Start-HiveService $L }
   Write-Host ''
   Invoke-HiveVerify | Out-Null
 }
 
-function Invoke-HiveUpdate([string]$Exe) {
+function Invoke-HiveUpdate([string]$Exe, [string]$NetExe) {
   Assert-HiveRaised
   $L = Get-HiveDesktopLayout
   Write-Host 'Hive Desktop: update'
@@ -701,13 +745,16 @@ function Invoke-HiveUpdate([string]$Exe) {
   if (Test-Path -LiteralPath $L.Exe) { $before = (& $L.Exe version 2>&1 | Out-String).Trim() }
   Write-HiveStep 'info' 'installed' $before
   Write-HiveStep 'ok' 'new program' "$($bin.Version), sha256 $($bin.Hash)"
-  $same = (Test-Path -LiteralPath $L.Exe) -and (Get-FileHash -LiteralPath $L.Exe).Hash.ToLowerInvariant() -eq $bin.Hash
+  $net = Get-HiveNetCheck $NetExe
+  if ($null -eq $net) { Write-HiveStep 'problem' 'net helper' "$NetExe is missing: the installed one is kept" }
+  else { Write-HiveStep 'ok' 'new net helper' "hive-desktop-net.exe, sha256 $($net.Hash)" }
+  $same = (Test-HiveSameFile $Exe $L.Exe) -and ($null -eq $net -or (Test-HiveSameFile $NetExe $L.NetExe))
   if ($same) {
-    Write-HiveStep 'unchanged' 'program' 'the installed program is already this one'
+    Write-HiveStep 'unchanged' 'programs' 'the installed programs are already these'
     if ($PSCommandPath -and $PSCommandPath -ne $L.Script) { [void](Copy-HiveFile $PSCommandPath $L.Script) }
   } else {
     Invoke-HiveStep 'stop the service' { Stop-HiveService $L }
-    Invoke-HiveStep 'replace the program' { Install-HiveProgram $L $Exe }
+    Invoke-HiveStep 'replace the programs' { Install-HiveProgram $L $Exe $NetExe }
   }
   Invoke-HiveStep 'start the service' { Start-HiveService $L }
   Write-Host ''
@@ -729,12 +776,9 @@ function Invoke-HiveOff {
     [void](Stop-HiveService $L)
     'changed'
   }
-  Invoke-HiveStep 'firewall rule disabled' {
-    $r = Get-NetFirewallRule -Name $L.RuleName -ErrorAction SilentlyContinue
-    if ($null -eq $r) { return @('skipped', 'no rule') }
-    Disable-NetFirewallRule -Name $L.RuleName
-    'changed'
-  }
+  # A service that stopped while armed leaves its rule until it next starts, which a
+  # disabled service never does.
+  Invoke-HiveStep 'armed firewall rule removed' { Remove-HiveArmedRules $L }
   Write-Host ''
   Write-Host "To undo: run 'install' again, then 'hive-desktop.exe on' in a raised console at this PC."
   Invoke-HiveVerify | Out-Null
@@ -753,8 +797,6 @@ function Invoke-HiveUninstall {
   }
   Invoke-HiveStep 'firewall rules' {
     $rules = @(Get-HiveProgramRules $L)
-    $own = Get-NetFirewallRule -Name $L.RuleName -ErrorAction SilentlyContinue
-    if ($own) { $rules += $own }
     if ($rules.Count -eq 0) { return 'unchanged' }
     $rules | Sort-Object -Property Name -Unique | ForEach-Object { Remove-NetFirewallRule -Name $_.Name }
     'changed'
@@ -784,7 +826,7 @@ function Invoke-HiveUninstall {
   if (Get-Service -Name $L.Service -ErrorAction SilentlyContinue) { $left += 'the service (Windows deletes it once nothing holds it open; restart if it stays)' }
   if (Test-Path -LiteralPath $L.ProgramDir) { $left += $L.ProgramDir }
   if (Test-Path -LiteralPath $L.DataDir) { $left += $L.DataDir }
-  if (@(Get-HiveProgramRules $L).Count -or (Get-NetFirewallRule -Name $L.RuleName -ErrorAction SilentlyContinue)) { $left += 'a firewall rule' }
+  if (@(Get-HiveProgramRules $L).Count) { $left += 'a firewall rule' }
   if ($left.Count) {
     Write-Host ("Left behind: " + ($left -join '; ')) -ForegroundColor Red
     $script:Failed++
@@ -862,35 +904,47 @@ function Invoke-HiveVerify {
     try { $sp = ([System.IO.File]::ReadAllText($L.Settings) | ConvertFrom-Json).port; if ($sp) { $port = [int]$sp } } catch { }
   }
 
-  # The firewall: the profiles, the installer's rule, and any other rule for the program.
-  $ruleScoped = $false
+  # The programs.
+  foreach ($f in @($L.Exe, $L.NetExe)) {
+    if (Test-Path -LiteralPath $f -PathType Leaf) {
+      $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
+      Write-HiveStep 'ok' 'program' "$f, sha256 $h"
+    } elseif ($null -ne $svc) { Write-HiveStep 'problem' 'program' "$f is missing" }
+  }
+
+  # The firewall: the profiles and every rule for the agent's programs. The installer makes
+  # none; the service makes one, for the net helper, only while armed (protocol.md 10.8).
+  $ruleScoped = $true
+  $armed = $state -in @('armed', 'enrol', 'live', 'ending')
   try {
     foreach ($p in @(Get-NetFirewallProfile -PolicyStore ActiveStore)) {
       $line = "$($p.Name): enabled $($p.Enabled), inbound by default $($p.DefaultInboundAction)"
-      if ([string]$p.Enabled -ne 'True') { Write-HiveStep 'problem' 'firewall profile' "$line (the rule does not limit anything while it is off)" }
+      if ([string]$p.Enabled -ne 'True') { Write-HiveStep 'problem' 'firewall profile' "$line (nothing is blocked while it is off)" }
       else { Write-HiveStep 'ok' 'firewall profile' $line }
     }
     $rules = @(Get-HiveProgramRules $L)
-    $own = Get-NetFirewallRule -Name $L.RuleName -ErrorAction SilentlyContinue
-    if ($null -eq $own) {
-      if ($null -ne $svc) { Write-HiveStep 'problem' 'firewall rule' "$($L.RuleName) is missing" } else { Write-HiveStep 'info' 'firewall rule' 'none' }
+    if ($rules.Count -eq 0) {
+      if ($armed) { Write-HiveStep 'problem' 'firewall rule' "none, while the agent is $state" }
+      else { Write-HiveStep 'ok' 'firewall rule' 'none (the service adds its own only while armed)' }
     }
     foreach ($r in $rules) {
       $v = Get-HiveRuleView $r
-      $line = "$($v.DisplayName): $($v.Direction) $($v.Action), enabled $($v.Enabled), $($v.Protocol) port $($v.LocalPort -join ','), remote $($v.RemoteAddress -join ','), local $($v.LocalAddress -join ','), profile $($v.Profile)"
-      if ($v.Name -eq $L.RuleName) {
-        $p = @(Get-HiveRuleProblems $v $L.Exe $port $L.Tailnet)
-        if ($v.Enabled -eq 'False' -and $p.Count -eq 1) { Write-HiveStep 'info' 'firewall rule' "$line (disabled: the door is shut)" }
-        elseif ($p.Count) { Write-HiveStep 'problem' 'firewall rule' ($line + '; ' + ($p -join '; ')) }
-        else { $ruleScoped = $true; Write-HiveStep 'ok' 'firewall rule' $line }
-      } elseif ($v.Direction -eq 'Inbound' -and $v.Action -eq 'Allow' -and $v.Enabled -eq 'True' -and (@($v.RemoteAddress | Where-Object { $_ -notin @('100.64.0.0/10', '100.64.0.0/255.192.0.0') }).Count)) {
-        Write-HiveStep 'problem' 'other firewall rule' "$line (wider than the tailnet)"
+      $line = "$($v.DisplayName): $($v.Direction) $($v.Action), enabled $($v.Enabled), $($v.Protocol) port $($v.LocalPort -join ','), remote $($v.RemoteAddress -join ','), program $($v.Program), profile $($v.Profile)"
+      $allows = $v.Direction -eq 'Inbound' -and $v.Action -eq 'Allow' -and $v.Enabled -eq 'True'
+      if ($v.DisplayName -eq $L.ArmedRule) {
+        $p = @(Get-HiveArmedRuleProblems $v $L.NetExe $port)
+        if ($p.Count) { $ruleScoped = $false; Write-HiveStep 'problem' 'firewall rule' ($line + '; ' + ($p -join '; ')) }
+        elseif (-not $armed) { Write-HiveStep 'problem' 'firewall rule' "$line (left while the agent is not armed; the service removes it when it starts, 'off' removes it too)" }
+        else { Write-HiveStep 'ok' 'firewall rule' $line }
+      } elseif ($allows -and @($v.RemoteAddress | Where-Object { -not (Test-HiveTailnetRemote ([string]$_)) }).Count) {
         $ruleScoped = $false
+        Write-HiveStep 'problem' 'other firewall rule' "$line (wider than the tailnet; 'install' removes it)"
       } else {
-        Write-HiveStep 'info' 'other firewall rule' $line
+        Write-HiveStep 'problem' 'other firewall rule' "$line (not the service's; 'install' removes it)"
       }
     }
   } catch {
+    $ruleScoped = $false
     Write-HiveStep 'skipped' 'firewall' "could not be read: $($_.Exception.Message)"
   }
 
@@ -903,7 +957,7 @@ function Invoke-HiveVerify {
       $names = @($x.SelectNodes('//filters/item') | Where-Object { $_.displayData.name -match 'Hive' -or $_.displayData.description -match 'Hive' } | ForEach-Object { $_.displayData.name })
       if ($names.Count -eq 0) { Write-HiveStep 'info' 'packet filters' 'none set (expected while the agent is not armed, in enrolment or live)' }
       else { Write-HiveStep 'info' 'packet filters' ("$($names.Count): " + (($names | Sort-Object -Unique) -join ', ')) }
-      if ($names.Count -eq 0 -and $state -in @('armed', 'enrol', 'live')) { Write-HiveStep 'problem' 'packet filters' "none, while the agent is $state" }
+      if ($names.Count -eq 0 -and $armed) { Write-HiveStep 'problem' 'packet filters' "none, while the agent is $state" }
     } catch {
       Write-HiveStep 'skipped' 'packet filters' "could not be listed: $($_.Exception.Message)"
     } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
@@ -917,13 +971,17 @@ function Invoke-HiveVerify {
     $endpoints = @(Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue)
     foreach ($e in $endpoints) {
       $proc = (Get-Process -Id $e.OwningProcess -ErrorAction SilentlyContinue).ProcessName
-      Write-HiveStep 'info' "UDP $port" "bound on $($e.LocalAddress) by $proc ($($e.OwningProcess))"
+      $line = "bound on $($e.LocalAddress) by $proc ($($e.OwningProcess))"
+      if ($proc -eq 'hive-desktop-net') { Write-HiveStep 'info' "UDP $port" $line }
+      else { Write-HiveStep 'problem' "UDP $port" "$line, not the net helper" }
     }
     if ($endpoints.Count -eq 0) { Write-HiveStep 'ok' "UDP $port" 'nothing bound' }
-    $agents = @(Get-Process -Name 'hive-desktop' -ErrorAction SilentlyContinue)
-    Write-HiveStep 'info' 'processes' "$($agents.Count) hive-desktop.exe"
+    $agents = @(Get-Process -Name 'hive-desktop', 'hive-desktop-net' -ErrorAction SilentlyContinue)
+    $nets = @($agents | Where-Object { $_.ProcessName -eq 'hive-desktop-net' })
+    Write-HiveStep 'info' 'processes' "$($agents.Count - $nets.Count) hive-desktop.exe, $($nets.Count) hive-desktop-net.exe"
+    if ($nets.Count -and -not $armed) { Write-HiveStep 'problem' 'processes' "a net helper runs while the agent is not armed ($state)" }
     $tcp = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $agents.Id -contains $_.OwningProcess })
-    if ($tcp.Count) { Write-HiveStep 'problem' 'TCP' ("hive-desktop.exe listens on " + (($tcp | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ', ')) }
+    if ($tcp.Count) { Write-HiveStep 'problem' 'TCP' ("the agent listens on " + (($tcp | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ', ')) }
   } catch {
     Write-HiveStep 'skipped' 'port' "could not be read: $($_.Exception.Message)"
   }
@@ -952,10 +1010,11 @@ function Invoke-HiveVerify {
       $checks = @(
         @($L.IdentityKey, 'read', $false), @((Join-Path $L.DataDir 'devices\devices.json'), 'read', $false),
         @($L.Settings, 'read', $false), @($L.PairingKey, 'read', $true), @($L.Status, 'read', $true),
-        @($L.AuditLog, 'read', $true), @($L.Exe, 'write', $false), @($L.ProgramDir, 'write', $false),
+        @($L.AuditLog, 'read', $true), @($L.Exe, 'write', $false), @($L.NetExe, 'write', $false), @($L.ProgramDir, 'write', $false),
         @($L.Settings, 'write', $false), @($L.AuditLog, 'write', $false), @($L.PairingKey, 'write', $false),
         @((Join-Path $L.DataDir 'public'), 'write', $false), @((Join-Path $L.DataDir 'devices'), 'write', $false)
       )
+      if (Test-Path -LiteralPath $L.DiagLog) { $checks += , @($L.DiagLog, 'read', $false) }
       foreach ($c in $checks) {
         $path, $verb, $allowed = $c
         if ($verb -eq 'read') { $can = Test-HiveCanRead $path } else { $can = Test-HiveCanWrite $path }
@@ -981,10 +1040,11 @@ if ($MyInvocation.InvocationName -ne '.') {
   $here = Split-Path -Parent $PSCommandPath
   if (-not $Settings) { $Settings = Join-Path $here 'desktop-settings.json' }
   if (-not $Binary) { $Binary = Join-Path $here 'hive-desktop.exe' }
+  $NetBinary = Join-Path (Split-Path -Parent $Binary) 'hive-desktop-net.exe'
   try {
     switch ($Action) {
-      'install' { Invoke-HiveInstall $Settings $Binary $Owner }
-      'update' { Invoke-HiveUpdate $Binary }
+      'install' { Invoke-HiveInstall $Settings $Binary $NetBinary $Owner }
+      'update' { Invoke-HiveUpdate $Binary $NetBinary }
       'verify' { [void](Invoke-HiveVerify) }
       'off' { Invoke-HiveOff }
       'uninstall' { Invoke-HiveUninstall }

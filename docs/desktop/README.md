@@ -24,11 +24,14 @@ that settles it.
 | [threat-model.md](threat-model.md) | What is protected, each attacker, requirements S1 to S26, the risk that stays, what a review should attack | Yes: the requirements |
 | [ladder.md](ladder.md) | The rungs, when to step down and up, repair, the simulator's profiles and bars | The rules, yes; every number is a starting point |
 | [checkpoints.md](checkpoints.md) | The script for each stage's checkpoint, and the captain's steps they need | Yes: a stage is done when its scripts pass |
+| [install.md](install.md) | The captain's steps: install, switch on, enrol the iPad, test from a hotspot, update, check the door, turn off, remove | No: it follows protocol.md 10 |
 | [vectors/v1.json](vectors/v1.json) | Test vectors for every byte-exact part of the protocol | Yes. Generated; do not edit by hand. |
 | `tests/desktop_protocol/reference.py` | A small Python reference of those parts, written to be compared with protocol.md section by section | It produces the vectors |
 
-The rules page for the finished feature (`docs/desktop.md`, like `docs/terminal.md`) and
-the installer's README are written with the code, by the lanes that build them.
+The rules page for the finished feature is [`docs/desktop.md`](../desktop.md). The
+captain's steps to install, enrol, test, update and remove the agent are in
+[install.md](install.md); the installer is
+[`deploy/windows/HiveDesktop.ps1`](../../deploy/windows/HiveDesktop.ps1).
 
 ## What to read
 
