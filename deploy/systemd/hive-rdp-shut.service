@@ -1,0 +1,20 @@
+[Unit]
+Description=Hive Remote Desktop door - shut it when its 30 minutes are up (python -m hive.gateway.rdp)
+# Deliberately independent of hive-gateway.service: it shuts the door when the desk has
+# died. It only ever runs the fixed shut command (tailscale serve --tcp=3390 off), and only
+# when the desk left a door record that is due; with no record it runs nothing at all.
+# Install it only together with HIVE_GATEWAY_RDP=on (docs/rdp.md).
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/apps/hive
+ExecStart=%h/apps/hive/.venv/bin/python -m hive.gateway.rdp
+TimeoutStartSec=30
+# The gateway's settings, so it reads the same data folder and Tailscale command: repeat
+# HIVE_GATEWAY_DATA_DIR and HIVE_TAILSCALE_BIN here when hive-gateway.service sets them.
+# HIVE_GATEWAY_RDP is not read: a door record is shut whether the switch is on or off.
+#
+# It runs every minute, so its start and finish lines stay out of the journal. What it
+# does (a door it shut, or one it could not shut) is logged at notice.
+SyslogLevel=notice
+LogLevelMax=notice

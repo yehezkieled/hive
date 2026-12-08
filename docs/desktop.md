@@ -12,6 +12,13 @@ sections 5 to 8); what it must be safe against is
 [desktop/threat-model.md](desktop/threat-model.md). This page is the rules of the finished
 desk side.
 
+**The backup.** If this tab does not work, Windows' own Remote Desktop in Microsoft's
+Windows App reaches the PC over the tailnet, set up at the PC
+([anywhere-sitting.md](anywhere-sitting.md#remote-desktop-from-the-ipad-the-trip-backup)).
+The tab always shows its card, with a link to the optional Remote Desktop door
+([rdp.md](rdp.md)), behind its own switch. A Remote Desktop session takes over the PC's
+screen; use one or the other.
+
 **Off by default.** With `HIVE_GATEWAY_DESKTOP` unset the tab says it is switched off,
 `POST /act/desktop` answers 404 and both websockets refuse. Turning it on adds no new
 door: the page sits behind the desk's own sign-in and tailnet serving.

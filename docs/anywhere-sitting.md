@@ -6,6 +6,9 @@ the iPad reaches the desk and firstmate with nobody at the PC.
 Time: about 30 minutes, plus a 15-minute test restart.
 Who: the PC's owner, signed in as themselves. Nobody else runs this.
 
+The same visit sets up the trip backup, Remote Desktop from the iPad: see
+[the last section](#remote-desktop-from-the-ipad-the-trip-backup).
+
 What the script does and why: [`deploy/windows/README.md`](../deploy/windows/README.md).
 
 ## Before you sit down (phone, 2 minutes)
@@ -150,3 +153,78 @@ Find the first row that fits. You need to go back to the PC for most of them.
 
 To undo everything the script did, see "Undo" in
 [`deploy/windows/README.md`](../deploy/windows/README.md#undo).
+
+## Remote Desktop from the iPad: the trip backup
+
+Windows' own Remote Desktop, shown in Microsoft's **Windows App** on the iPad,
+limited to your tailnet by a firewall rule. It is the backup for when Hive's own
+Desktop tab ([desktop.md](desktop.md)) does not work. It needs no Hive code and
+keeps working when WSL or the desk is down, and, once Tailscale runs unattended
+(part B), at the Windows sign-in screen after a restart too.
+
+Time: about 75 minutes, in one visit. Nothing here is done by Hive or by any
+agent: these steps are yours. If a step shows something else, stop there and
+note which number.
+
+This is an exposure you approved for the trip only (8 December 2026): Remote
+Desktop stays on and reachable over your tailnet for the whole trip, instead of
+staying shut until the desk opens it. Undo it when you are back (last item
+below).
+
+In the steps, `<pc>.<tailnet>.ts.net` is the PC's full Tailscale name (Tailscale
+app > the PC), and the user name is your Windows account's.
+
+### Before sitting down
+
+| # | Do | See |
+|---|---|---|
+| 1 | iPad: install **Windows App** (Microsoft) from the App Store. | Installed. |
+| 2 | Know your Windows account **password** (not the PIN): Remote Desktop asks for the password; the PIN keeps working at the PC. | You can sign in with it. |
+
+### A. Remote Desktop, Tailscale only (about 20 minutes)
+
+| # | Where | Do | See |
+|---|---|---|---|
+| 3 | PC | Settings > System > Remote Desktop > **On** > Confirm. Keep Network Level Authentication ticked. | Switch reads On. |
+| 4 | PC, PowerShell as administrator | `Disable-NetFirewallRule -DisplayGroup "Remote Desktop"` | No output. (Step 3 switched Windows' own three rules on; this shuts them again.) |
+| 5 | same window | `New-NetFirewallRule -DisplayName "Remote Desktop (tailnet only)" -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress 100.64.0.0/10 -Action Allow` | A rule summary. |
+| 6 | same window | The same line with `-Protocol UDP`. | A rule summary. |
+| 7 | same window | `Get-NetFirewallRule -DisplayGroup "Remote Desktop" \| ft DisplayName,Enabled` | Three rows, all `False`. |
+| 8 | same window | `Get-NetFirewallRule -DisplayName "Remote Desktop (tailnet only)" \| Get-NetFirewallAddressFilter` | RemoteAddress `100.64.0.0/10`. |
+| 9 | iPad | Windows App > **+** > **PC** > `<pc>.<tailnet>.ts.net` (no port) > Credentials "Ask when required" > connect with user name and password. | Your desktop; the PC's screen shows the lock screen. |
+| 10 | iPad | Open an administrator PowerShell (accept the Windows prompt) and WSL. Then **Disconnect**. Never Start > Sign out. | Back to the app. |
+| 11 | PC | Unlock with your PIN. | Your windows are still open. |
+| 12 | iPad on a phone hotspot (home Wi-Fi off) | Repeat step 9. | Works from outside. |
+
+### B. So it survives a restart (about 45 minutes)
+
+| # | Do |
+|---|---|
+| 13 | The "At the PC" steps above (sections 1 to 4), then the watched test restart (section 5). |
+| 14 | After the restart, connect with the Windows App again (step 9). |
+| 15 | Settings > Accounts > Other users: give the second administrator account a password, or remove it. |
+| 16 | Settings > Windows Update > **Pause updates** past your return date (35 days at most). |
+
+### Know this
+
+- Who can reach the sign-in on port 3389 for the trip: every device on your
+  Tailscale network, and a device you share the PC with in Tailscale unless a
+  Tailscale access rule limits the share. The password protects it. Nothing on
+  the home Wi-Fi or the internet reaches it.
+- 10 wrong passwords lock the account for 10 minutes.
+- Signing out or shutting down from inside the session ends WSL and the desk:
+  always **Disconnect**.
+- A Remote Desktop session takes over the PC's screen; Hive's own Desktop tab
+  then sees the sign-in screen. Use one at a time.
+- iPad lost: from the phone, remove it in the Tailscale admin console
+  (Machines). Remote Desktop still needs the password.
+- Undo, when you are back: delete the two "tailnet only" rules
+  (`Remove-NetFirewallRule -DisplayName "Remote Desktop (tailnet only)"`) and
+  switch Remote Desktop off (Settings > System > Remote Desktop > Off). The
+  Machine page then reads Remote Desktop **Off**.
+
+The desk's Machine page shows Remote Desktop's state: **On for the trip, tailnet
+only** after these steps, **Off** after the undo, and a warning when Windows' own
+firewall rules are on or a rule lets in more than the tailnet. The Desktop tab has an optional extra, the **Remote Desktop door**,
+off by default ([rdp.md](rdp.md)); it changes nothing in these steps and is not
+needed for them.

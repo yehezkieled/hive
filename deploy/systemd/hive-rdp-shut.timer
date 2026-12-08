@@ -1,0 +1,10 @@
+[Unit]
+Description=Shut the Hive Remote Desktop door when its time is up (every minute; also when the desk has died)
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+Unit=hive-rdp-shut.service
+
+[Install]
+WantedBy=timers.target

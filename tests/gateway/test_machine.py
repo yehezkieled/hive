@@ -42,7 +42,13 @@ LOGIN = "someone@example.test"
 AUTH_URL = "https://login.tailscale.example/a/PLANTEDauthPLANTED"
 
 BOOT_OUT = "2026-10-21T11:07:42.5005400Z\r\n"
-SESSION_OUT = '{"logonui":[1],"wu":false,"shell":[1],"cbs":false}\r\n'
+SESSION_OUT = '{"logonui":[1],"wu":false,"shell":[1],"cbs":false,"quser":true,"rdp":[]}\r\n'
+# Remote Desktop off and its three firewall rules off, as the PC answers before any change.
+RDP_OUT = (
+    '{"fw":[{"n":"RemoteDesktop-UserMode-In-TCP","on":false},'
+    '{"n":"RemoteDesktop-UserMode-In-UDP","on":false},'
+    '{"n":"RemoteDesktop-Shadow-In-TCP","on":false}],"deny":1,"rules":true}\r\n'
+)
 UPDATES_OUT = '{"on":"2026-10-13"}\r\n'
 CLAUDE_EXPIRY_MS = 1795240278775  # 2026-11-21T05:51:18Z
 
@@ -173,6 +179,7 @@ def rig(
         f"{hang}\n"
         'case "$*" in\n'
         f"  *LastBootUpTime*) echo boot >> '{calls}'; printf '%s' '{BOOT_OUT}' ;;\n"
+        f"  *fDenyTSConnections*) echo rdp >> '{calls}'; printf '%s' '{RDP_OUT}' ;;\n"
         f"  *LogonUI*) echo session >> '{calls}'; printf '%s' '{SESSION_OUT}' ;;\n"
         f"  *Get-HotFix*) echo updates >> '{calls}'; printf '%s' '{UPDATES_OUT}' ;;\n"
         "  *) exit 9 ;;\n"
@@ -267,6 +274,7 @@ def good(**changes: object) -> machine.Readings:
         firstmate=reading(machine.Firstmate("alive", 300.0, "on", False)),
         claude_expiry=reading(NOW + 60 * DAY),
         net=reading(machine.Net(True, "api.example.test", 40)),
+        remote_desktop=reading(machine.RemoteDesktop(False, ())),
     )
     return replace(base, **{k: reading(v) for k, v in changes.items()})
 
@@ -303,7 +311,7 @@ def test_boot_time_garbage_is_unknown(out: str) -> None:
 @pytest.mark.parametrize(
     ("out", "want"),
     [
-        (SESSION_OUT, machine.Session("locked", False)),
+        (SESSION_OUT, machine.Session("locked", False, False)),
         ('{"logonui":[],"shell":[1],"cbs":false,"wu":false}', machine.Session("signed-in", False)),
         # PowerShell prints a single id as a bare number
         ('{"logonui":1,"shell":1,"cbs":false,"wu":true}', machine.Session("locked", True)),
@@ -543,15 +551,16 @@ async def test_peek_never_waits_and_slow_facts_are_reused(tmp_path: Path) -> Non
     r.slow.unlink()
 
     first = await mon.fresh()
-    assert sorted(r.launched()) == ["boot", "session", "updates"]
-    assert mon.peek() is first and sorted(r.launched()) == ["boot", "session", "updates"]
+    assert sorted(r.launched()) == ["boot", "rdp", "session", "updates"]
+    assert mon.peek() is first and sorted(r.launched()) == ["boot", "rdp", "session", "updates"]
 
     clock.at += r.settings.machine_ttl_s + 1  # stale: the old readings answer, a round starts
     assert mon.peek() is first
     second = await mon.fresh()
     assert second.at == clock.at and second.session.at == clock.at
     assert second.boot is first.boot and second.updated_on is first.updated_on
-    assert sorted(r.launched()) == ["boot", "session", "session", "updates"]
+    # the session and Remote Desktop are read every round; the slow facts are reused
+    assert sorted(r.launched()) == ["boot", "rdp", "rdp", "session", "session", "updates"]
 
     clock.at += machine.SLOW_TTL_S + 1  # now the slow facts are read again too
     third = await mon.fresh()
@@ -1011,8 +1020,9 @@ def test_the_page_renders_with_every_probe_unknown(home: Path, tmp_path: Path) -
         )
 
         main = _main(_get_until(c, "Not checked yet"))
-    # all but the desk itself, plus three risks
-    assert main.count("ch ch--unknown") + main.count("risk risk--unknown") == 8 + 3
+    # all but the desk itself, plus the Remote Desktop row under the chain and three risks
+    assert main.count("ch ch--unknown") + main.count("risk risk--unknown") == 9 + 3
+    assert "<p class=sl>Remote Desktop</p>" in main
     assert main.count("ch ch--ok") == 1 and "Service state unknown" in main
     for why in (
         "PowerShell was not found",
@@ -1031,11 +1041,13 @@ def test_the_page_is_read_only_owner_only_and_live(home: Path, tmp_path: Path) -
     routes = [
         r for r in app.routes if "machine" in getattr(r, "path", "") and hasattr(r, "methods")
     ]
-    # nothing writes: Machine and its Terminal and Desktop tabs are all GET-only pages (the
-    # Desktop tab's websockets are tested in test_desktop.py)
+    # nothing writes: Machine, its Terminal and Desktop tabs and the Desktop tab's Remote
+    # Desktop door are all GET-only pages (the Desktop tab's websockets are tested in
+    # test_desktop.py, the door's action in test_rdp.py)
     assert sorted((r.path, tuple(r.methods)) for r in routes) == [
         ("/machine", ("GET",)),
         ("/machine/desktop", ("GET",)),
+        ("/machine/desktop/rdp", ("GET",)),
         ("/machine/terminal", ("GET",)),
     ]
     with _client(app) as c:
@@ -1069,7 +1081,9 @@ async def test_the_page_shows_states_as_words_and_dates_in_full(tmp_path: Path) 
     with listening() as port:
         view = view_of(await monitor_for(rig(tmp_path, net=("127.0.0.1", port))).fresh())
     main = _main(pages.render_machine(view, _ctx()))
-    assert main.count("<li class='ch ch--") + main.count("<li class='risk risk--") == 9 + 4
+    # the nine links of the chain, the Remote Desktop row under it, and four risks
+    assert main.count("<li class='ch ch--") + main.count("<li class='risk risk--") == 10 + 4
+    assert "<b>Remote Desktop</b> · Off</p>" in main  # read, and off: nothing answers there
     assert "<span class='sc sc--warn'><i></i>Warning</span>" in main  # a word, not colour alone
     assert "<li><span class='sc sc--warn'><i></i>1 Warning</span></li>" in main
     assert "<li><span class='sc sc--ok'><i></i>8 OK</span></li>" in main
@@ -1158,6 +1172,9 @@ def _busy_view() -> machine.MachineView:
         firstmate=machine.Firstmate("down", 7200.0, "off (config unusable)", True),
         claude_expiry=NOW + 2 * DAY,
         net=machine.Net(False, "api.anthropic.com", why="No answer in time"),
+        remote_desktop=machine.RemoteDesktop(
+            True, ("RemoteDesktop-UserMode-In-TCP", "RemoteDesktop-UserMode-In-UDP")
+        ),
     )
     return view_of(readings)
 

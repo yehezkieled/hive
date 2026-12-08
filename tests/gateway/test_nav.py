@@ -34,6 +34,7 @@ MENU_PAGES = {
     "/run": "/run",
     "/machine/terminal": "/machine",  # Terminal and Desktop are tabs of Machine
     "/machine/desktop": "/machine",
+    "/machine/desktop/rdp": "/machine",  # the Desktop tab's Remote Desktop door
     "/signins": "/signins",
     "/links": "/links",
 }
@@ -223,6 +224,7 @@ ONE_SCREEN = (
     "/links",
     "/machine/terminal",
     "/machine/desktop",
+    "/machine/desktop/rdp",
     "/p/alpha",
 )
 

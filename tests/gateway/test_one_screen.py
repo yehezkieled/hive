@@ -111,6 +111,12 @@ def _links() -> str:
     return pages.render_links(listed, pages.Ctx("t"))
 
 
+def _rdp() -> str:
+    from tests.gateway import test_rdp as tr
+
+    return tr._page("connected")  # the longest heading, every check and twenty events
+
+
 def _project() -> str:
     from hive.gateway.desk import Crew, NeedsYou, Project, Row
     from hive.gateway.snapshot import Snapshot
@@ -142,6 +148,7 @@ PAGES: dict[str, Callable[[Path], str]] = {
     "signins": _signins,  # mid-flow: the sign-in steps above the three cards
     "links": lambda _: _links(),  # a full list under a skipped-lines notice
     "terminal": lambda _: pages.render_terminal(pages.Ctx("t"), True),  # the gate: no list
+    "rdp": lambda _: _rdp(),  # the Desktop tab's Remote Desktop door
     "project": lambda _: _project(),
     "watch": lambda _: _watch(),  # its output scrolls in its panel; empty here
 }

@@ -17,6 +17,7 @@ DEFAULT_DATA_DIR = "~/.local/state/hive-gateway"
 DEFAULT_PORT = 8480
 DEFAULT_ORIGIN = "https://desktop-lfme032.tailfb3900.ts.net:8446"
 DEFAULT_BOARD_URL = "https://desktop-lfme032.tailfb3900.ts.net:8445"
+DEFAULT_RDP_USER = "hezki"
 DEFAULT_TZ = "Australia/Sydney"
 DEFAULT_FLEET_UP = Path(__file__).resolve().parents[3] / "scripts" / "fleet-up.sh"
 # The Links page's shipped list, and where a PC keeps its own (docs/links.md).
@@ -127,6 +128,13 @@ class GatewaySettings:
     # Development only: the page signs off without a passkey (protocol.md section 13). A desk
     # on the live port refuses to start with it.
     desktop_dev: bool = False
+    # The Desktop tab's optional Remote Desktop door (docs/rdp.md): a tailnet-only ``tailscale
+    # serve`` forward to the PC's own Remote Desktop, opened for 30 minutes behind the
+    # step-up. Off unless switched on, independent of ``desktop``; while it is off the desk
+    # never runs a ``tailscale serve`` command for it.
+    rdp: bool = False
+    # The Windows user name the door's launch link carries; "" leaves it out.
+    rdp_user: str = ""
 
     # The Run page's Windows buttons: the admin helper's data folder (request file and audit
     # log) and schtasks.exe, which starts its task. Either None: no Windows buttons.
@@ -220,6 +228,8 @@ class GatewaySettings:
             ),
             desktop_dev=env.get("HIVE_GATEWAY_DESKTOP_AUTH", "").strip().lower() == "dev-none",
             links_own=_links_own(env.get("HIVE_GATEWAY_LINKS", "").strip()),
+            rdp=env.get("HIVE_GATEWAY_RDP", "").strip().lower() == "on",
+            rdp_user=env.get("HIVE_GATEWAY_RDP_USER", DEFAULT_RDP_USER).strip(),
         )
 
 

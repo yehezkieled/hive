@@ -1,7 +1,8 @@
 """The desk's read routes, in groups: the pages, and the live stream with its Web Push
 endpoints. ``create_app`` builds the services once and hands them to each group. The Run,
-Sign-ins and Terminal pages have their routes in ``runroutes.py``, ``signinroutes.py`` and
-``terminalroutes.py``."""
+Sign-ins, Terminal and Desktop pages and the Remote Desktop door have their routes in
+``runroutes.py``, ``signinroutes.py``, ``terminalroutes.py``, ``desktoproutes.py`` and
+``rdproutes.py``."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from hive.gateway import actions, fmconfig, links, machine, pages
+from hive.gateway import actions, fmconfig, links, machine, pages, rdp
 from hive.gateway.actions import ActionError, Tokens
 from hive.gateway.auth import forbidden
 from hive.gateway.chat import load_chat
@@ -56,6 +57,7 @@ class Services:
     push: PushService
     hub: LiveHub
     terminal: bool  # the Terminal page is switched on
+    door: rdp.DoorService | None = None  # the Remote Desktop door; None: switched off
 
     def make_ctx(
         self,
@@ -140,7 +142,15 @@ def add_page_routes(app: FastAPI, s: Services) -> None:
         """The chain that has to hold, read-only. Renders the cached readings at once; a
         stale cache starts a probe round behind this response, never in front of it."""
         snap = await s.provider.get()
-        view = machine.build_view(s.monitor.peek(), time.time(), s.monitor.started_at)
+        now = time.time()
+        # the door's end while it is still ahead; a door past its time is being shut
+        until = s.door.until if s.door is not None else None
+        view = machine.build_view(
+            s.monitor.peek(),
+            now,
+            s.monitor.started_at,
+            door_until=until if until is not None and until > now else None,
+        )
         return HTMLResponse(pages.render_machine(view, await s.ctx_for(snap, "/machine")))
 
     @app.get("/chat", response_class=HTMLResponse)

@@ -495,6 +495,39 @@ border-radius:2px 2px 0 0;background:var(--mark)}
 .risk .when{font-size:15px;font-weight:600;text-align:right;white-space:nowrap}
 .risk--urgent b,.risk--urgent .when{color:var(--down)}
 @container pn (max-width:300px){.risk{grid-template-columns:minmax(0,1fr) auto}.risk .sc{grid-column:1/3}.risk .d{grid-column:1/3}}
+/* the Remote Desktop door's page: the door, the checks around it and the last door events */
+.rdp{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr)}
+@media (min-width:641px) and (max-width:1179px){
+.rdp{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:fit-content(60%) minmax(0,1fr)}
+.rdp>[data-tp=events]{grid-column:2;grid-row:1/3}.rdp>[data-tp=door]{grid-column:1;grid-row:1}.rdp>[data-tp=checks]{grid-column:1;grid-row:2}}
+.rdp__now{padding:16px;border-radius:var(--r2);background:var(--surface)}
+.rdp__now--open,.rdp__now--connected{background:var(--run-t)}
+.rdp__now h3{margin:0;font:600 20px/1.25 var(--fd);letter-spacing:-.015em;overflow-wrap:anywhere}
+.rdp__now h3 time{white-space:nowrap}
+.rdp__now>p{margin:6px 0 0;font-size:15px;color:var(--muted);overflow-wrap:anywhere}
+.rdp__act{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;margin-top:14px}
+.rdp__act:empty{display:none}
+.rdp__act form{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0;min-width:0}
+.rdp__act form .act-warn,.rdp__act form .act-err{flex-basis:100%;margin:0}
+.rdp__act form .act-warn{order:-1;color:var(--ink)}
+.rdp__act a.btn{text-decoration:none}
+.rdp .banner code,.rdp__how code,.rdp__hint code,.rdpcard code{overflow-wrap:anywhere}
+.rdp__now>.rdp__hint{margin-top:12px;padding:10px 12px;border-radius:var(--r1);background:var(--card);color:var(--ink);font-size:14px}
+.rdp__hint[hidden]{display:none}
+.rdp__how{list-style:none;margin:14px 0 0;padding:0}
+.rdp__how li{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rdp__how li:last-child{border-bottom:0;padding-bottom:0}
+.rdp__how b{font-weight:600;font-size:15px}
+.rdp__how span{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.rdp .banner+.rdp__how{margin-top:14px}
+/* the Desktop tab's card for the backup, Windows' own Remote Desktop */
+.rdpcard{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 16px;
+border:1px solid var(--line2);border-radius:var(--r2);background:var(--card)}
+.rdpcard__h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.rdpcard h2{margin:0;font:600 16px/1.3 var(--ft)}
+.rdpcard p{margin:0;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.rdpcard a.btn{text-decoration:none}
+.rdpcard__door{font-size:14px;color:var(--muted)}
 /* the Run page: the Linux fixes, the Windows fixes and the last runs, side by side */
 .run{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media (min-width:641px) and (max-width:1179px){

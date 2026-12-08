@@ -8,6 +8,9 @@ work keeps going; the same request id asked again returns its result, or its fai
 The Machine page is held to the same second: its probes (PowerShell, Tailscale, systemctl)
 hang on the same switch, and the page answers from what it has instead of waiting for them.
 
+The Remote Desktop door asks the same fake Tailscale and systemctl (the probe), so an open is
+still going when its answer is due. No real ``tailscale serve`` command runs.
+
 Wake and Restart run a fake fleet-up script on the same switch. Firstmate shows as down, or,
 while ``session`` exists, as a session whose watcher is silent (what Restart is for); the fake
 killer only removes that file. No real session is read, started or signalled.
@@ -150,7 +153,15 @@ def _wake_service(settings: GatewaySettings, home: Path) -> WakeService:
 
 
 @pytest.fixture
-def client(home: Path) -> Iterator[TestClient]:
+def warm_desktop() -> bool:
+    """Whether the client visits the Desktop tab before the switch. That page's backup card
+    peeks at the Machine readings, which starts a probe round, so a test of the Machine page
+    with no reading yet turns this off."""
+    return True
+
+
+@pytest.fixture
+def client(home: Path, warm_desktop: bool) -> Iterator[TestClient]:
     settings = GatewaySettings(
         owner_login=OWNER,
         allowed_hosts=(HOST,),
@@ -169,6 +180,7 @@ def client(home: Path) -> Iterator[TestClient]:
         desktop=True,
         desktop_root=home / "desktop",
         desktop_sc=home / "sc",
+        rdp=True,  # the Remote Desktop door; its Tailscale and systemctl are the probe
     )
     app = create_app(settings, tokens=CSRF, wake=_wake_service(settings, home))
     before = _descendants()
@@ -177,8 +189,11 @@ def client(home: Path) -> Iterator[TestClient]:
         page = c.get("/", headers={k: v for k, v in GOOD.items() if k != "accept"})
         assert page.status_code == 200
         # the Desktop tab's page reads the agent's service state, as a visit before a tap does
-        page = c.get("/machine/desktop", headers={k: v for k, v in GOOD.items() if k != "accept"})
-        assert page.status_code == 200
+        if warm_desktop:
+            page = c.get(
+                "/machine/desktop", headers={k: v for k, v in GOOD.items() if k != "accept"}
+            )
+            assert page.status_code == 200
         (home / "slow").write_text("")  # from here on everything firstmate runs is slow
         yield c
         # A run left going is still a child process (with its own children). The test is over,
@@ -276,6 +291,8 @@ CASES: dict[str, Callable[[str], dict]] = {
         "tile": "6",
         "step": CSRF.step_up("desktop", f"open:6:0:{rid}"),
     },
+    # the door's first question (is the shut timer running?) hangs while the switch is on
+    "rdp": lambda rid: {"rid": rid, "do": "open", "step": CSRF.step_up("rdp", f"open:{rid}")},
     # firstmate is down and the fleet-up step hangs while the switch is on
     "wake": lambda rid: {"rid": rid, "step": CSRF.step_up("wake", f"firstmate:{rid}")},
     "restart": lambda rid: {"rid": rid, "step": CSRF.step_up("restart", f"firstmate:{rid}")},
@@ -397,6 +414,7 @@ def test_a_slow_start_is_pending_then_the_same_request_says_how_it_ended(
     assert "herdr server did not come up within 20s" in late.json()["message"]
 
 
+@pytest.mark.parametrize("warm_desktop", [False])  # the Desktop tab would take a reading
 def test_the_machine_page_answers_within_a_second_when_every_probe_is_slow(
     client: TestClient, home: Path
 ) -> None:

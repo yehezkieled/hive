@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -60,7 +61,8 @@ UNIT_PROPS = (
     "ExecMainExitTimestamp",
 )
 
-# Unelevated reads only: CIM and Get-HotFix queries, process names, two registry key tests.
+# Unelevated reads only: CIM and Get-HotFix queries, process names, registry reads and the
+# session list (``quser``).
 PS_BOOT = "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')"
 _CV = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion"
 PS_SESSION = (
@@ -68,9 +70,57 @@ PS_SESSION = (
     "@{logonui=@(Get-Process -Name LogonUI | ForEach-Object {$_.SessionId}); "
     "shell=@(Get-Process -Name explorer | ForEach-Object {$_.SessionId}); "
     f"cbs=(Test-Path '{_CV}\\Component Based Servicing\\RebootPending'); "
-    f"wu=(Test-Path '{_CV}\\WindowsUpdate\\Auto Update\\RebootRequired')}} "
+    f"wu=(Test-Path '{_CV}\\WindowsUpdate\\Auto Update\\RebootRequired'); "
+    # a session reached over Remote Desktop is named rdp-tcp#<n> in every display language
+    "quser=[bool](Get-Command quser.exe); "
+    "rdp=@(quser.exe 2>$null | Select-String -Pattern 'rdp-tcp#\\d+\\s+(\\d+)' "
+    "| ForEach-Object {[int]$_.Matches[0].Groups[1].Value})} "
     "| ConvertTo-Json -Compress"
 )
+# Whether Windows accepts Remote Desktop at all, and its three firewall rules (the "Remote
+# Desktop" group), read from the registry: the Get-NetFirewallRule cmdlet gives the same
+# answer but takes 1 to 2 s, too close to the time-out.
+_FW = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy"
+_FW_POLICY = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\FirewallRules"
+RDP_GROUP = "@FirewallAPI.dll,-28752"
+PS_RDP = (
+    "$ErrorActionPreference='SilentlyContinue'; "
+    "$t=Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' "
+    "-Name fDenyTSConnections; "
+    f"$r=Get-ItemProperty -LiteralPath '{_FW}\\FirewallRules'; "
+    f"$g=Get-ItemProperty -LiteralPath '{_FW_POLICY}'; "
+    "@{deny=$(if($t){[int]$t.fDenyTSConnections}); "
+    "rules=[bool]$r; "
+    "fw=@($r.PSObject.Properties | Where-Object {$_.Value -is [string] -and "
+    f"$_.Value -like '*EmbedCtxt={RDP_GROUP}*'}} "
+    "| ForEach-Object {@{n=$_.Name; on=($_.Value -like '*|Active=TRUE|*')}}); "
+    # every other inbound allow rule that is on, in the local store and the policy store, and
+    # that is not tied to another program, app package or service: Remote Desktop runs in
+    # svchost as the termservice service. A rule with no port, or a port list or range that
+    # may hold 3389, is kept with its protocol, local-port and remote-address fields; Python
+    # decides (rdp_rule_reaches).
+    "own=@(@($r,$g) | Where-Object {$_} | ForEach-Object {$_.PSObject.Properties} "
+    "| Where-Object {$_.Value -is [string] -and "
+    f"$_.Value -notlike '*EmbedCtxt={RDP_GROUP}*' -and $_.Value -like '*|Active=TRUE|*' -and "
+    "$_.Value -like '*|Dir=In|*' -and $_.Value -like '*|Action=Allow|*' -and "
+    "$_.Value -notmatch '[|]PFN=' -and "
+    "($_.Value -notmatch '[|]App=' -or $_.Value -match '[|]App=[^|]*svchost[.]exe[|]') -and "
+    "($_.Value -notmatch '[|]Svc=' -or $_.Value -match '[|]Svc=(termservice|[*])[|]') -and "
+    "($_.Value -notmatch '[|]LPort[0-9_]*=' -or $_.Value -match '[|]LPort[0-9_]*=[^|]*(3389|-)')} "
+    "| ForEach-Object {@{p=[regex]::Match($_.Value,'[|]Protocol=([^|]*)').Groups[1].Value; "
+    "lp=@([regex]::Matches($_.Value,'[|]LPort[0-9_]*=([^|]*)') "
+    "| ForEach-Object {$_.Groups[1].Value}); "
+    "ra=@([regex]::Matches($_.Value,'[|](RA[0-9A-Za-z]*=[^|]*)') "
+    "| ForEach-Object {$_.Groups[1].Value}); "
+    "la=@([regex]::Matches($_.Value,'[|](LA[0-9A-Za-z]*=[^|]*)') "
+    "| ForEach-Object {$_.Groups[1].Value})}})} "
+    "| ConvertTo-Json -Compress -Depth 4"
+)
+# The tailnet's addresses: Tailscale's IPv4 range and its own IPv6 prefix. A rule's address
+# field (RA4/RA6 remote, LA4/LA6 local) holds an address, a network (prefix or mask) or a
+# range; any other form (``LocalSubnet``, ``Internet``, ...) is more than the tailnet.
+TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
+TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 PS_UPDATES = (
     "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1 "
     "@{n='on';e={$_.InstalledOn.ToString('yyyy-MM-dd')}} | ConvertTo-Json -Compress"
@@ -130,8 +180,22 @@ class Reading[T]:
 
 @dataclass(frozen=True)
 class Session:
-    state: str  # "signed-in", "locked" or "nobody"
+    state: str  # "signed-in", "locked", "remote" or "nobody"
     restart_pending: bool | None  # None: the restart flags could not be read
+    remote: bool | None = None  # someone is connected over Remote Desktop; None: not read
+
+
+@dataclass(frozen=True)
+class RemoteDesktop:
+    """Windows' own Remote Desktop switch and the firewall rules in front of it."""
+
+    on: bool  # Windows accepts Remote Desktop connections
+    # Its own firewall rules that are switched on, by rule name; None: not read.
+    open_rules: tuple[str, ...] | None
+    # Other inbound allow rules on port 3389 that are on: limited to tailnet addresses (the
+    # trip backup's, docs/anywhere-sitting.md), and letting in more than the tailnet.
+    tailnet_rules: int = 0
+    wide_rules: int = 0
 
 
 @dataclass(frozen=True)
@@ -206,6 +270,7 @@ class Readings:
     claude_expiry: Reading[float]  # the Claude sign-in's expiry (epoch)
     net: Reading[Net]
     gonedark: Reading[Alarm] | None = None  # None: not set up to be read here
+    remote_desktop: Reading[RemoteDesktop] | None = None  # None: not read in this round
 
 
 # ---- parsers: text in, a typed reading or Unknown out; never raise -------------------------
@@ -265,11 +330,13 @@ def _session_ids(value: object) -> set[int] | None:
 
 
 def parse_session(out: str) -> Session | Unknown:
-    """Signed in, locked or nobody, plus whether Windows has a restart pending.
+    """Signed in, locked, remote or nobody, plus whether Windows has a restart pending.
 
     A session with the desktop shell (``explorer``) is signed in; it is locked while the
     lock screen's process (``LogonUI``) runs in that same session. Best effort: Windows
-    has no unelevated "is it locked" read.
+    has no unelevated "is it locked" read. A signed-in session that ``quser`` lists under
+    a Remote Desktop name is being used from another device: the PC's own screen shows
+    the lock screen then, which the lock test above cannot see.
     """
     data = _json(out)
     if not isinstance(data, dict) or "shell" not in data or "logonui" not in data:
@@ -277,10 +344,112 @@ def parse_session(out: str) -> Session | Unknown:
     shell, lock = _session_ids(data["shell"]), _session_ids(data["logonui"])
     if shell is None or lock is None:
         return Unknown(NOT_UNDERSTOOD)
-    state = "nobody" if not shell else "signed-in" if shell - lock else "locked"
+    over_rdp = _session_ids(data.get("rdp")) if data.get("quser") is True else None
+    remote = None if over_rdp is None else bool(over_rdp)
+    if not shell:
+        state = "nobody"
+    elif over_rdp and shell & over_rdp:
+        state = "remote"
+    else:
+        state = "signed-in" if shell - lock else "locked"
     flags = [f for f in (data.get("cbs"), data.get("wu")) if isinstance(f, bool)]
     pending = True if any(flags) else False if len(flags) == 2 else None
-    return Session(state, pending)
+    return Session(state, pending, remote)
+
+
+_RULE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+
+
+def parse_remote_desktop(out: str) -> RemoteDesktop | Unknown:
+    """Whether Windows accepts Remote Desktop (``fDenyTSConnections`` is 0) and which of
+    its firewall rules are on. A rule's name is shown only when it is a plain identifier."""
+    data = _json(out)
+    deny = data.get("deny") if isinstance(data, dict) else None
+    if isinstance(deny, bool) or deny not in (0, 1):
+        return Unknown(NOT_UNDERSTOOD)
+    found = data.get("fw")
+    rules = found if isinstance(found, list) else [found] if isinstance(found, dict) else []
+    open_rules: list[str] = []
+    for rule in rules:
+        name, on = (rule.get("n"), rule.get("on")) if isinstance(rule, dict) else (None, None)
+        if not isinstance(name, str) or not isinstance(on, bool):
+            return Unknown(NOT_UNDERSTOOD)
+        if on:
+            open_rules.append(name if _RULE_RE.fullmatch(name) else "a rule")
+    # no rule found is "not read", never "all off"
+    known = bool(rules) and data.get("rules") is True
+    own = data.get("own", [])
+    own = own if isinstance(own, list) else [own]
+    tailnet = wide = 0
+    for rule in own:
+        if not isinstance(rule, dict):
+            return Unknown(NOT_UNDERSTOOD)
+        ra, la, lp = _fields(rule.get("ra")), _fields(rule.get("la")), _fields(rule.get("lp"))
+        proto = rule.get("p", "")
+        if ra is None or la is None or lp is None or not isinstance(proto, str):
+            return Unknown(NOT_UNDERSTOOD)
+        if not rdp_rule_reaches(proto, lp):
+            continue
+        # only the tailnet: every remote address is the tailnet's, or the rule is for the PC's
+        # own tailnet address only (Tailscale's "Tailscale-In" rules), which only the tailnet
+        # can send to
+        if _tailnet_only(ra, "RA") or _tailnet_only(la, "LA"):
+            tailnet += 1
+        else:
+            wide += 1
+    return RemoteDesktop(deny == 0, tuple(open_rules) if known else None, tailnet, wide)
+
+
+def _fields(value: object) -> list[str] | None:
+    """A rule's repeated field as a list (PowerShell writes a list of one as a bare string);
+    absent is an empty list, anything else None."""
+    value = [] if value is None else [value] if isinstance(value, str) else value
+    if not isinstance(value, list) or not all(isinstance(f, str) for f in value):
+        return None
+    return value
+
+
+def rdp_rule_reaches(proto: str, ports: list[str]) -> bool:
+    """Whether an inbound allow rule lets traffic reach Remote Desktop's port 3389: any
+    protocol, TCP (6) or UDP (17), and no local port (every port), or a port list holding
+    3389 or a range around it. A named port set (``RPC``, ``IPHTTPS``, ...) is not 3389."""
+    if proto.strip() not in ("", "6", "17"):
+        return False
+    if not ports:
+        return True
+    for item in (p.strip() for spec in ports for p in spec.split(",")):
+        low, _, high = item.partition("-")
+        if low.isdigit() and (high or low).isdigit() and int(low) <= 3389 <= int(high or low):
+            return True
+    return False
+
+
+def _tailnet_only(fields: list[str], kind: str) -> bool:
+    """A rule's remote-address (``kind`` "RA") or local-address ("LA") fields hold only the
+    tailnet's addresses. No field at all is any address; a field in any other form counts as
+    more than the tailnet."""
+    if not fields:
+        return False
+    for f in fields:
+        name, _, value = f.partition("=")
+        net = TAILNET_V4 if name == f"{kind}4" else TAILNET_V6 if name == f"{kind}6" else None
+        if net is None or not _within(value, net):
+            return False
+    return True
+
+
+def _within(value: str, net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    """Whether every address in ``value`` (an address, a network or ``low-high``) is in
+    ``net``. Anything that is not an address of the same family is not."""
+    try:
+        low, sep, high = value.strip().partition("-")
+        if sep:
+            first, last = ipaddress.ip_address(low.strip()), ipaddress.ip_address(high.strip())
+            return first in net and last in net
+        found = ipaddress.ip_network(value.strip(), strict=False)
+        return found.version == net.version and found.subnet_of(net)  # type: ignore[arg-type]
+    except (ValueError, TypeError):
+        return False
 
 
 def parse_updates(out: str) -> date | Unknown:
@@ -395,7 +564,7 @@ def parse_claude_expiry(text: str) -> float | Unknown:
 
 
 async def run(argv: Sequence[str], timeout_s: float | None = None) -> str | Unknown:
-    """One read-only command's output, or why there is none. Killed when it overruns.
+    """One fixed command's output, or why there is none. Killed when it overruns.
 
     The command gets its own process group, and the whole group is killed: a helper it
     started must not outlive it holding the output pipe open.
@@ -575,6 +744,7 @@ class MachineMonitor:
         s, last = self._settings, self._last
         probes: dict[str, Awaitable[object]] = {
             "session": _powershell(s.powershell, PS_SESSION, parse_session),
+            "remote_desktop": _powershell(s.powershell, PS_RDP, parse_remote_desktop),
             "tailscale": _ask(
                 s.tailscale,
                 "Tailscale's command was not found",
@@ -680,6 +850,7 @@ class MachineView:
     checked_at: float | None  # the latest round; None: none yet
     note: str = ""  # why there are no live readings ("Not checked yet", "Checking")
     alarm: Row | None = None  # the gone-dark alarm's one line; None: not shown
+    remote_desktop: Row | None = None  # Windows' Remote Desktop; None: not shown
 
 
 CHAIN = (
@@ -753,6 +924,11 @@ def _power_row(r: Readings, now: float) -> Row:
 _SESSION = {
     "signed-in": (OK, "Signed in", "Desktop is unlocked"),
     "locked": (OK, "Locked", "Signed in, screen locked"),
+    "remote": (
+        OK,
+        "Remote session",
+        "Signed in and used over Remote Desktop; the PC's own screen shows the lock screen",
+    ),
     "nobody": (WARN, "Nobody signed in", "Sign in at the PC: its sign-in programs are not running"),
 }
 
@@ -926,6 +1102,63 @@ def alarm_row(reading: Reading[Alarm | Unknown] | None, now: float) -> Row | Non
     return Row(key, ALARM_LABEL, state, headline, detail or _sentence(a.last.reason), at, last)
 
 
+RDP_LABEL = "Remote Desktop"
+# the trip steps; named without "docs/", which would make a 20-character run that redact hides
+RDP_DOC = "anywhere-sitting.md"
+
+
+def remote_desktop_row(
+    reading: Reading[RemoteDesktop | Unknown] | None, door_until: float | None = None
+) -> Row | None:
+    """Windows' Remote Desktop switch and who its firewall lets in.
+
+    The trip backup (``docs/anywhere-sitting.md``) is Remote Desktop with Windows' own rules
+    off and one rule of the owner's that lets only tailnet addresses in: an exposure the
+    owner approved for the trip, to be undone after it, so the row says so rather than
+    reading as a plain healthy default. Windows' own rules on, or any rule that lets more
+    than the tailnet reach port 3389, is a warning.
+    ``door_until`` is when the Desktop tab's optional door shuts (``docs/rdp.md``), or None
+    while it is shut or switched off.
+    """
+    if reading is None:
+        return None
+    rd, key, at = reading.value, "remote-desktop", reading.at
+    if isinstance(rd, Unknown):
+        return Row(key, RDP_LABEL, UNKNOWN, "Unknown", _sentence(rd.why), at)
+    door = Moment("the door shuts", door_until) if door_until is not None else None
+    word = "On" if rd.on else "Off"
+    if rd.open_rules:
+        n = len(rd.open_rules)
+        rules = "1 of Windows' own rules is" if n == 1 else f"{n} of Windows' own rules are"
+        detail = f"{rules} on, so more than the tailnet reaches port 3389: see {RDP_DOC}, step 4"
+        return Row(key, RDP_LABEL, WARN, f"{word}, firewall open", detail, at, door)
+    if rd.wide_rules:
+        detail = f"A firewall rule lets more than the tailnet reach port 3389: see {RDP_DOC}"
+        return Row(key, RDP_LABEL, WARN, f"{word}, firewall open", detail, at, door)
+    if not rd.on:
+        detail = "Windows refuses Remote Desktop connections"
+        if door is not None:
+            return Row(key, RDP_LABEL, WARN, "Off, door open", detail, at, door)
+        return Row(key, RDP_LABEL, OK, "Off", detail, at)
+    if rd.open_rules is None:
+        detail = "Its firewall rules could not be read"
+        return Row(key, RDP_LABEL, WARN, "On, firewall unknown", detail, at, door)
+    if rd.tailnet_rules:
+        detail = (
+            "Every device on your tailnet reaches its sign-in, behind your Windows password. "
+            f"Undo it after the trip: {RDP_DOC}"
+        )
+        return Row(key, RDP_LABEL, OK, "On for the trip, tailnet only", detail, at, door)
+    if door is not None:
+        detail = "Reachable from your tailnet through the Desktop tab's door"
+        return Row(key, RDP_LABEL, OK, "On, door open", detail, at, door)
+    detail = (
+        "No firewall rule the desk reads lets a network in, so it is reached only through the "
+        f"Desktop tab's door; the trip backup adds a tailnet-only rule: {RDP_DOC}"
+    )
+    return Row(key, RDP_LABEL, OK, "On, firewall shut", detail, at)
+
+
 def patch_tuesday(year: int, month: int) -> datetime:
     """Microsoft's monthly update release: the second Tuesday, about 18:00 UTC."""
     first = date(year, month, 1)
@@ -995,9 +1228,16 @@ def _risks(r: Readings, now: float) -> tuple[Risk, ...]:
 
 
 def build_view(
-    readings: Readings | None, now: float, started_at: float, pid: int | None = None
+    readings: Readings | None,
+    now: float,
+    started_at: float,
+    pid: int | None = None,
+    door_until: float | None = None,
 ) -> MachineView:
-    """Rows and risks for the page. Missing or old readings show as unknown, never as ok."""
+    """Rows and risks for the page. Missing or old readings show as unknown, never as ok.
+
+    ``door_until``: when the Desktop tab's open door shuts (None: shut or switched off).
+    """
     if readings is None or now - readings.at > STALE_S:
         at = readings.at if readings is not None else None
         words = ("Checking", "Reading it again now") if at else ("Unknown", "Not checked yet")
@@ -1015,4 +1255,10 @@ def build_view(
         claude_row(r.claude_expiry, now),
         _internet_row(r),
     )
-    return MachineView(rows, _risks(r, now), r.at, alarm=alarm_row(r.gonedark, now))
+    return MachineView(
+        rows,
+        _risks(r, now),
+        r.at,
+        alarm=alarm_row(r.gonedark, now),
+        remote_desktop=remote_desktop_row(r.remote_desktop, door_until),
+    )
