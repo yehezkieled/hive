@@ -1023,7 +1023,7 @@ is its own program ([10.7](#107-the-net-helpers-rights)).
 | `C:\ProgramData\HiveDesktop\pairing\` | The pairing key | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account |
 | `C:\ProgramData\HiveDesktop\public\` | `status.json`, `identity.pub` | SYSTEM, administrators | Everyone |
 | `C:\ProgramData\HiveDesktop\audit.log` | The audit log | SYSTEM, administrators | SYSTEM, administrators, the captain's account; not the net-helper account or any other account |
-| `C:\ProgramData\HiveDesktop\diag.log` | The diagnostic log: what failed and the Windows error code, for the first runs | SYSTEM, administrators | SYSTEM, administrators |
+| `C:\ProgramData\HiveDesktop\diag.log` | The diagnostic log: what failed and the Windows error code, for the first runs; started again once it passes 1 MiB | SYSTEM, administrators | SYSTEM, administrators |
 
 The audit log is readable by the captain's account so the desk, which runs as him, can
 show its last lines; it never holds a keystroke, clipboard text or anything from the
@@ -1158,6 +1158,9 @@ between them:
 - `FEEDBACK` from the net helper is decoded and the supervisor writes its own copy, so the
   SYSTEM session helper never reads a byte the net helper wrote. A malformed one ends the
   relay from that net helper.
+- `FEEDBACK` is advisory and each record replaces the last, so a slow reader never stalls
+  the writer: the net helper writes it from a short queue of its own and drops a record
+  when the queue is full, and the session helper reads its end even before it uses it.
 - Either helper can restart without the other: a new one brings its own pipe, and a
   record for a helper that is gone is dropped.
 
