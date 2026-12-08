@@ -83,7 +83,12 @@ pub struct Session {
     next_keepalive: Option<Instant>,
     events: VecDeque<SessionEvent>,
     pending_keys: Option<ClientChannels>,
+    /// Sealed messages on other channels that arrived before `READY`, in order.
+    early: Vec<(Channel, Vec<u8>)>,
 }
+
+/// The most sealed messages held while `READY` is still on its way.
+const MOST_EARLY: usize = 64;
 
 impl Session {
     /// A client at `local` that pins the agent identity key `pinned` and runs on the page
@@ -112,6 +117,7 @@ impl Session {
             next_keepalive: None,
             events: VecDeque::new(),
             pending_keys: None,
+            early: Vec::new(),
         };
         Ok((session, offer))
     }
@@ -248,10 +254,23 @@ impl Session {
         match &mut self.state {
             State::Connecting if channel == Channel::Auth => self.on_signoff(&data),
             State::Challenged => {
-                // The first sealed message must be READY; a REFUSE may come in the clear.
+                // The first sealed message on the auth channel must be READY; a REFUSE may
+                // come in the clear.
                 if let Ok(FromAgent::Refuse(reason)) = FromAgent::decode(&data) {
                     self.state = State::Done;
                     return self.events.push_back(SessionEvent::Refused(reason));
+                }
+                // The channels are separate streams: a message the agent sent after READY on
+                // another channel can arrive first when READY was lost and is being resent.
+                // It is held, and opened once READY has proved the keys.
+                if channel != Channel::Auth {
+                    if self.early.len() >= MOST_EARLY {
+                        self.state = State::Done;
+                        return self
+                            .events
+                            .push_back(SessionEvent::Protocol("no READY".into()));
+                    }
+                    return self.early.push((channel, data));
                 }
                 let Some(mut channels) = self.pending_keys.take() else {
                     return;
@@ -261,10 +280,13 @@ impl Session {
                     .ok()
                     .and_then(|m| AuthS2c::decode(&m).ok())
                 {
-                    Some(AuthS2c::Ready(ready)) if channel == Channel::Auth => {
+                    Some(AuthS2c::Ready(ready)) => {
                         self.state = State::Live(Box::new(channels));
                         self.next_keepalive = Some(now + KEEPALIVE);
                         self.events.push_back(SessionEvent::Ready(ready));
+                        for (channel, data) in std::mem::take(&mut self.early) {
+                            self.on_data(now, channel, data);
+                        }
                     }
                     _ => {
                         self.state = State::Done;
@@ -312,7 +334,10 @@ impl Session {
                 ClientEvent::Connected | ClientEvent::ChannelOpen(_) => {}
             }
         }
-        if self.next_keepalive.is_some_and(|t| now >= t) && self.is_live() {
+        if !self.is_live() {
+            // An ended session sends nothing more, so it has nothing to be woken for.
+            self.next_keepalive = None;
+        } else if self.next_keepalive.is_some_and(|t| now >= t) {
             self.send_auth(&AuthC2s::Keepalive);
             self.next_keepalive = Some(now + KEEPALIVE);
         }
@@ -339,5 +364,125 @@ impl Endpoint for Session {
             .into_iter()
             .flatten()
             .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hive_desktop_seal::{AgentChannels, Key, SessionKeys};
+    use hive_desktop_wire::msg::Path;
+
+    fn keys() -> SessionKeys {
+        SessionKeys {
+            auth_c2s: Key::new([1; 32]),
+            auth_s2c: Key::new([2; 32]),
+            ctl_c2s: Key::new([3; 32]),
+            ctl_s2c: Key::new([4; 32]),
+            ptr_c2s: Key::new([5; 32]),
+        }
+    }
+
+    fn challenged(now: Instant) -> Session {
+        let (mut s, _) = Session::new(
+            now,
+            "100.64.0.2:50000".parse().unwrap(),
+            [4; 65],
+            "https://desk.example",
+            Intent::Open,
+            SignOff::Passkey(Box::new(|_, _| None)),
+        )
+        .unwrap();
+        s.state = State::Challenged;
+        s.pending_keys = Some(ClientChannels::new(keys()));
+        s
+    }
+
+    fn ready() -> AuthS2c {
+        AuthS2c::Ready(Ready {
+            session_id: [9; 16],
+            came_back: false,
+            now_ms: 1,
+            ends_ms: 2,
+            secure_until_ms: 3,
+            idle_s: 600,
+            silence_s: 60,
+            path: Path::Relay,
+            label: "iPad".into(),
+        })
+    }
+
+    /// `READY` and the messages after it travel on separate streams, so a message on
+    /// another channel can arrive first when `READY` was lost and resent: it is held, and
+    /// opened in order once `READY` arrives.
+    #[test]
+    fn a_message_before_ready_on_another_channel_waits_for_it() {
+        let now = Instant::now();
+        let mut s = challenged(now);
+        let mut agent = AgentChannels::new(keys());
+        let ready_frame = agent
+            .seal(Channel::Auth, &ready().encode().unwrap())
+            .unwrap();
+        let apps = CtlS2c::Apps(vec!["Terminal".into()]);
+        let first = agent.seal(Channel::Ctl, &apps.encode().unwrap()).unwrap();
+        let shapes = CtlS2c::CursorUse {
+            shape: 3,
+            visible: true,
+        };
+        let second = agent.seal(Channel::Ctl, &shapes.encode().unwrap()).unwrap();
+
+        s.on_data(now, Channel::Ctl, first);
+        s.on_data(now, Channel::Ctl, second);
+        assert!(s.events.is_empty(), "{:?}", s.events);
+        assert!(!s.is_live());
+        s.on_data(now, Channel::Auth, ready_frame);
+        assert!(s.is_live());
+        let events: Vec<SessionEvent> = s.events.drain(..).collect();
+        assert_eq!(
+            events,
+            vec![
+                SessionEvent::Ready(match ready() {
+                    AuthS2c::Ready(r) => r,
+                    _ => unreachable!(),
+                }),
+                SessionEvent::Ctl(apps),
+                SessionEvent::Ctl(shapes),
+            ]
+        );
+    }
+
+    /// A session that ended asks for no more wake-ups: a stale keepalive time would be
+    /// due forever, and a driver that wakes on it would never get past it.
+    #[test]
+    fn an_ended_session_wants_no_keepalive() {
+        let now = Instant::now();
+        let mut s = challenged(now);
+        let mut agent = AgentChannels::new(keys());
+        let frame = agent
+            .seal(Channel::Auth, &ready().encode().unwrap())
+            .unwrap();
+        s.on_data(now, Channel::Auth, frame);
+        assert_eq!(s.next_keepalive, Some(now + KEEPALIVE));
+        s.state = State::Done;
+        s.handle_timeout(now + KEEPALIVE * 2);
+        assert_eq!(s.next_keepalive, None);
+        assert!(s.poll_timeout().is_none_or(|t| t > now + KEEPALIVE * 2));
+    }
+
+    #[test]
+    fn a_session_that_never_sends_ready_is_given_up() {
+        let now = Instant::now();
+        let mut s = challenged(now);
+        let mut agent = AgentChannels::new(keys());
+        for _ in 0..=MOST_EARLY {
+            let frame = agent
+                .seal(Channel::Ctl, &CtlS2c::Apps(Vec::new()).encode().unwrap())
+                .unwrap();
+            s.on_data(now, Channel::Ctl, frame);
+        }
+        assert_eq!(
+            s.events.drain(..).collect::<Vec<_>>(),
+            vec![SessionEvent::Protocol("no READY".into())]
+        );
     }
 }
