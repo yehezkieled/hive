@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::null_mut;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -20,7 +20,8 @@ use hive_desktop_pipe::session::{Command, FromSession, ToSession};
 use hive_desktop_pipe::{CONTROL_FRAME_MAX, Deframer};
 use hive_desktop_session::{Desk, Launch, Next, Op, Platform, SessionHelper, TouchOp};
 use hive_desktop_wire::msg::{Button, Desktop, caps};
-use windows_sys::Win32::Foundation::{GENERIC_ALL, HANDLE, POINT};
+use windows_sys::Win32::Foundation::{GENERIC_ALL, GetHandleInformation, HANDLE, POINT};
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Power::{ES_DISPLAY_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSQueryUserToken};
@@ -66,12 +67,38 @@ enum In {
     Gone,
 }
 
+/// Reads and drops `FEEDBACK` from the inherited handle `feedback` until it closes. A
+/// value that is not a pipe this process holds is left alone.
+fn drain_feedback(feedback: u64) {
+    let handle = feedback as usize as HANDLE;
+    let mut flags = 0u32;
+    // SAFETY: both calls only ask about a handle value and fail safely on one this process
+    // does not hold.
+    let pipe = unsafe {
+        GetHandleInformation(handle, &mut flags) != 0 && GetFileType(handle) == FILE_TYPE_PIPE
+    };
+    if !pipe {
+        return;
+    }
+    // SAFETY: an open pipe handle of this process, inherited for this purpose alone and
+    // named on the command line by the supervisor; nothing else in the process takes it,
+    // and the File closes it once.
+    let mut from = unsafe { std::fs::File::from_raw_handle(handle) };
+    thread::spawn(move || {
+        let mut buffer = [0u8; 512];
+        while matches!(from.read(&mut buffer), Ok(n) if n > 0) {}
+    });
+}
+
 /// Runs the session helper until the supervisor ends it or goes away. `media` holds the
 /// inherited handles of its media pipe (protocol.md 10.4): `VIDEO` is written to the
-/// first, `FEEDBACK` read from the second. The picture (lane P) is not wired yet, so they
-/// stay open and unused.
+/// first, `FEEDBACK` read from the second. The picture (lane P) is not wired yet: the
+/// `VIDEO` end stays open and unused, and `FEEDBACK` is read and dropped so the
+/// supervisor's relay never waits on a full pipe.
 pub fn run(media: Option<(u64, u64)>) -> i32 {
-    let _ = media;
+    if let Some((_video, feedback)) = media {
+        drain_feedback(feedback);
+    }
     // 10.2: a role refuses to run when started any other way than by its starter.
     if !running_as_system() {
         eprintln!("hive-desktop: `session-helper` is started by the HiveDesktop service only");

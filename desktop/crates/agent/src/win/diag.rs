@@ -15,6 +15,8 @@ use crate::paths;
 
 struct Log {
     file: Option<File>,
+    /// The log's size as far as this process knows: its length at open plus what it wrote.
+    size: u64,
     rates: HashMap<&'static str, Rate>,
     started: Instant,
 }
@@ -34,6 +36,7 @@ pub fn line(source: &'static str, text: &str) {
     let log = LOG.get_or_init(|| {
         Mutex::new(Log {
             file: None,
+            size: 0,
             rates: HashMap::new(),
             started: Instant::now(),
         })
@@ -49,15 +52,28 @@ pub fn line(source: &'static str, text: &str) {
     };
     if log.file.is_none() {
         log.file = open();
+        log.size = log
+            .file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .map_or(0, |m| m.len());
     }
     let unix_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let written = log.file.as_mut().is_some_and(|f| {
-        writeln!(f, "{} {source}: {text}\r", hive_desktop_audit::utc(unix_s)).is_ok()
-    });
-    if !written {
+    let entry = format!("{} {source}: {text}\r\n", hive_desktop_audit::utc(unix_s));
+    let written = log
+        .file
+        .as_mut()
+        .is_some_and(|f| f.write_all(entry.as_bytes()).is_ok());
+    log.size += entry.len() as u64;
+    // A service that runs for weeks keeps its log near MAX_BYTES: past it, the log is
+    // started again with the next line.
+    if !written || log.size > MAX_BYTES {
         log.file = None;
+        if written {
+            let _ = std::fs::remove_file(paths::DIAG_LOG);
+        }
     }
 }
 

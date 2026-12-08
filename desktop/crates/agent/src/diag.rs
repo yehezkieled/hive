@@ -9,7 +9,7 @@
 pub const MAX_LINE: usize = 200;
 /// Lines one source may write in a minute.
 pub const PER_MINUTE: usize = 30;
-/// The size past which the log is started again at the next open.
+/// The size past which the log is started again.
 pub const MAX_BYTES: u64 = 1024 * 1024;
 
 /// `text` as it may be written: printable ASCII, anything else as `?`, at most

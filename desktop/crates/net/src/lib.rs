@@ -16,7 +16,7 @@
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -218,6 +218,24 @@ fn read_socket(socket: UdpSocket, events: Sender<Ev>, stop: Arc<AtomicBool>) {
     }
 }
 
+/// How many `FEEDBACK` records may wait for the pipe; more are dropped.
+const FEEDBACK_QUEUE: usize = 4;
+
+/// Writes `FEEDBACK` on a thread of its own, so a reader that stops reading never stalls
+/// the loop that carries the connection. The thread ends when the pipe fails or the
+/// sender is dropped.
+fn write_feedback(mut out: Box<dyn Write + Send>) -> SyncSender<Vec<u8>> {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(FEEDBACK_QUEUE);
+    thread::spawn(move || {
+        for bytes in rx {
+            if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
+                return;
+            }
+        }
+    });
+    tx
+}
+
 struct Running {
     agent: Agent,
     socket: UdpSocket,
@@ -246,12 +264,12 @@ pub fn run(
 
     let mut running: Option<Running> = None;
     let mut video_to: Option<u32> = None;
-    let mut feedback: Option<Box<dyn Write + Send>> = None;
+    let mut feedback: Option<SyncSender<Vec<u8>>> = None;
     if let Some(m) = media {
         let events_tx = events_tx.clone();
         let video = m.video;
         thread::spawn(move || read_media(video, events_tx));
-        feedback = Some(m.feedback);
+        feedback = Some(write_feedback(m.feedback));
     }
     let mut desk_up = false;
     let mut next_feedback = Instant::now();
@@ -514,11 +532,9 @@ pub fn run(
                     queued_ms: f.queue_ms,
                     keyframe: f.keyframe || keyframe_asked,
                 };
-                if out
-                    .write_all(&record.encode())
-                    .and_then(|()| out.flush())
-                    .is_err()
-                {
+                // A record that finds the queue full is dropped: the next one supersedes
+                // it, and the loop never waits on the pipe.
+                if let Err(TrySendError::Disconnected(_)) = out.try_send(record.encode()) {
                     log("the media pipe closed");
                     feedback = None;
                 }
@@ -527,4 +543,46 @@ pub fn run(
     };
     stop.store(true, Ordering::Relaxed);
     exit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pipe whose reader never reads: every write blocks until the test ends.
+    struct Stuck(Receiver<()>);
+
+    impl Write for Stuck {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            let _ = self.0.recv();
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_reader_that_never_reads_never_stalls_feedback() {
+        let (release, stuck) = mpsc::channel();
+        let tx = write_feedback(Box::new(Stuck(stuck)));
+        let started = Instant::now();
+        let mut full = 0;
+        for _ in 0..1000 {
+            match tx.try_send(vec![0; 16]) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => full += 1,
+                Err(TrySendError::Disconnected(_)) => panic!("the writer is gone too soon"),
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(full >= 1000 - FEEDBACK_QUEUE - 1, "{full}");
+        // Once the pipe fails, the sender hears so.
+        drop(release);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !matches!(tx.try_send(vec![0]), Err(TrySendError::Disconnected(_))) {
+            assert!(Instant::now() < until, "the writer did not end");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
