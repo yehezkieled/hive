@@ -20,7 +20,7 @@ if ($errors.Count -gt 0) { throw "parse errors in installer: $($errors | ForEach
 
 $wanted = @(
   'ConvertTo-WindowsArgument', 'Merge-IniLines', 'Get-HiveAccountSid',
-  'Get-TaskFingerprint',
+  'Get-TaskFingerprint', 'Test-HiveTaskMatches', 'Get-HiveTaskFolder',
   'New-HiveAutologonStartInfo', 'Test-HiveRegistryValueMatches',
   'Test-HiveTaskEnabled', 'Test-HiveAutologonConfigured'
 )
@@ -104,6 +104,84 @@ Assert-Equal $false ($fingerprint -ceq (Get-TaskFingerprint $task)) 'different t
 Assert-Equal $true (Test-HiveTaskEnabled $task) 'enabled scheduled task is eligible to match'
 $task.State = 'Disabled'
 Assert-Equal $false (Test-HiveTaskEnabled $task) 'disabled scheduled task does not match'
+
+# The lock task the captain registered by hand (Register-ScheduledTask -TaskPath '\Hive\'),
+# as Get-ScheduledTask reads it on the PC: System32 capitalised, the principal unqualified.
+$lockExpected = 'C:\Windows\system32\rundll32.exe|user32.dll,LockWorkStation|S-1-5-21-10-20-30-2001|Interactive|Limited|MSFT_TaskLogonTrigger|S-1-5-21-10-20-30-2001'
+$handLockTask = [pscustomobject]@{
+  Actions = @([pscustomobject]@{ Execute = 'C:\Windows\System32\rundll32.exe'; Arguments = 'user32.dll,LockWorkStation' })
+  Triggers = @([pscustomobject]@{ CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskLogonTrigger' }; UserId = 'PC\hezki' })
+  Principal = [pscustomobject]@{ UserId = 'hezki'; LogonType = 'Interactive'; RunLevel = 'Limited' }
+  State = 'Ready'
+}
+Assert-Equal $true (Test-HiveTaskMatches $handLockTask $lockExpected $testAccountResolver) 'lock task registered by hand under \Hive\ is unchanged'
+Assert-Equal $false (Test-HiveTaskMatches $null $lockExpected $testAccountResolver) 'missing lock task is registered'
+$handLockTask.State = 'Disabled'
+Assert-Equal $false (Test-HiveTaskMatches $handLockTask $lockExpected $testAccountResolver) 'disabled lock task is registered again'
+
+# The admin helper has no trigger: Get-ScheduledTask gives $null Triggers.
+$helperTask = [pscustomobject]@{
+  Actions = @([pscustomobject]@{ Execute = 'helper.exe'; Arguments = '-File x' })
+  Triggers = $null
+  Principal = [pscustomobject]@{ UserId = 'SYSTEM'; LogonType = 'ServiceAccount'; RunLevel = 'Highest' }
+  State = 'Ready'
+}
+Assert-Equal 'helper.exe|-File x|S-1-5-18|ServiceAccount|Highest|' (Get-TaskFingerprint $helperTask) 'task with no trigger fingerprints without error'
+Assert-Equal $true (Test-HiveTaskMatches $helperTask 'helper.exe|-File x|S-1-5-18|ServiceAccount|Highest|') 'registered admin helper task is unchanged'
+
+# Task Scheduler folders. The fake answers as Schedule.Service did on the PC: a path with a
+# doubled backslash ('\\Hive' or '\\') is 0x8007007B, a missing folder 0x80070002.
+$script:taskFolderPattern = '^\\(?:[^\\]+(?:\\[^\\]+)*)?$'
+$script:taskFolders = @{ '\' = $true }
+$taskService = New-Object psobject
+$taskService | Add-Member ScriptMethod GetFolder {
+  param([string]$Path)
+  if ($Path -notmatch $script:taskFolderPattern) {
+    throw (New-Object System.Runtime.InteropServices.COMException -ArgumentList 'The filename, directory name, or volume label syntax is incorrect.', -2147024773)
+  }
+  if (-not $script:taskFolders.ContainsKey($Path)) {
+    throw (New-Object System.Runtime.InteropServices.COMException -ArgumentList 'The system cannot find the file specified.', -2147024894)
+  }
+  [pscustomobject]@{ Path = $Path }
+}
+Assert-Equal '\' (Get-HiveTaskFolder $taskService '\').Path 'root task folder is found'
+Assert-Equal $null (Get-HiveTaskFolder $taskService '\Hive') 'missing \Hive task folder reads as absent'
+$script:taskFolders['\Hive'] = $true
+Assert-Equal '\Hive' (Get-HiveTaskFolder $taskService '\Hive').Path 'existing \Hive task folder is found'
+$folderError = ''
+try { [void](Get-HiveTaskFolder $taskService '\\Hive') } catch { $folderError = $_.Exception.Message }
+Assert-Equal $true ($folderError -like '*syntax is incorrect*') 'invalid task folder path is an error, not absent'
+
+# Every literal task folder and task path in the installer has the form Task Scheduler takes,
+# so a doubled backslash cannot come back.
+$folderLiterals = @($ast.FindAll({
+  param($node)
+  ($node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'GetFolder') -or
+  ($node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-HiveTaskFolder')
+}, $true) | ForEach-Object {
+  $arg = if ($_ -is [System.Management.Automation.Language.CommandAst]) { $_.CommandElements[2] } else { @($_.Arguments)[0] }
+  if ($arg -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $arg.Value }
+})
+$taskPathLiterals = @($ast.FindAll({
+  param($node)
+  $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Set-HiveTask', 'Get-ScheduledTask', 'Register-ScheduledTask')
+}, $true) | ForEach-Object {
+  $elements = $_.CommandElements
+  for ($i = 1; $i -lt $elements.Count; $i++) {
+    $isPathArg = ($_.GetCommandName() -eq 'Set-HiveTask' -and $i -eq 2) -or
+      ($elements[$i - 1] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$i - 1].ParameterName -eq 'TaskPath')
+    if ($isPathArg -and $elements[$i] -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $elements[$i].Value }
+  }
+})
+Assert-Equal $true ($folderLiterals -contains '\Hive') 'installer looks up the \Hive task folder'
+Assert-Equal $true ($folderLiterals -contains '\') 'installer looks up the root task folder'
+Assert-Equal $true (@($taskPathLiterals).Count -ge 2) 'installer task paths are checked'
+foreach ($literal in $folderLiterals) {
+  Assert-Equal $true ($literal -match $script:taskFolderPattern) "task folder path '$literal' has one backslash per level"
+}
+foreach ($literal in $taskPathLiterals) {
+  Assert-Equal $true ($literal -match '^\\(?:[^\\]+\\)*$') "task path '$literal' has one backslash per level"
+}
 
 $identityTask = [pscustomobject]@{
   Actions = @([pscustomobject]@{ Execute = 'keepalive.exe'; Arguments = 'loop' })

@@ -153,7 +153,8 @@ function Get-HiveAccountSid([string]$Account, [scriptblock]$Resolver = $null) {
 function Get-TaskFingerprint($Task, [scriptblock]$Resolver = $null) {
   if (-not $Task) { return '' }
   $a = @($Task.Actions)[0]
-  $t = @($Task.Triggers | ForEach-Object {
+  # A task with no trigger (the admin helper) has $null Triggers; skip it, or strict mode throws.
+  $t = @($Task.Triggers | Where-Object { $null -ne $_ } | ForEach-Object {
     $class = $_.CimClass.CimClassName
     $user = if ($class -eq 'MSFT_TaskLogonTrigger') {
       Get-HiveAccountSid -Account ([string]$_.UserId) -Resolver $Resolver
@@ -164,9 +165,29 @@ function Get-TaskFingerprint($Task, [scriptblock]$Resolver = $null) {
   return "$($a.Execute)|$($a.Arguments)|$uid|$($Task.Principal.LogonType)|$($Task.Principal.RunLevel)|$t"
 }
 
+function Test-HiveTaskMatches($Task, [string]$Expected, [scriptblock]$Resolver = $null) {
+  # -eq, not -ceq: Windows paths are case-insensitive (C:\Windows\System32 vs system32).
+  return ($null -ne $Task) -and ((Get-TaskFingerprint $Task $Resolver) -eq $Expected) -and (Test-HiveTaskEnabled $Task)
+}
+
+# Task Scheduler folder paths take ONE leading backslash: '\Hive', and '\' for the
+# root. A doubled one ('\\Hive' in single quotes is two backslashes) is an invalid
+# name, 0x8007007B. Returns $null only when the folder does not exist.
+function Get-HiveTaskFolder($Service, [string]$Path) {
+  try {
+    return $Service.GetFolder($Path)
+  } catch {
+    # 0x80070002 (not found) may arrive wrapped by PowerShell; look down the chain.
+    $err = $_.Exception
+    while ($err.HResult -ne -2147024894 -and $err.InnerException) { $err = $err.InnerException }
+    if ($err.HResult -ne -2147024894) { throw }
+  }
+  return $null
+}
+
 function Set-HiveTask([string]$Step, [string]$Path, [string]$Name, $Action, $Trigger, $Principal, $Settings, [string]$Expected) {
   $existing = Get-ScheduledTask -TaskPath $Path -TaskName $Name -ErrorAction SilentlyContinue
-  if ($existing -and (Get-TaskFingerprint $existing) -eq $Expected -and (Test-HiveTaskEnabled $existing)) {
+  if (Test-HiveTaskMatches $existing $Expected) {
     Add-Result $Step 'unchanged' "task '$Path$Name' already registered and enabled"
     return
   }
@@ -443,15 +464,9 @@ Invoke-Step 'a. Tailscale unattended' {
   Invoke-Step 'b3. Lock at logon' {
     $svc = New-Object -ComObject 'Schedule.Service'
     $svc.Connect()
-    $hiveTaskFolder = $null
-    try {
-      $hiveTaskFolder = $svc.GetFolder('\\Hive')
-    } catch {
-      if ($_.Exception.HResult -ne -2147024894) { throw }
-    }
-    if (-not $hiveTaskFolder) {
-      if ($PSCmdlet.ShouldProcess('\\Hive', 'create Task Scheduler folder')) {
-        $hiveTaskFolder = $svc.GetFolder('\\').CreateFolder('Hive')
+    if (-not (Get-HiveTaskFolder $svc '\Hive')) {
+      if ($PSCmdlet.ShouldProcess('\Hive', 'create Task Scheduler folder')) {
+        [void]$svc.GetFolder('\').CreateFolder('Hive')
         Add-Result 'b3. Lock at logon' 'changed' "created Task Scheduler folder '\Hive'"
       } else {
         Add-Result 'b3. Lock at logon' 'would change' "create Task Scheduler folder '\Hive'"
@@ -582,7 +597,7 @@ Write-Host '== f. Left for a person (a script cannot do these)' -ForegroundColor
 Add-Result 'f1. BIOS' 'manual' 'enable power-on when AC power returns (often "Restore on AC Power Loss" = Power On; the name varies by vendor)'
 Add-Result 'f2. Tailscale key expiry' 'manual' 'in the Tailscale admin console (phone is fine), Machines > this PC > Disable key expiry'
 Add-Result 'f3. Windows Hello only' 'manual' 'if Settings > Accounts > Sign-in options has "only allow Windows Hello sign-in" on, turn it off, or auto sign-in may not work'
-Add-Result 'f4. Claude sign-in' 'manual' 'in WSL: claude, then /login (expires 21 Nov 2026 about 16:51 AEDT)'
+Add-Result 'f4. Claude sign-in' 'manual' 'in WSL: claude, then /login'
 
 # ---------------------------------------------------------------- summary
 
