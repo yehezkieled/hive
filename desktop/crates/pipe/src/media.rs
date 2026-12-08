@@ -1,7 +1,16 @@
 //! Session helper and net helper (protocol.md section 10.4). Frames of at most 4 MiB.
+//!
+//! Each helper has its own media pipe to the supervisor, made when the helper starts, and
+//! the supervisor relays between them ([`relay_video`], [`relay_feedback`]). So either
+//! helper can restart without the other, a frame cut short by a crash never reaches the
+//! other side, and the SYSTEM session helper reads no byte the net helper wrote: the
+//! supervisor decodes each `FEEDBACK` and writes its own copy.
+
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 use crate::bytes::{In, Out};
-use crate::{Frame, PipeError, encode_frame};
+use crate::{Deframer, Frame, MEDIA_FRAME_MAX, PipeError, encode_frame};
 
 /// `VIDEO`, session helper to net helper.
 pub const VIDEO: u8 = 0x01;
@@ -68,6 +77,71 @@ pub fn encode_video(capture_us: u64, keyframe: bool, annex_b: &[u8]) -> Vec<u8> 
     encode_frame(VIDEO, &body)
 }
 
+/// Where the relay writes: the pipe to the helper running now, `None` while none runs.
+/// The Windows layer puts a new helper's pipe here when it starts it.
+pub type Slot = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
+
+/// Writes one record to the helper in `slot`. A write that fails clears the slot: that
+/// helper is gone, and its successor brings its own pipe.
+fn put(slot: &Slot, bytes: &[u8]) {
+    let Ok(mut held) = slot.lock() else {
+        return;
+    };
+    if let Some(out) = held.as_mut()
+        && out.write_all(bytes).and_then(|()| out.flush()).is_err()
+    {
+        *held = None;
+    }
+}
+
+/// Reads `from` frame by frame until it ends or breaks the contract, giving each frame
+/// to `each`.
+fn frames(mut from: impl Read, max: usize, mut each: impl FnMut(Frame) -> Result<(), PipeError>) {
+    let mut deframer = Deframer::new(max);
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = match from.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        deframer.push(&buffer[..n]);
+        loop {
+            match deframer.next_frame() {
+                Ok(Some(frame)) => {
+                    if each(frame).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+/// Relays `VIDEO` from one session helper's pipe to the net helper in `to`, until that
+/// session helper's pipe ends. Only whole, well-formed records are passed on; anything
+/// else ends the relay for this session helper.
+pub fn relay_video(from: impl Read, to: &Slot) {
+    frames(from, MEDIA_FRAME_MAX, |frame| {
+        decode_video(&frame)?;
+        put(to, &encode_frame(frame.kind, &frame.body));
+        Ok(())
+    });
+}
+
+/// Relays `FEEDBACK` from one net helper's pipe to the session helper in `to`, until that
+/// net helper's pipe ends: each record decoded and written again, so only the fixed
+/// fields ever reach the session helper. Anything else ends the relay for this net
+/// helper.
+pub fn relay_feedback(from: impl Read, to: &Slot) {
+    // FEEDBACK is 11 bytes of body; nothing longer is read.
+    frames(from, 64, |frame| {
+        put(to, &Feedback::decode(&frame)?.encode());
+        Ok(())
+    });
+}
+
 /// One `VIDEO` record as the net helper reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Video {
@@ -105,7 +179,6 @@ pub fn decode_video(frame: &Frame) -> Result<Video, PipeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Deframer, MEDIA_FRAME_MAX};
 
     fn frame(bytes: &[u8]) -> Frame {
         let mut d = Deframer::new(MEDIA_FRAME_MAX);
@@ -134,5 +207,80 @@ mod tests {
         };
         assert_eq!(Feedback::decode(&frame(&f.encode())).unwrap(), f);
         assert!(Feedback::decode(&frame(&encode_video(1, false, &[1]))).is_err());
+    }
+
+    /// A writer the test can read back.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Broken;
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn slot(w: impl Write + Send + 'static) -> Slot {
+        Arc::new(Mutex::new(Some(Box::new(w))))
+    }
+
+    #[test]
+    fn the_relay_passes_whole_records_and_stops_at_the_first_bad_one() {
+        let a = encode_video(1, true, &[0, 0, 0, 1, 0x65, 9]);
+        let b = encode_video(2, false, &[0, 0, 0, 1, 0x41]);
+        let mut input = [a.clone(), b.clone()].concat();
+        // A record of the wrong type, then a good one that must not pass.
+        input.extend(encode_frame(0x55, &[1, 2, 3]));
+        input.extend(encode_video(3, false, &[7]));
+        let sink = Sink::default();
+        relay_video(&input[..], &slot(sink.clone()));
+        assert_eq!(*sink.0.lock().unwrap(), [a, b].concat());
+
+        // A record cut short by a crash is never passed on.
+        let sink = Sink::default();
+        let whole = encode_video(4, true, &[0, 0, 0, 1, 0x65]);
+        relay_video(&whole[..whole.len() - 1], &slot(sink.clone()));
+        assert!(sink.0.lock().unwrap().is_empty());
+
+        // FEEDBACK is decoded and written again; a long or wrong one ends it.
+        let f = Feedback {
+            kbps: 800,
+            rtt_ms: 200,
+            loss_permille: 1,
+            queued_ms: 0,
+            keyframe: false,
+        };
+        let mut input = f.encode();
+        let mut bad = f.encode();
+        *bad.last_mut().unwrap() = 2;
+        input.extend(bad);
+        input.extend(f.encode());
+        let sink = Sink::default();
+        relay_feedback(&input[..], &slot(sink.clone()));
+        assert_eq!(*sink.0.lock().unwrap(), f.encode());
+    }
+
+    #[test]
+    fn a_helper_that_is_gone_is_dropped_from_its_slot() {
+        let to = slot(Broken);
+        relay_video(&encode_video(1, true, &[1])[..], &to);
+        assert!(to.lock().unwrap().is_none());
+        // With no helper in the slot, records are dropped.
+        relay_video(&encode_video(2, true, &[1])[..], &to);
+        assert!(to.lock().unwrap().is_none());
     }
 }

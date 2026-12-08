@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use hive_desktop_audit::{AuditLog, Event, FaultWord};
 use hive_desktop_keys::IdentityKey;
 use hive_desktop_pipe::console::{Reply, Request};
+use hive_desktop_pipe::net::FromNet;
 use hive_desktop_pipe::session::FromSession;
 use hive_desktop_supervisor::files::{Settings, devices_from_json, status_json};
 use hive_desktop_supervisor::{Boot, Now, State, Supervisor, WebAuthnCheck};
@@ -47,6 +48,10 @@ pub enum Ev {
     Session(u64, FromSession),
     /// The session helper of this generation exited or misbehaved.
     SessionExit(u64),
+    /// A record from the net helper of this generation.
+    Net(u64, FromNet),
+    /// The net helper of this generation exited or misbehaved.
+    NetExit(u64),
 }
 
 static EVENTS: OnceLock<Sender<Ev>> = OnceLock::new();
@@ -297,6 +302,18 @@ fn handle(
             if host.is_session(generation) {
                 host.forget_session();
                 sup.session_helper_exited(now, host);
+            }
+        }
+        Ev::Net(generation, record) => {
+            if host.is_net(generation) {
+                sup.from_net(now, record, host);
+            }
+        }
+        Ev::NetExit(generation) => {
+            if host.is_net(generation) {
+                super::diag::line("service", "net helper exited");
+                host.forget_net();
+                sup.net_helper_exited(now, host);
             }
         }
     }

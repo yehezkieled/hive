@@ -1008,8 +1008,9 @@ request and closes it after the reply. A command that is waiting, such as `enrol
 waiting for a device or for the captain to type the code, therefore never keeps `off`
 out.
 
-The roles themselves (`service`, `session-helper`, `net-helper`)
-are started by Windows and the supervisor, and refuse to run when started any other way.
+The roles themselves (`service`, `session-helper`) are started by Windows and the
+supervisor, and refuse to run when started any other way; so does the net helper, which
+is its own program ([10.7](#107-the-net-helpers-rights)).
 
 ### 10.3 Files
 
@@ -1144,18 +1145,21 @@ The supervisor holds the helper to that, because the helper is not trusted:
 | To net helper | `VIDEO` | `u64` capture time in microseconds; `u8` 1 for a key frame; the encoded frame (Annex B) |
 | To session helper | `FEEDBACK` | `u32` estimated kbit/s; `u16` round trip in ms; `u16` loss per thousand; `u16` milliseconds of picture waiting to be sent; `u8` 1 if a key frame was asked for |
 
-This pipe is two anonymous pipes (one each way), made by the supervisor each time it
-starts a session helper. The session helper inherits its two ends and finds their handle
-values on its command line: `hive-desktop.exe session-helper --media <video> <feedback>`,
-both decimal, `<video>` the end it writes `VIDEO` to and `<feedback>` the end it reads
-`FEEDBACK` from. The supervisor duplicates the other two ends into the running net helper
-and sends it `MEDIA` on its own pipe; the net helper drops any earlier media pipe. A
-session helper started again gets a new pair, so a frame cut short by a crash never
-reaches the next one. The handle values are the supervisor's; no network byte is in them.
+These records do not go straight from one helper to the other. Each helper has its own
+media pipe to the supervisor (two anonymous pipes, one each way), made when that helper
+starts and inherited by it, with the handle values on its command line:
+`hive-desktop.exe session-helper --media <video> <feedback>` and
+`hive-desktop-net.exe --media <video> <feedback>`, both decimal, `<video>` the end that
+carries `VIDEO` and `<feedback>` the end that carries `FEEDBACK`. The supervisor relays
+between them:
 
-| Direction | Message | Body |
-|---|---|---|
-| Supervisor to net helper | `MEDIA` (`0x0A`) | `u64` handle to read `VIDEO` from; `u64` handle to write `FEEDBACK` to |
+- `VIDEO` from the session helper is passed on whole, and only when it is well formed; a
+  record cut short by a crash is never passed on.
+- `FEEDBACK` from the net helper is decoded and the supervisor writes its own copy, so the
+  SYSTEM session helper never reads a byte the net helper wrote. A malformed one ends the
+  relay from that net helper.
+- Either helper can restart without the other: a new one brings its own pipe, and a
+  record for a helper that is gone is dropped.
 
 The net helper answers with H.264 of whatever profile the offer chose
 ([section 9](#9-the-picture)); the session helper encodes Constrained Baseline unless it is
@@ -1214,10 +1218,11 @@ integrity lowered to **Low**. So it cannot read the identity key, the pairing ke
 settings, the devices or the audit log (their access lists do not name `LOCAL SERVICE`),
 cannot open or write into any process at a higher integrity level, including other
 `LOCAL SERVICE` services, cannot change filters, and holds no right to become anyone
-else. It gets exactly three inherited handles: its two pipe ends to the supervisor as
+else. It inherits only its pipe ends: two to the supervisor as
 standard input and output, and a pipe for its standard error, which the supervisor
 writes to `diag.log` as untrusted text (printable ASCII only, one line at most 200
-characters, at most 30 lines a minute). The media pipe comes later by `MEDIA`.
+characters, at most 30 lines a minute). Its media pipe ([10.4](#104-pipes)) is two more
+inherited handles, named on its command line.
 `[UNSURE]` that `LogonUserW` gives LocalSystem a `LOCAL SERVICE` token on this build:
 checkpoint 2 shows it, and a failure is the `helper` fault with the error code in
 `diag.log`. If it fails, the fallback is open point 11's: the net helper as its own

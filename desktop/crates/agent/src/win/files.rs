@@ -70,6 +70,15 @@ pub fn open_audit_log(owner_sid: &str) -> io::Result<File> {
     Ok(file)
 }
 
+/// A log only SYSTEM and administrators read, opened to append, its access rule put on
+/// it at every open like the audit log's.
+pub fn open_admin_log(path: &Path) -> io::Result<File> {
+    let sd = SecurityDescriptor::from_sddl(hive_desktop_audit::acl::ADMIN_ONLY)?;
+    let file = create(path, &sd, FILE_APPEND_DATA | WRITE_DAC, OPEN_ALWAYS)?;
+    sd.protect(&file)?;
+    Ok(file)
+}
+
 /// `hive-desktop.exe status`: prints the public status file.
 pub fn print_status() -> i32 {
     match std::fs::read_to_string(paths::STATUS) {

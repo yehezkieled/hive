@@ -66,8 +66,12 @@ enum In {
     Gone,
 }
 
-/// Runs the session helper until the supervisor ends it or goes away.
-pub fn run() -> i32 {
+/// Runs the session helper until the supervisor ends it or goes away. `media` holds the
+/// inherited handles of its media pipe (protocol.md 10.4): `VIDEO` is written to the
+/// first, `FEEDBACK` read from the second. The picture (lane P) is not wired yet, so they
+/// stay open and unused.
+pub fn run(media: Option<(u64, u64)>) -> i32 {
+    let _ = media;
     // 10.2: a role refuses to run when started any other way than by its starter.
     if !running_as_system() {
         eprintln!("hive-desktop: `session-helper` is started by the HiveDesktop service only");

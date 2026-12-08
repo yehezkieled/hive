@@ -27,7 +27,8 @@ these and does not need to change them.
 | `media` | The agent's picture as a state machine: the capture and encoder traits, when to encode, key frames, the view and `gen`, `SCREEN`, the pointer's shapes; scaling and BT.709 conversion; fakes for tests | protocol.md 8.5, 9, 10.4; ladder.md 4, 5 |
 | `softenc` | The software H.264 encoder (OpenH264, built from source) behind `media`'s encoder trait: the fallback when NVENC is missing | protocol.md 9 |
 | `auth` | The agent's side of the captain's credentials: the passkey check, enrolment, the enrolled device list (`devices`, `revoke`), the device check's decisions over Tailscale's answers, and the replay and rate-limit rules. Feature `soft-passkey` adds a software passkey for tests | protocol.md 6.4, 6.6 to 6.9, 11 |
-| `pipe` | The fixed-layout records on the pipes between the agent's roles: supervisor and net helper, supervisor and session helper, the session helper's media pipe, the raised console | protocol.md 10.1, 10.4 |
+| `pipe` | The fixed-layout records on the pipes between the agent's roles: supervisor and net helper, supervisor and session helper, the media pipes and the supervisor's relay between them, the raised console | protocol.md 10.1, 10.4 |
+| `net` | The net helper, `hive-desktop-net.exe`: the UDP port, WebRTC's ICE-lite end, the allowlist drop, the desk link with the supervisor as prover, `VIDEO` out and `FEEDBACK` back. Portable; `tests/e2e.rs` runs it between the supervisor core, a stand-in desk and the scripted client on loopback | protocol.md 5.3, 5.4, 10.4, 10.7 |
 | `audit` | The agent's audit log: typed events, one line each, the coarse Event Log words, and the files' access rules as SDDL | protocol.md 10.3, 12.1, 12.3 |
 | `supervisor` | The supervisor's rules without I/O: states, arming, sign-off, the device check's rules, sealing, every timer, the ends and the lock, enrolment, `off`, the settings and device files | protocol.md 4, 6, 7, 10, 11 |
 | `session` | The session helper's rules without I/O: the input gate, held keys and buttons, tiles, letting go and locking at the end | protocol.md 4.4, 8.6, 10.6 |
@@ -88,19 +89,25 @@ runner only tests); the runner has no NVIDIA card, so it runs the unit tests, no
 
 | Crate | What it is | Contract |
 |---|---|---|
-| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands. A thin Win32 layer over `supervisor`, `session`, `pipe` and `audit`; on Linux only its command line and `version` build and are tested | protocol.md 10 |
+| `agent` | `hive-desktop.exe`: the `HiveDesktop` service, the session helper, and the raised console commands; the service starts `hive-desktop-net.exe` with its low-rights token and relays the media pipes. A thin Win32 layer over `supervisor`, `session`, `pipe` and `audit`; on Linux only its command line and `version` build and are tested | protocol.md 10 |
 
 ```sh
 rustup target add x86_64-pc-windows-msvc        # once, on the host that builds it
-cargo clippy -p hive-desktop-agent --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-cargo xwin build -p hive-desktop-agent --target x86_64-pc-windows-msvc --release
+cargo clippy -p hive-desktop-agent -p hive-desktop-net --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+cargo xwin build -p hive-desktop-agent -p hive-desktop-net --target x86_64-pc-windows-msvc --release
 ```
 
-What the agent does not do yet, and how it fails safe meanwhile: it starts no net helper
-(lane C, and its account from the installer, lane I), reads no Tailscale status (open
-point 6) and installs no packet filters (open point 12), so arming always ends in `fault`
-with nothing listening; it accepts no passkey until the auth lane's check is wired in;
-it captures nothing (lane D); and it sends no Ctrl+Alt+Del (open point 14).
+What the agent does not do yet, and how it fails safe meanwhile: it reads no Tailscale
+status (open point 6) and installs no packet filters (open point 12), so arming always
+ends in `fault` before the net helper starts; it captures nothing (lane D); and it sends
+no Ctrl+Alt+Del (open point 14). The passkey check is the auth lane's
+(`hive-desktop-auth`). The net helper runs as a cut-down `LOCAL SERVICE` at Low
+integrity (protocol.md 10.7), which only the PC can prove.
+
+What fails on the PC is written to `C:\ProgramData\HiveDesktop\diag.log` (SYSTEM and
+administrators only): each step that failed with its Windows error, and the net
+helper's own lines, cut to printable text and rate-held. It holds no keys and no
+message bytes.
 
 ### Turning it off at the PC
 

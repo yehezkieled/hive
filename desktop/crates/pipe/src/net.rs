@@ -62,8 +62,6 @@ pub mod to_types {
     pub const POKE_DESK: u8 = 0x08;
     /// `STOP`.
     pub const STOP: u8 = 0x09;
-    /// `MEDIA`: the net helper's ends of a new media pipe.
-    pub const MEDIA: u8 = 0x0A;
 }
 
 /// Record types, net helper to supervisor.
@@ -516,16 +514,6 @@ pub enum ToNet {
     PokeDesk,
     /// Stop.
     Stop,
-    /// A new media pipe to a session helper that has just started: the handles the
-    /// supervisor duplicated into the net helper for reading `VIDEO` and for writing
-    /// `FEEDBACK` (section 10.4). The helper drops any earlier media pipe. The values are
-    /// the supervisor's to choose and carry no network bytes.
-    Media {
-        /// The handle to read `VIDEO` from.
-        video: u64,
-        /// The handle to write `FEEDBACK` to.
-        feedback: u64,
-    },
 }
 
 impl ToNet {
@@ -574,7 +562,6 @@ impl ToNet {
             }
             ToNet::PokeDesk => (POKE_DESK, Vec::new()),
             ToNet::Stop => (STOP, Vec::new()),
-            ToNet::Media { video, feedback } => (MEDIA, Out::new().u64(*video).u64(*feedback).0),
         };
         Ok(encode_frame(kind, &body))
     }
@@ -636,10 +623,6 @@ impl ToNet {
             },
             POKE_DESK => ToNet::PokeDesk,
             STOP => ToNet::Stop,
-            MEDIA => ToNet::Media {
-                video: r.u64()?,
-                feedback: r.u64()?,
-            },
             other => return Err(PipeError::UnknownType(other)),
         };
         r.end()?;
@@ -870,10 +853,6 @@ mod tests {
             },
             ToNet::PokeDesk,
             ToNet::Stop,
-            ToNet::Media {
-                video: 0x1234,
-                feedback: u64::MAX,
-            },
         ];
         for r in records {
             let bytes = r.encode().unwrap();

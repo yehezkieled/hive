@@ -5,15 +5,17 @@
 //!
 //! Not here yet, and failing safe until they are:
 //!
-//! - The net helper (lane C) and its low-rights account (lane I): `start_net_helper`
-//!   refuses, so arming faults with `helper`.
 //! - Reading Tailscale's status and `whois` (open point 6): refused, so arming faults with
 //!   `tailscale` before anything is started.
 //! - The packet filters (open point 12): refused, so arming faults with `port`.
-//! - Capture and encoding (lane D): the session helper sends no picture.
+//! - Capture and encoding (lane P): the session helper sends no picture; its media pipe
+//!   is made and relayed already.
 //! - Ctrl+Alt+Del (open point 14): the session helper does nothing on `SAS`.
+//!
+//! What fails is written to `diag.log` (10.3, [`diag`]).
 
 mod console;
+mod diag;
 mod eventlog;
 mod files;
 mod helper;
@@ -30,14 +32,7 @@ pub fn run(command: Command) -> i32 {
         Command::Version => 0,
         Command::Status => files::print_status(),
         Command::Service => service::run(),
-        Command::SessionHelper => session::run(),
-        Command::NetHelper => {
-            eprintln!(
-                "hive-desktop: the net helper is not built yet; it is started only by the \
-                 supervisor"
-            );
-            1
-        }
+        Command::SessionHelper { media } => session::run(media),
         Command::Enrol | Command::Devices | Command::Revoke(_) | Command::Off | Command::On => {
             console::client(command)
         }

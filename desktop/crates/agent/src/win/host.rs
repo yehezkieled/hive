@@ -3,17 +3,20 @@
 use std::fs::File;
 use std::net::Ipv4Addr;
 use std::sync::mpsc::Sender;
+use std::thread;
 
 use hive_desktop_audit::{AuditLog, Event};
-use hive_desktop_pipe::net::ToNet;
+use hive_desktop_pipe::media::{Slot, relay_feedback, relay_video};
+use hive_desktop_pipe::net::{FromNet, ToNet};
 use hive_desktop_pipe::session::{FromSession, ToSession};
 use hive_desktop_supervisor::Host;
 use hive_desktop_supervisor::files::{DeviceRecord, devices_to_json};
 use hive_desktop_supervisor::tailnet::{Peer, Status};
 
+use super::diag;
 use super::eventlog::Coarse;
 use super::files::write_atomic;
-use super::helper::{Child, start_role};
+use super::helper::{Child, media_pipe, start_net, start_role};
 use super::service::Ev;
 use super::sys::console_session;
 use crate::paths;
@@ -26,8 +29,11 @@ pub struct WinHost {
     events: Sender<Ev>,
     generation: u64,
     session: Option<Child>,
-    /// Always `None` until the net helper exists (see `start_net_helper`).
     net: Option<Child>,
+    /// The media relay's ends (10.4): the pipe to the net helper running now, and to the
+    /// session helper running now.
+    video_to_net: Slot,
+    feedback_to_session: Slot,
     audit: AuditLog<File, Coarse>,
 }
 
@@ -40,6 +46,8 @@ impl WinHost {
             generation: 0,
             session: None,
             net: None,
+            video_to_net: Slot::default(),
+            feedback_to_session: Slot::default(),
             audit,
         }
     }
@@ -57,15 +65,80 @@ impl WinHost {
         if let Some(child) = self.session.take() {
             child.stop(0);
         }
+        clear(&self.feedback_to_session);
+    }
+
+    /// Whether `generation` is the net helper running now.
+    pub fn is_net(&self, generation: u64) -> bool {
+        self.net
+            .as_ref()
+            .is_some_and(|c| c.generation == generation)
+    }
+
+    /// The net helper exited or broke the contract: as [`WinHost::forget_session`].
+    pub fn forget_net(&mut self) {
+        if let Some(child) = self.net.take() {
+            child.stop(0);
+        }
+        clear(&self.video_to_net);
+    }
+}
+
+/// Drops the relay's pipe to a helper that is gone.
+fn clear(slot: &Slot) {
+    if let Ok(mut held) = slot.lock() {
+        *held = None;
     }
 }
 
 impl Host for WinHost {
     fn start_net_helper(&mut self) -> bool {
-        // The net helper is lane C's, and it runs under its own low-rights account, which
-        // the installer (lane I) creates. Neither exists yet: refusing here makes arming
-        // fault with `helper` and leaves nothing running.
-        false
+        self.forget_net();
+        self.generation += 1;
+        let generation = self.generation;
+        let (child_media, media) = match media_pipe(true) {
+            Ok(pipe) => pipe,
+            Err(e) => {
+                diag::line(
+                    "service",
+                    &format!("net helper: making its media pipe: {e}"),
+                );
+                return false;
+            }
+        };
+        let (records, exits) = (self.events.clone(), self.events.clone());
+        let started = start_net(
+            generation,
+            child_media,
+            move |frame| match FromNet::decode(&frame) {
+                Ok(record) => records.send(Ev::Net(generation, record)).is_ok(),
+                Err(e) => {
+                    diag::line("service", &format!("net helper sent a bad record: {e}"));
+                    false
+                }
+            },
+            move || {
+                let _ = exits.send(Ev::NetExit(generation));
+            },
+            |log| diag::drain("net", log),
+        );
+        match started {
+            Ok(child) => {
+                diag::line("service", "net helper started");
+                if let Ok(mut held) = self.video_to_net.lock() {
+                    *held = Some(Box::new(media.video));
+                }
+                let to_session = self.feedback_to_session.clone();
+                let from_net = media.feedback;
+                thread::spawn(move || relay_feedback(from_net, &to_session));
+                self.net = Some(child);
+                true
+            }
+            Err(why) => {
+                diag::line("service", &format!("net helper did not start: {why}"));
+                false
+            }
+        }
     }
 
     fn stop_net_helper(&mut self) {
@@ -75,6 +148,7 @@ impl Host for WinHost {
             }
             child.stop(HELPER_EXIT_MS);
         }
+        clear(&self.video_to_net);
     }
 
     fn to_net(&mut self, record: ToNet) {
@@ -87,8 +161,20 @@ impl Host for WinHost {
         if let Some(child) = self.session.take() {
             child.stop(0);
         }
+        clear(&self.feedback_to_session);
         let Some(session) = console_session() else {
+            diag::line("service", "session helper: no session owns the screen");
             return false;
+        };
+        let (child_media, media) = match media_pipe(false) {
+            Ok(pipe) => pipe,
+            Err(e) => {
+                diag::line(
+                    "service",
+                    &format!("session helper: making its media pipe: {e}"),
+                );
+                return false;
+            }
         };
         self.generation += 1;
         let generation = self.generation;
@@ -97,6 +183,7 @@ impl Host for WinHost {
             session,
             "session-helper",
             generation,
+            child_media,
             move |frame| match FromSession::decode(&frame) {
                 Ok(record) => records.send(Ev::Session(generation, record)).is_ok(),
                 Err(_) => false,
@@ -107,10 +194,19 @@ impl Host for WinHost {
         );
         match started {
             Ok(child) => {
+                if let Ok(mut held) = self.feedback_to_session.lock() {
+                    *held = Some(Box::new(media.feedback));
+                }
+                let to_net = self.video_to_net.clone();
+                let from_session = media.video;
+                thread::spawn(move || relay_video(from_session, &to_net));
                 self.session = Some(child);
                 true
             }
-            Err(_) => false,
+            Err(e) => {
+                diag::line("service", &format!("session helper did not start: {e}"));
+                false
+            }
         }
     }
 
@@ -118,6 +214,7 @@ impl Host for WinHost {
         if let Some(child) = self.session.take() {
             child.stop(HELPER_EXIT_MS);
         }
+        clear(&self.feedback_to_session);
     }
 
     fn to_session(&mut self, record: ToSession) {

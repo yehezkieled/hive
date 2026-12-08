@@ -109,7 +109,7 @@ jobs:
           workspaces: desktop
 
       - name: Lint
-        run: cargo clippy --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win -p hive-desktop-net --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win --all-features
+        run: cargo test --locked -p hive-desktop-media -p hive-desktop-softenc -p hive-desktop-media-win -p hive-desktop-net --all-features

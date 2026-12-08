@@ -3,6 +3,8 @@
 
 /// The program's own folder: helpers are started only from here.
 pub const PROGRAM_DIR: &str = r"C:\Program Files\Hive\Desktop";
+/// The net helper's program (protocol.md 10.7): the packet filters apply to it alone.
+pub const NET_PROGRAM: &str = r"C:\Program Files\Hive\Desktop\hive-desktop-net.exe";
 /// The settings.
 pub const SETTINGS: &str = r"C:\ProgramData\HiveDesktop\config\settings.json";
 /// The enrolled devices.
@@ -17,6 +19,8 @@ pub const PAIRING_KEY: &str = r"C:\ProgramData\HiveDesktop\pairing\pairing.key";
 pub const STATUS: &str = r"C:\ProgramData\HiveDesktop\public\status.json";
 /// The audit log.
 pub const AUDIT_LOG: &str = r"C:\ProgramData\HiveDesktop\audit.log";
+/// The diagnostic log: what failed, for the first runs (SYSTEM and administrators only).
+pub const DIAG_LOG: &str = r"C:\ProgramData\HiveDesktop\diag.log";
 /// The raised console's pipe.
 pub const CONSOLE_PIPE: &str = r"\\.\pipe\HiveDesktop.console";
 /// The service's name.

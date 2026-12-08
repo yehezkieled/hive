@@ -1,5 +1,5 @@
 //! The Windows half: the checks that the helper was started the way the service starts
-//! it, and the media pipe's handles. Kernel and security calls only; nothing here loads
+//! it, and the media pipe's inherited handles. Kernel and security calls only; nothing here loads
 //! `user32.dll` (protocol.md 10.7).
 
 use std::ffi::c_void;
@@ -7,7 +7,7 @@ use std::fs::File;
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::ptr::null_mut;
 
-use hive_desktop_net::{Media, Platform};
+use hive_desktop_net::Media;
 use windows_sys::Win32::Foundation::{CloseHandle, GetHandleInformation, HANDLE};
 use windows_sys::Win32::Security::{
     GetTokenInformation, IsWellKnownSid, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation,
@@ -83,32 +83,30 @@ fn check_token(token: HANDLE) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The media pipe's handles, as the supervisor duplicated them into this process.
-pub struct Handles;
-
-impl Platform for Handles {
-    fn media(&mut self, video: u64, feedback: u64) -> Option<Media> {
-        let held = |h: u64| {
-            let mut flags = 0u32;
-            // SAFETY: only asks about a handle value; fails for one this process does not
-            // hold.
-            h != 0 && unsafe { GetHandleInformation(h as usize as HANDLE, &mut flags) } != 0
-        };
-        if video == feedback || !held(video) || !held(feedback) {
-            return None;
-        }
-        // SAFETY: both are open handles of this process that the supervisor gave it for
-        // this purpose alone, and nothing else in the process owns them; each becomes
-        // one File, which closes it once.
-        let (video, feedback) = unsafe {
-            (
-                File::from_raw_handle(video as usize as RawHandle),
-                File::from_raw_handle(feedback as usize as RawHandle),
-            )
-        };
-        Some(Media {
-            video: Box::new(video),
-            feedback: Box::new(feedback),
-        })
+/// The media pipe from the handle values on the command line: inherited from the
+/// supervisor, which made them for this process alone. `None` when either is not an open
+/// handle of this process.
+pub fn media(video: u64, feedback: u64) -> Option<Media> {
+    let held = |h: u64| {
+        let mut flags = 0u32;
+        // SAFETY: only asks about a handle value; fails for one this process does not
+        // hold.
+        unsafe { GetHandleInformation(h as usize as HANDLE, &mut flags) != 0 }
+    };
+    if video == feedback || !held(video) || !held(feedback) {
+        return None;
     }
+    // SAFETY: both are open handles of this process, inherited for this purpose alone
+    // (the command line names them and nothing else in the process takes them); each
+    // becomes one File, which closes it once.
+    let (video, feedback) = unsafe {
+        (
+            File::from_raw_handle(video as usize as RawHandle),
+            File::from_raw_handle(feedback as usize as RawHandle),
+        )
+    };
+    Some(Media {
+        video: Box::new(video),
+        feedback: Box::new(feedback),
+    })
 }

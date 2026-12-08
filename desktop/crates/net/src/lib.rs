@@ -6,7 +6,8 @@
 //! datagrams from addresses off the allowlist before reading them, keeps the desk link
 //! with the supervisor as its prover, turns every data-channel message into one typed
 //! record ([`hive_desktop_pipe::net::translate`]), and moves the picture from the session
-//! helper's media pipe onto the connection the supervisor names.
+//! helper (relayed by the supervisor, section 10.4) onto the connection the supervisor
+//! names, with `FEEDBACK` back.
 //!
 //! [`run`] is the whole program over any byte streams: the Windows `main` gives it its
 //! inherited pipes, the tests give it in-memory ones. Everything here is portable and
@@ -45,13 +46,6 @@ pub struct Media {
     pub feedback: Box<dyn Write + Send>,
 }
 
-/// What the program needs from the system it runs on.
-pub trait Platform: Send {
-    /// The media pipe whose handles the supervisor sent in `MEDIA`, or `None` when they
-    /// are not handles this process holds.
-    fn media(&mut self, video: u64, feedback: u64) -> Option<Media>;
-}
-
 /// How the program ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Exit {
@@ -80,8 +74,8 @@ enum Ev {
     SocketFailed(String),
     Offer(String, Sender<Result<String, &'static str>>),
     Desk(Report),
-    Video(u64, hive_desktop_pipe::media::Video),
-    MediaGone(u64),
+    Video(hive_desktop_pipe::media::Video),
+    MediaGone,
 }
 
 /// The supervisor's pipe, written from the loop and from the desk link's thread.
@@ -165,27 +159,27 @@ fn read_supervisor(mut input: impl Read, events: Sender<Ev>) {
     }
 }
 
-fn read_media(generation: u64, mut input: Box<dyn Read + Send>, events: Sender<Ev>) {
+fn read_media(mut input: Box<dyn Read + Send>, events: Sender<Ev>) {
     let mut deframer = Deframer::new(MEDIA_FRAME_MAX);
     let mut buffer = vec![0u8; 256 * 1024];
     loop {
         let n = match input.read(&mut buffer) {
-            Ok(0) | Err(_) => return drop(events.send(Ev::MediaGone(generation))),
+            Ok(0) | Err(_) => return drop(events.send(Ev::MediaGone)),
             Ok(n) => n,
         };
         deframer.push(&buffer[..n]);
         loop {
             match deframer.next_frame().map(|f| f.map(|f| decode_video(&f))) {
                 Ok(Some(Ok(video))) => {
-                    if events.send(Ev::Video(generation, video)).is_err() {
+                    if events.send(Ev::Video(video)).is_err() {
                         return;
                     }
                 }
                 Ok(None) => break,
-                // A session helper that breaks the pipe is not read again; the next one
-                // gets a new pipe.
+                // The supervisor sends whole VIDEO records only; anything else ends the
+                // picture for this run.
                 Ok(Some(Err(_))) | Err(_) => {
-                    return drop(events.send(Ev::MediaGone(generation)));
+                    return drop(events.send(Ev::MediaGone));
                 }
             }
         }
@@ -230,17 +224,13 @@ struct Running {
     local: SocketAddr,
 }
 
-struct MediaOut {
-    generation: u64,
-    feedback: Box<dyn Write + Send>,
-}
-
-/// The net helper over its supervisor pipe. `log` gets one line per thing worth knowing
-/// on a first run: what failed and why, never a byte of a message.
+/// The net helper over its supervisor pipe and, when it has one, its media pipe. `log`
+/// gets one line per thing worth knowing on a first run: what failed and why, never a
+/// byte of a message.
 pub fn run(
     supervisor_in: impl Read + Send + 'static,
     supervisor_out: impl Write + Send + 'static,
-    mut platform: impl Platform,
+    media: Option<Media>,
     log: impl Fn(&str),
 ) -> Exit {
     let records = Records(Arc::new(Mutex::new(Box::new(supervisor_out))));
@@ -256,8 +246,13 @@ pub fn run(
 
     let mut running: Option<Running> = None;
     let mut video_to: Option<u32> = None;
-    let mut media: Option<MediaOut> = None;
-    let mut media_generation = 0u64;
+    let mut feedback: Option<Box<dyn Write + Send>> = None;
+    if let Some(m) = media {
+        let events_tx = events_tx.clone();
+        let video = m.video;
+        thread::spawn(move || read_media(video, events_tx));
+        feedback = Some(m.feedback);
+    }
     let mut desk_up = false;
     let mut next_feedback = Instant::now();
     let mut send_failures = 0u64;
@@ -270,7 +265,7 @@ pub fn run(
         {
             wake = wake.min(t);
         }
-        if video_to.is_some() && media.is_some() {
+        if video_to.is_some() && feedback.is_some() {
             wake = wake.min(next_feedback);
         }
         let event = match events.recv_timeout(wake.saturating_duration_since(now)) {
@@ -399,21 +394,6 @@ pub fn run(
                 }
                 ToNet::PokeDesk => poke.store(true, Ordering::Relaxed),
                 ToNet::Stop => break Exit::Stopped,
-                ToNet::Media { video, feedback } => match platform.media(video, feedback) {
-                    Some(m) => {
-                        media_generation += 1;
-                        let generation = media_generation;
-                        let events_tx = events_tx.clone();
-                        let reader = m.video;
-                        thread::spawn(move || read_media(generation, reader, events_tx));
-                        media = Some(MediaOut {
-                            generation,
-                            feedback: m.feedback,
-                        });
-                        next_feedback = now;
-                    }
-                    None => log("MEDIA named handles this process does not hold"),
-                },
             },
             Some(Ev::Offer(sdp, reply)) => {
                 let answer = match &mut running {
@@ -451,10 +431,8 @@ pub fn run(
                     r.agent.receive(now, source, local, &data);
                 }
             }
-            Some(Ev::Video(generation, video)) => {
-                if media.as_ref().is_some_and(|m| m.generation == generation)
-                    && let (Some(r), Some(conn)) = (&mut running, video_to)
-                {
+            Some(Ev::Video(video)) => {
+                if let (Some(r), Some(conn)) = (&mut running, video_to) {
                     // A frame before the video line is ready, or for a connection that
                     // just went, is dropped: the picture asks for a key frame anyway.
                     let _ = r
@@ -462,13 +440,10 @@ pub fn run(
                         .write_video(now, conn, video.capture_us, &video.annex_b);
                 }
             }
-            Some(Ev::MediaGone(generation))
-                if media.as_ref().is_some_and(|m| m.generation == generation) =>
-            {
+            Some(Ev::MediaGone) => {
                 log("the media pipe closed");
-                media = None;
+                feedback = None;
             }
-            Some(Ev::MediaGone(_)) => {}
         }
 
         let Some(r) = &mut running else {
@@ -527,7 +502,7 @@ pub fn run(
             break Exit::SupervisorGone;
         }
         let now = Instant::now();
-        if let (Some(conn), Some(m)) = (video_to, &mut media)
+        if let (Some(conn), Some(out)) = (video_to, &mut feedback)
             && (keyframe_asked || now >= next_feedback)
         {
             next_feedback = now + FEEDBACK_EVERY;
@@ -539,13 +514,13 @@ pub fn run(
                     queued_ms: f.queue_ms,
                     keyframe: f.keyframe || keyframe_asked,
                 };
-                if m.feedback
+                if out
                     .write_all(&record.encode())
-                    .and_then(|()| m.feedback.flush())
+                    .and_then(|()| out.flush())
                     .is_err()
                 {
                     log("the media pipe closed");
-                    media = None;
+                    feedback = None;
                 }
             }
         }

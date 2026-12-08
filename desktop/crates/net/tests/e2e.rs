@@ -4,8 +4,7 @@
 //! client signs off with a software passkey through the real passkey check, a stand-in
 //! session helper sends pictures down the media pipe, and they reach the client.
 
-use std::collections::HashMap;
-use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::io::{PipeWriter, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -18,8 +17,8 @@ use hive_desktop_auth::Site;
 use hive_desktop_auth::soft::SoftPasskey;
 use hive_desktop_client::{Session, SessionEvent, SignOff};
 use hive_desktop_keys::IdentityKey;
-use hive_desktop_net::{Exit, Media, Platform};
-use hive_desktop_pipe::media::{FEEDBACK, encode_video};
+use hive_desktop_net::{Exit, Media};
+use hive_desktop_pipe::media::{FEEDBACK, Slot, encode_video, relay_feedback, relay_video};
 use hive_desktop_pipe::net::{FromNet, ToNet};
 use hive_desktop_pipe::session::{Tiles, ToSession};
 use hive_desktop_pipe::{CONTROL_FRAME_MAX, Deframer, MEDIA_FRAME_MAX};
@@ -194,31 +193,6 @@ impl Desk {
 
 // ---- the fake Windows -------------------------------------------------------------------
 
-/// Handles the "supervisor duplicated" into the net helper: here, pipe ends by number.
-type Handles = Arc<Mutex<HashMap<u64, Handle>>>;
-
-enum Handle {
-    Read(PipeReader),
-    Write(PipeWriter),
-}
-
-struct FakeHandles(Handles);
-
-impl Platform for FakeHandles {
-    fn media(&mut self, video: u64, feedback: u64) -> Option<Media> {
-        let mut held = self.0.lock().unwrap();
-        let (Some(Handle::Read(v)), Some(Handle::Write(f))) =
-            (held.remove(&video), held.remove(&feedback))
-        else {
-            return None;
-        };
-        Some(Media {
-            video: Box::new(v),
-            feedback: Box::new(f),
-        })
-    }
-}
-
 enum Inbound {
     Net(FromNet),
     NetExited,
@@ -238,8 +212,9 @@ struct Pictures {
 
 struct Win {
     inbound: Sender<Inbound>,
-    handles: Handles,
-    next_handle: u64,
+    /// The relay's two ends, as the Windows host keeps them (protocol.md 10.4).
+    video_to_net: Slot,
+    feedback_to_session: Slot,
     net: Option<NetChild>,
     pictures: Option<Pictures>,
     status: Status,
@@ -253,8 +228,8 @@ impl Win {
     fn new(inbound: Sender<Inbound>) -> Win {
         Win {
             inbound,
-            handles: Arc::default(),
-            next_handle: 0x100,
+            video_to_net: Arc::default(),
+            feedback_to_session: Arc::default(),
             net: None,
             pictures: None,
             status: Status {
@@ -280,10 +255,19 @@ impl Host for Win {
     fn start_net_helper(&mut self) -> bool {
         let (sup_in, stdin) = std::io::pipe().unwrap();
         let (mut stdout_r, stdout) = std::io::pipe().unwrap();
-        let platform = FakeHandles(self.handles.clone());
+        // Its media pipe: VIDEO in from the relay, FEEDBACK out to it.
+        let (video_r, video_w) = std::io::pipe().unwrap();
+        let (feedback_r, feedback_w) = std::io::pipe().unwrap();
+        *self.video_to_net.lock().unwrap() = Some(Box::new(video_w));
+        let to_session = self.feedback_to_session.clone();
+        thread::spawn(move || relay_feedback(feedback_r, &to_session));
+        let media = Media {
+            video: Box::new(video_r),
+            feedback: Box::new(feedback_w),
+        };
         let log = self.net_log.clone();
         let thread = thread::spawn(move || {
-            hive_desktop_net::run(sup_in, stdout, platform, |line| {
+            hive_desktop_net::run(sup_in, stdout, Some(media), |line| {
                 log.lock().unwrap().push(line.to_string());
             })
         });
@@ -326,21 +310,13 @@ impl Host for Win {
     }
 
     fn start_session_helper(&mut self) -> bool {
-        // What the Windows host does (protocol.md 10.4): a new media pipe, its net helper
-        // ends handed to the running net helper by MEDIA.
+        // What the Windows host does (protocol.md 10.4): the session helper's own media
+        // pipe, relayed to whichever net helper runs.
         let (video_r, mut video_w) = std::io::pipe().unwrap();
         let (mut feedback_r, feedback_w) = std::io::pipe().unwrap();
-        let (v, f) = (self.next_handle, self.next_handle + 1);
-        self.next_handle += 2;
-        {
-            let mut held = self.handles.lock().unwrap();
-            held.insert(v, Handle::Read(video_r));
-            held.insert(f, Handle::Write(feedback_w));
-        }
-        self.to_net(ToNet::Media {
-            video: v,
-            feedback: f,
-        });
+        *self.feedback_to_session.lock().unwrap() = Some(Box::new(feedback_w));
+        let to_net = self.video_to_net.clone();
+        thread::spawn(move || relay_video(video_r, &to_net));
 
         let stop = Arc::new(AtomicBool::new(false));
         let feedback = Arc::new(AtomicUsize::new(0));
