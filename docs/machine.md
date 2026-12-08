@@ -44,13 +44,18 @@ not running** (no tick for two intervals: check `hive-gonedark.service`). See
 [gone-dark.md](gone-dark.md).
 
 Above it, one **Remote Desktop** line (also outside the chain): Windows' own Remote Desktop
-switch and who its firewall lets in. **Off**; **On, tailnet only** (the trip backup's rule,
-[anywhere-sitting.md](anywhere-sitting.md#remote-desktop-from-the-ipad-the-trip-backup));
-**On, firewall shut** (no network reaches it except the Desktop tab's optional door,
-[rdp.md](rdp.md)); **On, door open** (with the time it shuts). A Warning when Windows' own
-Remote Desktop firewall rules are on or any rule on port 3389 lets more than the tailnet in
-(**firewall open**: switch them off, the backup's step 4), or when the rules cannot be read.
-Read unelevated from the registry; nothing on Windows is changed.
+switch and who its firewall lets in. **Off**; **On for the trip, tailnet only** (the trip
+backup, an exposure the owner approved for the trip only, with its undo:
+[anywhere-sitting.md](anywhere-sitting.md#remote-desktop-from-the-ipad-the-trip-backup);
+Tailscale's own `Tailscale-In` rules count here too, as they let only the tailnet reach the
+PC's tailnet address); **On, firewall shut** (no rule the desk reads lets a network in, so
+only the Desktop tab's optional door reaches it, [rdp.md](rdp.md)); **On, door open** (with
+the time it shuts). A Warning when Windows' own Remote Desktop firewall rules are on or any
+rule lets more than the tailnet reach port 3389 (**firewall open**: switch them off, the
+backup's step 4), or when the rules cannot be read. A rule counts when it is on, inbound and
+allowing, has no port or a port list or range holding 3389, and is not tied to another
+program, app package or service; the local and the policy store are both read. Read
+unelevated from the registry; nothing on Windows is changed.
 
 ## Upcoming risks
 

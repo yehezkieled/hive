@@ -142,11 +142,14 @@ def add_page_routes(app: FastAPI, s: Services) -> None:
         """The chain that has to hold, read-only. Renders the cached readings at once; a
         stale cache starts a probe round behind this response, never in front of it."""
         snap = await s.provider.get()
+        now = time.time()
+        # the door's end while it is still ahead; a door past its time is being shut
+        until = s.door.until if s.door is not None else None
         view = machine.build_view(
             s.monitor.peek(),
-            time.time(),
+            now,
             s.monitor.started_at,
-            door_until=s.door.until if s.door is not None else None,
+            door_until=until if until is not None and until > now else None,
         )
         return HTMLResponse(pages.render_machine(view, await s.ctx_for(snap, "/machine")))
 

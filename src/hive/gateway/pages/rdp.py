@@ -65,7 +65,8 @@ def _door(view: rdp.RdpView, ctx: Ctx) -> str:
             "does not need it: Remote Desktop with its tailnet-only rule "
             f"(<code>{rdp.SITTING}</code>). To use the door, see <code>{rdp.DOC}</code>.</div>"
         )
-    is_open = view.until is not None or view.by_hand
+    usable = view.until is not None or view.by_hand  # a door the Windows App can go through
+    is_open = usable or view.due
     where = f"<code>{esc(view.address)}</code>" if view.address else "this PC"
     if view.state == rdp.CONNECTED:
         head, lead = (
@@ -79,6 +80,11 @@ def _door(view: rdp.RdpView, ctx: Ctx) -> str:
         head, lead = (
             f"The door is open until {_until(view.until, ctx)}",
             "It shuts by itself then. Windows still asks for your Windows password.",
+        )
+    elif view.due:
+        head, lead = (
+            "The door's 30 minutes are up",
+            "The desk is shutting it. Close shuts it now.",
         )
     elif view.by_hand:
         head, lead = (
@@ -97,7 +103,7 @@ def _door(view: rdp.RdpView, ctx: Ctx) -> str:
             "Tailscale did not answer. Close runs the shut command again.",
         )
     buttons = ""
-    if is_open and view.link:
+    if usable and view.link:
         buttons += (
             f"<a class='btn btn--p' data-launch href='{esc(view.link)}'>Open in Windows App</a>"
         )
@@ -120,7 +126,7 @@ def _door(view: rdp.RdpView, ctx: Ctx) -> str:
     hint = (
         "<p class='rdp__hint' id=rdp-hint role=status hidden><b>Open the Windows App.</b> The link "
         f"did nothing here. Open the app yourself and tap the PC named {where}.</p>"
-        if is_open
+        if usable
         else ""
     )
     return (

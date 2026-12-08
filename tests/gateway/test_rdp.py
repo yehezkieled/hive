@@ -9,10 +9,13 @@ Windows side is read, switched on or changed.
 from __future__ import annotations
 
 import asyncio
+import configparser
+import importlib
 import json
 import logging
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -427,14 +430,28 @@ async def test_the_timer_command_runs_as_a_program(rig: Rig) -> None:
     assert rig.words()[-1] == ("timer", "expired", "timer")
 
 
+def _unit(name: str) -> configparser.ConfigParser:
+    """A shipped systemd unit, read as its sections and settings (systemd's INI form: keys
+    are case-sensitive, ``%h`` is systemd's own specifier, not interpolation)."""
+    unit = configparser.ConfigParser(interpolation=None, strict=False)
+    unit.optionxform = str  # type: ignore[assignment,method-assign]
+    unit.read_string(
+        (Path(__file__).resolve().parents[2] / "deploy" / "systemd" / name).read_text()
+    )
+    return unit
+
+
 def test_the_timer_units_run_the_command_every_minute() -> None:
-    units = Path(__file__).resolve().parents[2] / "deploy" / "systemd"
-    timer = (units / rdp.SHUT_TIMER).read_text()
-    assert "OnCalendar=minutely" in timer and "Unit=hive-rdp-shut.service" in timer
-    assert "WantedBy=timers.target" in timer
-    svc = (units / "hive-rdp-shut.service").read_text()
-    assert "ExecStart=%h/apps/hive/.venv/bin/python -m hive.gateway.rdp" in svc
-    assert "Type=oneshot" in svc
+    timer = _unit(rdp.SHUT_TIMER)
+    assert timer["Timer"]["OnCalendar"] == "minutely"
+    assert timer["Timer"]["Unit"] == "hive-rdp-shut.service"
+    assert timer["Install"]["WantedBy"] == "timers.target"
+    service_unit = _unit(timer["Timer"]["Unit"])["Service"]
+    assert service_unit["Type"] == "oneshot"
+    python, flag, module = shlex.split(service_unit["ExecStart"])
+    assert (python, flag) == ("%h/apps/hive/.venv/bin/python", "-m")
+    # the module it runs is the shut timer's command (tested as a program above)
+    assert importlib.import_module(module) is rdp and callable(rdp.main)
 
 
 # ---- the desk starts: the door is shut ----------------------------------------------------------
@@ -653,7 +670,13 @@ def test_the_windows_readings_never_raise() -> None:
     assert on == machine.RemoteDesktop(True, ())
     unread = machine.parse_remote_desktop('{"deny": 0, "rules": false, "fw": []}')
     assert unread == machine.RemoteDesktop(True, None)
-    for bad in ('{"deny": 0, "own": [{"ra": 5}]}', '{"deny": 0, "own": [3]}'):
+    for bad in (
+        '{"deny": 0, "own": [{"ra": 5}]}',
+        '{"deny": 0, "own": [3]}',
+        '{"deny": 0, "own": [{"lp": [3389]}]}',
+        '{"deny": 0, "own": [{"p": 6}]}',
+        '{"deny": 0, "own": [{"la": {"x": 1}}]}',
+    ):
         assert isinstance(machine.parse_remote_desktop(bad), machine.Unknown)
 
 
@@ -672,7 +695,27 @@ BUILT_IN_OFF = '"rules": true, "fw": [{"n": "RemoteDesktop-UserMode-In-TCP", "on
         ('[{"ra": ["RA4=100.64.0.0/10", "RA4=192.168.1.0/255.255.255.0"]}]', 0, 1),
         ('[{"ra": ["RA4=100.64.0.0/10", "RA6=fe80::/64"]}]', 0, 1),
         ('[{"ra": ["RA4=100.64.0.0/10", "RA42=IntErnet"]}]', 0, 1),  # a form not known here
+        ('[{"ra": ["RA4=100.0.0.0/8"]}]', 0, 1),  # wider than the tailnet
         ("[]", 0, 0),
+        # Tailscale's own "Tailscale-In" rules, as this PC's registry gave them (2026-12-08):
+        # every port, but only to the PC's own tailnet addresses, which only the tailnet
+        # can send to
+        (
+            '[{"la":["LA4=100.123.42.65"],"ra":[],"lp":[],"p":""},'
+            '{"la":["LA6=fd7a:115c:a1e0::1838:2a41"],"ra":[],"lp":[],"p":""}]',
+            2,
+            0,
+        ),
+        ('[{"la": ["LA4=192.168.1.20"]}]', 0, 1),  # a home-network address: Wi-Fi reaches it
+        # which rules reach port 3389 at all: no port is every port, a list or a range may
+        # hold it; another port, a named port set or another protocol does not
+        ('[{"lp": ["3000-4000"], "p": "6"}]', 0, 1),
+        ('[{"lp": ["80,3389"], "p": "17"}]', 0, 1),
+        ('[{"lp": "3389"}]', 0, 1),
+        ('[{"lp": ["80", "443"], "p": "6"}]', 0, 0),
+        ('[{"lp": ["RPC"], "p": "6"}]', 0, 0),
+        ('[{"lp": ["3390-4000"], "p": "6"}]', 0, 0),
+        ('[{"p": "1"}]', 0, 0),  # ICMP
     ],
 )
 def test_a_rule_counts_as_tailnet_only_only_when_every_address_is_the_tailnet(
@@ -1103,6 +1146,8 @@ def _view(state: str) -> rdp.RdpView:
         "connected": (DoorView(door, True, True, _events()), _readings(remote=True)),
         "unknown": (DoorView(None, machine.Unknown("it timed out"), None, ()), None),
         "by-hand": (DoorView(None, True, True, _events(3)), _readings()),
+        # the desk's own door, past its 30 minutes and not shut yet (a shut is being retried)
+        "due": (DoorView(Door(NOW - 1900, NOW - 100, OWNER), True, True, ()), _readings()),
         "not-ready": (DoorView(None, False, False, ()), _readings(False, ("RemoteDesktop-A",))),
     }
     seen, readings = doors[state]
@@ -1145,6 +1190,17 @@ def test_each_state_offers_the_buttons_that_fit_it() -> None:
     assert opens in unknown and closes in unknown and "rdp://" not in unknown
     off = _page("off")
     assert opens not in off and closes not in off and "rdp://" not in off
+    # a door past its time is the desk's own, being shut: only Close, and never "opened by
+    # hand" or "no time limit"
+    due, view = _page("due"), _view("due")
+    assert (view.state, view.until, view.by_hand, view.due) == (rdp.OPEN, None, False, True)
+    assert "<h3>The door's 30 minutes are up</h3>" in due
+    assert closes in due and opens not in due and launch not in due and "id=rdp-hint" not in due
+    assert "did not open it" not in due and "no time limit" not in due
+    door_check = next(c for c in view.checks if c.key == "door")
+    assert (door_check.state, door_check.headline) == (machine.WARN, "Shutting")
+    hand = _view("by-hand")
+    assert (hand.by_hand, hand.due) == (True, False)
     until = "Open until <time class=reset datetime='2030-03-17T18:15:40+00:00'>18:15</time>"
     assert until in _page("open")  # the page script rewrites it in the viewer's own zone
     assert "<code>desk.example.ts.net:3390</code>" in shut
@@ -1227,8 +1283,17 @@ def test_the_machine_page_has_a_remote_desktop_row(rig: Rig) -> None:
     assert row(args=(read(False, ("A", "B")),)).headline == "Off, firewall open"
     assert row(args=(read(True, None),)).state == machine.WARN
     # the trip backup: Windows' own rules off, one rule that lets only the tailnet in
+    # the captain's approved exposure for the trip: said as such, with its undo, not as a plain
+    # healthy default
     trip = machine.Reading(machine.RemoteDesktop(True, (), tailnet_rules=2), NOW)
-    assert (row(args=(trip,)).state, row(args=(trip,)).headline) == (machine.OK, "On, tailnet only")
+    assert (row(args=(trip,)).state, row(args=(trip,)).headline) == (
+        machine.OK,
+        "On for the trip, tailnet only",
+    )
+    assert row(args=(trip,)).detail == (
+        "Every device on your tailnet reaches its sign-in, behind your Windows password. "
+        "Undo it after the trip: anywhere-sitting.md"
+    )
     wide = machine.Reading(machine.RemoteDesktop(True, (), tailnet_rules=1, wide_rules=1), NOW)
     assert (row(args=(wide,)).state, row(args=(wide,)).headline) == (
         machine.WARN,

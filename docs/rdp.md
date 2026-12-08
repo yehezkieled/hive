@@ -7,10 +7,17 @@ The desk never sees the picture, the keys or the Windows password.
 
 **The trip backup does not need it.** The backup is Windows' Remote Desktop with
 one firewall rule that lets only tailnet addresses in, set up at the PC
-([anywhere-sitting.md](anywhere-sitting.md#remote-desktop-from-the-ipad-the-trip-backup)).
-It works when the desk is down and at the Windows sign-in screen. The door is for
-an owner who would rather keep that rule off and open Remote Desktop only when
-needed, from the desk. Nothing here changes those steps.
+([anywhere-sitting.md](anywhere-sitting.md#remote-desktop-from-the-ipad-the-trip-backup)):
+an exposure the owner approved for the trip only (8 December 2026), superseding the
+earlier "shut by default, opened from the desk", and undone after the return. It
+works when the desk is down and at the Windows sign-in screen. Nothing here changes
+those steps.
+
+On this PC the door also adds no reach while Remote Desktop is on: Tailscale's own
+firewall rules (`Tailscale-In`, for the Private profile the Tailscale network is in)
+already let the tailnet reach any port on the PC's tailnet address, port 3389
+included. The door only keeps Remote Desktop unreachable where those rules do not
+apply; the page's firewall check says which case holds.
 
 The Desktop tab always shows a **Backup: Windows Remote Desktop** card with the
 door's state in a word and a link to this page, whether or not the tab's own
@@ -49,7 +56,7 @@ To switch it off again: remove the line, restart the desk, then
 | **Open desktop** | First tap arms (**Tap again to open**); the second, within the step-up window, opens. |
 | **Open in Windows App** | `rdp://full%20address=s:<pc>.<tailnet>.ts.net:3390&username=s:<user>`. If it does nothing after 2.5 s, the page says **Open the Windows App**. |
 | **Close** | Shuts the door now (one tap: the safe direction). |
-| Checks | Remote Desktop on or off; its firewall (Windows' own rules on, or a rule letting more than the tailnet in, is a warning; the trip backup's rule reads **Tailnet only**); a remote session; the door; the shut timer. |
+| Checks | Remote Desktop on or off; its firewall (Windows' own rules on, or a rule letting more than the tailnet reach port 3389, is a warning; the trip backup's rule and Tailscale's own read **Tailnet only, for the trip**); a remote session; the door (**Shutting** while the desk shuts a door past its 30 minutes); the shut timer. |
 | Last 20 door events | Who, what (opened, closed, expired, refused), why, when. |
 
 In the Windows App, the door is its own PC entry, `<pc>.<tailnet>.ts.net:3390`,
@@ -112,8 +119,8 @@ session** while the PC is used over Remote Desktop.
 | | Door shut | Door open |
 |---|---|---|
 | Tailnet port 3390 | Not served | Forwards to Remote Desktop on the PC, for at most 30 minutes |
-| Remote Desktop's own port 3389 | Whatever the PC's firewall allows (the trip backup's rule: the tailnet) | Same |
-| Who gets in | Nobody through the door | A tailnet device that also has the Windows password |
+| Remote Desktop's own port 3389 | Whatever the PC's firewall allows: for the trip, the tailnet (the trip backup's rule, and Tailscale's own rules) | Same |
+| Who gets in | Nobody through the door; for the trip, any tailnet device with the Windows password, directly | A tailnet device that also has the Windows password |
 
 A stolen, unlocked iPad, or another tailnet device taken over, can open the door
 as the owner (as it can use the rest of the desk), but still needs the Windows

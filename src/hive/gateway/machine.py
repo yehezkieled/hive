@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -80,32 +81,46 @@ PS_SESSION = (
 # Desktop" group), read from the registry: the Get-NetFirewallRule cmdlet gives the same
 # answer but takes 1 to 2 s, too close to the time-out.
 _FW = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy"
+_FW_POLICY = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\FirewallRules"
 RDP_GROUP = "@FirewallAPI.dll,-28752"
 PS_RDP = (
     "$ErrorActionPreference='SilentlyContinue'; "
     "$t=Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' "
     "-Name fDenyTSConnections; "
     f"$r=Get-ItemProperty -LiteralPath '{_FW}\\FirewallRules'; "
+    f"$g=Get-ItemProperty -LiteralPath '{_FW_POLICY}'; "
     "@{deny=$(if($t){[int]$t.fDenyTSConnections}); "
     "rules=[bool]$r; "
     "fw=@($r.PSObject.Properties | Where-Object {$_.Value -is [string] -and "
     f"$_.Value -like '*EmbedCtxt={RDP_GROUP}*'}} "
     "| ForEach-Object {@{n=$_.Name; on=($_.Value -like '*|Active=TRUE|*')}}); "
-    # every other inbound allow rule that is on for port 3389 (such as the trip backup's
-    # "Remote Desktop (tailnet only)"), with only its remote-address fields
-    "own=@($r.PSObject.Properties | Where-Object {$_.Value -is [string] -and "
+    # every other inbound allow rule that is on, in the local store and the policy store, and
+    # that is not tied to another program, app package or service: Remote Desktop runs in
+    # svchost as the termservice service. A rule with no port, or a port list or range that
+    # may hold 3389, is kept with its protocol, local-port and remote-address fields; Python
+    # decides (rdp_rule_reaches).
+    "own=@(@($r,$g) | Where-Object {$_} | ForEach-Object {$_.PSObject.Properties} "
+    "| Where-Object {$_.Value -is [string] -and "
     f"$_.Value -notlike '*EmbedCtxt={RDP_GROUP}*' -and $_.Value -like '*|Active=TRUE|*' -and "
     "$_.Value -like '*|Dir=In|*' -and $_.Value -like '*|Action=Allow|*' -and "
-    "$_.Value -match '[|]LPort=([^|]*,)?3389(,[^|]*)?[|]'} "
-    "| ForEach-Object {@{ra=@([regex]::Matches($_.Value,'[|](RA[0-9A-Za-z]*=[^|]*)') "
+    "$_.Value -notmatch '[|]PFN=' -and "
+    "($_.Value -notmatch '[|]App=' -or $_.Value -match '[|]App=[^|]*svchost[.]exe[|]') -and "
+    "($_.Value -notmatch '[|]Svc=' -or $_.Value -match '[|]Svc=(termservice|[*])[|]') -and "
+    "($_.Value -notmatch '[|]LPort[0-9_]*=' -or $_.Value -match '[|]LPort[0-9_]*=[^|]*(3389|-)')} "
+    "| ForEach-Object {@{p=[regex]::Match($_.Value,'[|]Protocol=([^|]*)').Groups[1].Value; "
+    "lp=@([regex]::Matches($_.Value,'[|]LPort[0-9_]*=([^|]*)') "
+    "| ForEach-Object {$_.Groups[1].Value}); "
+    "ra=@([regex]::Matches($_.Value,'[|](RA[0-9A-Za-z]*=[^|]*)') "
+    "| ForEach-Object {$_.Groups[1].Value}); "
+    "la=@([regex]::Matches($_.Value,'[|](LA[0-9A-Za-z]*=[^|]*)') "
     "| ForEach-Object {$_.Groups[1].Value})}})} "
     "| ConvertTo-Json -Compress -Depth 4"
 )
-# How Windows writes the tailnet's addresses (100.64.0.0/10) in a rule's RA4 field; IPv6 in
-# Tailscale's own prefix. Any other remote address, or none at all, lets more than the
-# tailnet in.
-TAILNET_RA4 = frozenset({"100.64.0.0/10", "100.64.0.0/255.192.0.0", "100.64.0.0-100.127.255.255"})
-TAILNET_RA6 = "fd7a:115c:a1e0:"
+# The tailnet's addresses: Tailscale's IPv4 range and its own IPv6 prefix. A rule's address
+# field (RA4/RA6 remote, LA4/LA6 local) holds an address, a network (prefix or mask) or a
+# range; any other form (``LocalSubnet``, ``Internet``, ...) is more than the tailnet.
+TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
+TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 PS_UPDATES = (
     "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1 "
     "@{n='on';e={$_.InstalledOn.ToString('yyyy-MM-dd')}} | ConvertTo-Json -Compress"
@@ -367,25 +382,74 @@ def parse_remote_desktop(out: str) -> RemoteDesktop | Unknown:
     own = own if isinstance(own, list) else [own]
     tailnet = wide = 0
     for rule in own:
-        ra = rule.get("ra") if isinstance(rule, dict) else None
-        ra = [ra] if isinstance(ra, str) else ra
-        if not isinstance(ra, list) or not all(isinstance(f, str) for f in ra):
+        if not isinstance(rule, dict):
             return Unknown(NOT_UNDERSTOOD)
-        if _tailnet_only(ra):
+        ra, la, lp = _fields(rule.get("ra")), _fields(rule.get("la")), _fields(rule.get("lp"))
+        proto = rule.get("p", "")
+        if ra is None or la is None or lp is None or not isinstance(proto, str):
+            return Unknown(NOT_UNDERSTOOD)
+        if not rdp_rule_reaches(proto, lp):
+            continue
+        # only the tailnet: every remote address is the tailnet's, or the rule is for the PC's
+        # own tailnet address only (Tailscale's "Tailscale-In" rules), which only the tailnet
+        # can send to
+        if _tailnet_only(ra, "RA") or _tailnet_only(la, "LA"):
             tailnet += 1
         else:
             wide += 1
     return RemoteDesktop(deny == 0, tuple(open_rules) if known else None, tailnet, wide)
 
 
-def _tailnet_only(fields: list[str]) -> bool:
-    """A rule's remote-address fields (``RA4=...``, ``RA6=...``) let only the tailnet in. No
-    field at all is any address; a field in any other form counts as more than the tailnet."""
-    v4 = [f[4:] for f in fields if f.startswith("RA4=")]
-    v6 = [f[4:] for f in fields if f.startswith("RA6=")]
-    if len(v4) + len(v6) != len(fields) or not v4:
+def _fields(value: object) -> list[str] | None:
+    """A rule's repeated field as a list (PowerShell writes a list of one as a bare string);
+    absent is an empty list, anything else None."""
+    value = [] if value is None else [value] if isinstance(value, str) else value
+    if not isinstance(value, list) or not all(isinstance(f, str) for f in value):
+        return None
+    return value
+
+
+def rdp_rule_reaches(proto: str, ports: list[str]) -> bool:
+    """Whether an inbound allow rule lets traffic reach Remote Desktop's port 3389: any
+    protocol, TCP (6) or UDP (17), and no local port (every port), or a port list holding
+    3389 or a range around it. A named port set (``RPC``, ``IPHTTPS``, ...) is not 3389."""
+    if proto.strip() not in ("", "6", "17"):
         return False
-    return all(a in TAILNET_RA4 for a in v4) and all(a.startswith(TAILNET_RA6) for a in v6)
+    if not ports:
+        return True
+    for item in (p.strip() for spec in ports for p in spec.split(",")):
+        low, _, high = item.partition("-")
+        if low.isdigit() and (high or low).isdigit() and int(low) <= 3389 <= int(high or low):
+            return True
+    return False
+
+
+def _tailnet_only(fields: list[str], kind: str) -> bool:
+    """A rule's remote-address (``kind`` "RA") or local-address ("LA") fields hold only the
+    tailnet's addresses. No field at all is any address; a field in any other form counts as
+    more than the tailnet."""
+    if not fields:
+        return False
+    for f in fields:
+        name, _, value = f.partition("=")
+        net = TAILNET_V4 if name == f"{kind}4" else TAILNET_V6 if name == f"{kind}6" else None
+        if net is None or not _within(value, net):
+            return False
+    return True
+
+
+def _within(value: str, net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    """Whether every address in ``value`` (an address, a network or ``low-high``) is in
+    ``net``. Anything that is not an address of the same family is not."""
+    try:
+        low, sep, high = value.strip().partition("-")
+        if sep:
+            first, last = ipaddress.ip_address(low.strip()), ipaddress.ip_address(high.strip())
+            return first in net and last in net
+        found = ipaddress.ip_network(value.strip(), strict=False)
+        return found.version == net.version and found.subnet_of(net)  # type: ignore[arg-type]
+    except (ValueError, TypeError):
+        return False
 
 
 def parse_updates(out: str) -> date | Unknown:
@@ -1039,7 +1103,8 @@ def alarm_row(reading: Reading[Alarm | Unknown] | None, now: float) -> Row | Non
 
 
 RDP_LABEL = "Remote Desktop"
-RDP_DOC = "docs/anywhere-sitting.md"
+# the trip steps; named without "docs/", which would make a 20-character run that redact hides
+RDP_DOC = "anywhere-sitting.md"
 
 
 def remote_desktop_row(
@@ -1048,8 +1113,10 @@ def remote_desktop_row(
     """Windows' Remote Desktop switch and who its firewall lets in.
 
     The trip backup (``docs/anywhere-sitting.md``) is Remote Desktop with Windows' own rules
-    off and one rule of the owner's that lets only tailnet addresses in. Windows' own rules
-    on, or any rule on port 3389 that lets more than the tailnet in, is a warning.
+    off and one rule of the owner's that lets only tailnet addresses in: an exposure the
+    owner approved for the trip, to be undone after it, so the row says so rather than
+    reading as a plain healthy default. Windows' own rules on, or any rule that lets more
+    than the tailnet reach port 3389, is a warning.
     ``door_until`` is when the Desktop tab's optional door shuts (``docs/rdp.md``), or None
     while it is shut or switched off.
     """
@@ -1077,14 +1144,17 @@ def remote_desktop_row(
         detail = "Its firewall rules could not be read"
         return Row(key, RDP_LABEL, WARN, "On, firewall unknown", detail, at, door)
     if rd.tailnet_rules:
-        detail = "Your tailnet's devices reach it, behind your Windows password"
-        return Row(key, RDP_LABEL, OK, "On, tailnet only", detail, at, door)
+        detail = (
+            "Every device on your tailnet reaches its sign-in, behind your Windows password. "
+            f"Undo it after the trip: {RDP_DOC}"
+        )
+        return Row(key, RDP_LABEL, OK, "On for the trip, tailnet only", detail, at, door)
     if door is not None:
         detail = "Reachable from your tailnet through the Desktop tab's door"
         return Row(key, RDP_LABEL, OK, "On, door open", detail, at, door)
     detail = (
-        "Its firewall lets no network in, so it is reached only through the Desktop tab's "
-        f"door; the trip backup adds a tailnet-only rule: {RDP_DOC}"
+        "No firewall rule the desk reads lets a network in, so it is reached only through the "
+        f"Desktop tab's door; the trip backup adds a tailnet-only rule: {RDP_DOC}"
     )
     return Row(key, RDP_LABEL, OK, "On, firewall shut", detail, at)
 

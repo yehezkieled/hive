@@ -594,6 +594,7 @@ class RdpView:
     state: str  # OFF, SHUT, OPEN, CONNECTED or UNKNOWN
     until: float | None  # when the desk's open door shuts
     by_hand: bool  # the port is served, but the desk did not open it
+    due: bool  # the desk's door is past its 30 minutes and still served: being shut
     checks: tuple[Check, ...]
     events: tuple[Event, ...]
     address: str  # what to type in the Windows App: host:port; "" when the host is not known
@@ -655,12 +656,15 @@ def _windows_checks(readings: Readings | None, now: float) -> list[Check]:
             out.append(Check(*labels[1], WARN, "Open", detail))
         elif rd.tailnet_rules:
             detail = (
-                f"Your tailnet reaches port {RDP_PORT} directly, without the door "
-                "(the trip backup's rule)"
+                f"Every tailnet device reaches port {RDP_PORT} directly, without the door, "
+                f"behind your Windows password. Undo it after the trip: {SITTING}"
             )
-            out.append(Check(*labels[1], OK, "Tailnet only", detail))
+            out.append(Check(*labels[1], OK, "Tailnet only, for the trip", detail))
         else:
-            detail = f"Nothing on Wi-Fi or the tailnet reaches port {RDP_PORT}; only the door does"
+            detail = (
+                f"No firewall rule the desk reads lets Wi-Fi or the tailnet reach port "
+                f"{RDP_PORT}; only the door does"
+            )
             out.append(Check(*labels[1], OK, "Shut", detail))
     session = readings.session.value
     remote = None if isinstance(session, Unknown) else session.remote
@@ -691,17 +695,24 @@ def build_view(
     checks = _windows_checks(readings, now) if on else []
     remote = next((c.headline == "Connected" for c in checks if c.key == "session"), False)
     until = door.until if door is not None and (door.until or 0) > now else None
-    by_hand = False
+    by_hand = due = False
     if door is None:
         state = OFF
     else:
         served = door.served
-        by_hand = served is True and until is None
+        # the desk's own door whose 30 minutes are up and that is still served: it is being
+        # shut (the expiry retries until Tailscale shuts it), not a door opened by hand
+        due = served is True and until is None and door.door is not None
+        by_hand = served is True and door.door is None
         label = f"The door (tailnet port {PORT})"
         if until is not None:
             state = OPEN
             detail = "Your own devices on Tailscale reach Remote Desktop through it"
             checks.append(Check("door", label, OK, "Open", detail))
+        elif due:
+            state = OPEN
+            detail = "Its 30 minutes are up and the desk is shutting it. Close shuts it now."
+            checks.append(Check("door", label, WARN, "Shutting", detail))
         elif served is True:
             state = OPEN
             detail = "It is open, but this desk did not open it. Close it."
@@ -729,6 +740,7 @@ def build_view(
         state=state,
         until=until,
         by_hand=by_hand,
+        due=due,
         checks=tuple(checks),
         events=door.events if door is not None else read_events(settings.data_dir),
         address=address(settings),

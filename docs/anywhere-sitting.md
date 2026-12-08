@@ -166,6 +166,11 @@ Time: about 75 minutes, in one visit. Nothing here is done by Hive or by any
 agent: these steps are yours. If a step shows something else, stop there and
 note which number.
 
+This is an exposure you approved for the trip only (8 December 2026): Remote
+Desktop stays on and reachable over your tailnet for the whole trip, instead of
+staying shut until the desk opens it. Undo it when you are back (last item
+below).
+
 In the steps, `<pc>.<tailnet>.ts.net` is the PC's full Tailscale name (Tailscale
 app > the PC), and the user name is your Windows account's.
 
@@ -202,10 +207,10 @@ app > the PC), and the user name is your Windows account's.
 
 ### Know this
 
-- Any device on your Tailscale network can now reach the sign-in on port 3389;
-  the password protects it. Nothing on the home Wi-Fi or the internet reaches
-  it. A device you share the PC with in Tailscale may reach it too unless a
-  Tailscale access rule limits the share.
+- Who can reach the sign-in on port 3389 for the trip: every device on your
+  Tailscale network, and a device you share the PC with in Tailscale unless a
+  Tailscale access rule limits the share. The password protects it. Nothing on
+  the home Wi-Fi or the internet reaches it.
 - 10 wrong passwords lock the account for 10 minutes.
 - Signing out or shutting down from inside the session ends WSL and the desk:
   always **Disconnect**.
@@ -213,12 +218,13 @@ app > the PC), and the user name is your Windows account's.
   then sees the sign-in screen. Use one at a time.
 - iPad lost: from the phone, remove it in the Tailscale admin console
   (Machines). Remote Desktop still needs the password.
-- Undo: delete the two "tailnet only" rules
+- Undo, when you are back: delete the two "tailnet only" rules
   (`Remove-NetFirewallRule -DisplayName "Remote Desktop (tailnet only)"`) and
-  switch Remote Desktop off (Settings > System > Remote Desktop > Off).
+  switch Remote Desktop off (Settings > System > Remote Desktop > Off). The
+  Machine page then reads Remote Desktop **Off**.
 
-The desk's Machine page shows Remote Desktop's state (on or off, and a warning
-when Windows' own firewall rules are on or a rule lets in more than the
-tailnet). The Desktop tab has an optional extra, the **Remote Desktop door**,
+The desk's Machine page shows Remote Desktop's state: **On for the trip, tailnet
+only** after these steps, **Off** after the undo, and a warning when Windows' own
+firewall rules are on or a rule lets in more than the tailnet. The Desktop tab has an optional extra, the **Remote Desktop door**,
 off by default ([rdp.md](rdp.md)); it changes nothing in these steps and is not
 needed for them.
