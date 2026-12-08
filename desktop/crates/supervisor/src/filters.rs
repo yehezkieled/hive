@@ -1,7 +1,8 @@
 //! The operating-system packet filters for the net helper (protocol.md 6.9 step 4 and
 //! 10.7), as a plan without I/O: which filters, on which layers, matching what. The
 //! Windows layer installs exactly this plan with the Windows Filtering Platform and
-//! nothing else, so what is checked here is what Windows enforces.
+//! nothing else. The tests here check the plan's shape against our own model of how WFP
+//! weighs it, not against Windows filtering, which only a run on the PC can prove.
 //!
 //! Every filter matches only the net helper's program (its application id). Within the
 //! agent's own sublayer the permits outweigh the blocks, and the blocks are hard: no other
@@ -165,46 +166,48 @@ pub fn plan(
     Ok(out)
 }
 
-/// Whether the plan lets a first packet through: a matching permit outweighs the
-/// catch-all block, which covers every layer, so no matching permit is a block.
-pub fn allows(filters: &[Filter], packet: &Packet) -> bool {
-    filters
-        .iter()
-        .any(|f| f.action == Action::Permit && matches(f, packet))
-}
-
-/// A flow's first packet, as the plan sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Packet {
-    /// Where it is classified.
-    pub layer: Layer,
-    /// Its IP protocol.
-    pub protocol: u8,
-    /// The helper's address (`None` for IPv6).
-    pub local_addr: Option<Ipv4Addr>,
-    /// The helper's port.
-    pub local_port: u16,
-    /// Whether it is on the tailnet interface.
-    pub on_tailnet: bool,
-    /// The far end (`None` for IPv6).
-    pub remote_addr: Option<Ipv4Addr>,
-    /// The far end's port.
-    pub remote_port: u16,
-}
-
-fn matches(f: &Filter, p: &Packet) -> bool {
-    f.layer == p.layer
-        && f.protocol.is_none_or(|x| x == p.protocol)
-        && f.local_addr.is_none_or(|x| Some(x) == p.local_addr)
-        && f.local_port.is_none_or(|x| x == p.local_port)
-        && (!f.tailnet_interface || p.on_tailnet)
-        && (f.remote_addrs.is_empty() || p.remote_addr.is_some_and(|r| f.remote_addrs.contains(&r)))
-        && f.remote_port.is_none_or(|x| x == p.remote_port)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Our own model of WFP, not Windows itself: whether the plan lets a first packet
+    /// through. A matching permit outweighs the catch-all block, which covers every
+    /// layer, so no matching permit is a block.
+    fn allows(filters: &[Filter], packet: &Packet) -> bool {
+        filters
+            .iter()
+            .any(|f| f.action == Action::Permit && matches(f, packet))
+    }
+
+    /// A flow's first packet, as the plan sees it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Packet {
+        /// Where it is classified.
+        layer: Layer,
+        /// Its IP protocol.
+        protocol: u8,
+        /// The helper's address (`None` for IPv6).
+        local_addr: Option<Ipv4Addr>,
+        /// The helper's port.
+        local_port: u16,
+        /// Whether it is on the tailnet interface.
+        on_tailnet: bool,
+        /// The far end (`None` for IPv6).
+        remote_addr: Option<Ipv4Addr>,
+        /// The far end's port.
+        remote_port: u16,
+    }
+
+    fn matches(f: &Filter, p: &Packet) -> bool {
+        f.layer == p.layer
+            && f.protocol.is_none_or(|x| x == p.protocol)
+            && f.local_addr.is_none_or(|x| Some(x) == p.local_addr)
+            && f.local_port.is_none_or(|x| x == p.local_port)
+            && (!f.tailnet_interface || p.on_tailnet)
+            && (f.remote_addrs.is_empty()
+                || p.remote_addr.is_some_and(|r| f.remote_addrs.contains(&r)))
+            && f.remote_port.is_none_or(|x| x == p.remote_port)
+    }
 
     const PC: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 1);
     const IPAD: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 2);

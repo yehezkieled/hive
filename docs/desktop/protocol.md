@@ -1206,7 +1206,7 @@ below and any other field is ignored:
 | Answer | Field | Becomes |
 |---|---|---|
 | status | `BackendState` | Running and connected only when it is `Running` |
-| status | `Self` and each value of `Peer`: `ID`, `UserID`, `TailscaleIPs`, `DNSName` (else `HostName`), `Tags`, `ShareeNode`, `CurAddr`, `PeerRelay`, `Relay` | Stable node id, user, the first IPv4 address, name, tagged when `Tags` is not empty, shared in when `ShareeNode` is true, the path (direct when `CurAddr` is set, else peer relay, else relay, else unknown) |
+| status | `Self` and each value of `Peer`: `ID`, `UserID`, `TailscaleIPs`, `DNSName` (else `HostName`), `Tags`, `CurAddr`, `PeerRelay`, `Relay` | Stable node id, user, the first IPv4 address, name, tagged when `Tags` is not empty, never shared in (the status does not say it: `ShareeNode` marks a node shared *to* this one's owner, not in from another tailnet, so it is ignored; a status peer is eligible only by its user, and whois's `Sharer` refuses a shared-in node), the path (direct when `CurAddr` is set, else peer relay, else relay, else unknown) |
 | status | `User[<id>].LoginName` | The owner shown at the console |
 | whois | `Node.StableID`, `Node.User`, `Node.Addresses`, `Node.Tags`, `Node.Sharer`, `Node.Name` | Stable node id, user, tagged, shared in when `Sharer` is not 0, name. The answer counts only if `Node.Addresses` holds the asked address as a `/32` and `UserProfile.ID` equals `Node.User` |
 | whois | `UserProfile.LoginName` | The owner |

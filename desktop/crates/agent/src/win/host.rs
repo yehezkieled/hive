@@ -34,9 +34,9 @@ pub struct WinHost {
     audit: AuditLog<File, Coarse>,
     /// The desk, on loopback: the net helper's one TCP peer.
     desk: SocketAddrV4,
-    /// The PC's tailnet address from the last status read, which arming reads just
-    /// before it installs the filters.
-    tailnet_addr: Option<Ipv4Addr>,
+    /// The last status read, which arming reads just before it installs the filters:
+    /// the PC's tailnet address and each peer's path.
+    last_status: Option<Status>,
     /// The packet filters while armed.
     filters: Option<Installed>,
 }
@@ -52,7 +52,7 @@ impl WinHost {
             net: None,
             audit,
             desk,
-            tailnet_addr: None,
+            last_status: None,
             filters: None,
         }
     }
@@ -144,7 +144,7 @@ impl Host for WinHost {
         self.remove_filters();
         // The tailnet address is the one the status just read gave; without it there is
         // nothing to bind the filters to.
-        let Some(tailnet) = self.tailnet_addr else {
+        let Some(tailnet) = self.last_status.as_ref().map(|s| s.self_node.addr) else {
             return false;
         };
         let Ok(plan) = plan(tailnet, port, allowlist, self.desk) else {
@@ -171,15 +171,13 @@ impl Host for WinHost {
     }
 
     fn tailnet(&mut self) -> Option<Status> {
-        let status = tailscale::status().ok();
-        self.tailnet_addr = status.as_ref().map(|s| s.self_node.addr);
-        status
+        self.last_status = tailscale::status().ok();
+        self.last_status.clone()
     }
 
     fn whois(&mut self, addr: Ipv4Addr) -> Option<Peer> {
         // The status only adds the path to the answer; whois alone decides who it is.
-        let status = tailscale::status().ok();
-        tailscale::whois(addr, status.as_ref()).ok()
+        tailscale::whois(addr, self.last_status.as_ref()).ok()
     }
 
     fn write_status(&mut self, json: &str) {

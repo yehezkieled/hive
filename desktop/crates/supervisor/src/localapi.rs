@@ -182,8 +182,6 @@ struct PeerJson {
     #[serde(default)]
     Tags: Option<Vec<String>>,
     #[serde(default)]
-    ShareeNode: bool,
-    #[serde(default)]
     CurAddr: String,
     #[serde(default)]
     Relay: String,
@@ -281,7 +279,7 @@ fn peer_from_status(p: &PeerJson, owner: &impl Fn(u64) -> String) -> Option<Peer
         stable_id: p.ID.clone(),
         user_id,
         tagged: p.Tags.as_ref().is_some_and(|t| !t.is_empty()),
-        shared_in: p.ShareeNode,
+        shared_in: false,
         addr,
         name,
         owner: owner(user_id),
@@ -421,7 +419,7 @@ mod tests {
         assert!(tagged.tagged);
         assert_eq!(tagged.path, Path::Relay);
         let sharee = s.peers.iter().find(|p| p.stable_id == "nSHAREE").unwrap();
-        assert!(sharee.shared_in);
+        assert!(!sharee.shared_in);
         assert_eq!(sharee.path, Path::PeerRelay);
         assert_eq!(sharee.owner, "");
     }
