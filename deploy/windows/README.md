@@ -255,12 +255,15 @@ is left on this PC."
 SDDL and the check of the service's rules, the settings check against the agent's own
 broken cases, the settings JSON, key generation, the program folder's rules, the data
 folder paths, the tailnet range, the door verdict, the armed rule check, the by-meaning
-rule comparison, the agent-listener filter (also with no agent process running) and that
-`uninstall` deletes a link inside the data folder without touching what it points at.
+rule comparison, the agent-listener filter (also with no agent process running), that a
+data folder another account made is refused and `install` stops before settings, service
+and start when the data folder check fails, and that `uninstall` deletes a link inside the
+data folder without touching what it points at.
 `desktop/crates/agent/src/paths.rs` runs the installer's `Get-HiveDesktopLayout` and
 `Get-HiveDesktopFolderSddl` in `pwsh` and checks them against `paths.rs` and `acl.rs`
 (skipped without `pwsh`). `tests/test_windows_deploy.py` checks that `identity.pub` is the
-public half of `identity.key`. `supervisor/src/files.rs` checks that the agent reads the shipped
+public half of `identity.key`, and that `make-desktop-bundle.sh` keeps an edited
+`desktop-settings.json` and makes no bundle without the net helper. `supervisor/src/files.rs` checks that the agent reads the shipped
 settings once `owner_sid` is in. Nothing here has run on Windows yet; the open checks are
 listed at the end of `docs/desktop/install.md`.
 

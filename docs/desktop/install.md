@@ -76,8 +76,8 @@ second run:
 If it says the account at the screen is not the one running it, you opened PowerShell
 as a different administrator: close it and open it again signed in as yourself.
 
-If it stops with `the data folder is not safe to use`, another program made a file in
-the agent's data folder while it was being set up, or a folder could not be given its
+If it stops with `the data folder is not safe to use`, another program made a file or
+folder in the agent's data folder while it was being set up, or a folder could not be given its
 access rules. Nothing more was installed and the service was not started. Tell
 firstmate; the way back is `uninstall`, then `install`. It also refuses to start when
 `hive-desktop-net.exe` is not beside the script.
@@ -210,7 +210,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\HiveDesktop.ps1 update
 ```
 
 **You should see** `installed: hive-desktop <old>`, `new program: hive-desktop <new>,
-sha256 …`, `stop the service`, `replace the program`, `start the service: running, state
+sha256 …`, `stop the service`, `replace the programs`, `start the service: running, state
 idle`, then the door check ending in `door: SHUT`. A live session ends and the PC locks
 when the service stops. Settings, keys and the enrolled iPad are kept. A changed
 `desktop-settings.json` needs `install` instead of `update`; it restarts the running

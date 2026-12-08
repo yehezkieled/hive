@@ -127,8 +127,8 @@ input, typed text or anything from the screen.
 
 ### Installing it
 
-`deploy/windows/make-desktop-bundle.sh <folder> <origin>` builds the release program and
-puts it beside `deploy/windows/HiveDesktop.ps1`, the settings and their checksums. That
+`deploy/windows/make-desktop-bundle.sh <folder> <origin>` builds the release agent and its
+net helper and puts them beside `deploy/windows/HiveDesktop.ps1`, the settings and their checksums. That
 script installs, updates, checks, turns off and removes the agent, raised at the PC
 ([reference](../deploy/windows/README.md#the-desktop-agent-hivedesktopps1)); the captain's
 steps are [`docs/desktop/install.md`](../docs/desktop/install.md).
