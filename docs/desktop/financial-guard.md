@@ -391,7 +391,8 @@ of the screen first.
 **How often it trips on ordinary numbers.** Measured with the reference function over
 20,000 random rows of each shape, numbers parted by one space. The test
 `test_card_rule_false_alarm_rates` in `tests/desktop_protocol/test_crew_vectors.py` fails
-if a figure here goes stale.
+if the rule's measured rates move more than 3 points from these figures. It does not
+read this document, so a figure edited here is not caught by it.
 
 | One line holding | Trips |
 |---|---|
