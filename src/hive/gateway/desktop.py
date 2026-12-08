@@ -51,6 +51,16 @@ SERVICE = "HiveDesktop"
 ARM_CODE = "200"
 STATES = ("off", "idle", "armed", "enrol", "live", "ending", "fault")
 FAULT_WORDS = ("tailscale", "no-device", "port", "helper", "screen", "encoder", "settings")
+# Each fault word (protocol.md 12.3) in plain words, for the Desktop tab and the Machine page.
+FAULT_TEXT = {
+    "tailscale": "Tailscale is not running or not connected on the PC.",
+    "no-device": "No set-up device is known to Tailscale.",
+    "port": "The PC could not open its network port.",
+    "helper": "A helper on the PC would not start or kept stopping.",
+    "screen": "No session owns the PC’s screen, or capture failed.",
+    "encoder": "The PC could not start its video encoder.",
+    "settings": "The PC could not read its settings or its device list.",
+}
 POLL_STATES = frozenset({"armed", "enrol", "live", "ending"})  # re-read every 5 s
 UP_STATES = frozenset({"armed", "enrol", "live"})  # a pass lives while the agent is in one
 OPEN_STATES = frozenset({"idle", "fault", "armed", "live", "ending"})  # open and off may start
@@ -79,6 +89,7 @@ APPS = 16  # places in the agent's app list (tile 5's arg is 0 to 15)
 LABEL_LINK = b"hive-desktop/1 link\x00"
 LABEL_LINK_ACK = b"hive-desktop/1 link-ack\x00"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX64_ANY = re.compile(rb"[0-9a-fA-F]{64}")
 _ID16 = re.compile(r"^[0-9a-f]{16}$")
 _IDENTITY = re.compile(r"^04[0-9a-fA-F]{128}\r?\n$")
 _VERSION = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
@@ -195,8 +206,10 @@ def parse_identity(text: str) -> str | None:
 
 
 def parse_pairing_key(raw: bytes) -> bytes | None:
-    """The pairing key: exactly 32 bytes (section 5.3)."""
-    return raw if len(raw) == 32 else None
+    """The pairing key file: 64 hex digits, white space around them allowed, as the agent
+    reads it (section 10.3). The 32 bytes it holds, or None."""
+    text = raw.strip()
+    return bytes.fromhex(text.decode("ascii")) if _HEX64_ANY.fullmatch(text) else None
 
 
 def link_proof(key: bytes, desk_nonce: bytes, agent_nonce: bytes) -> bytes:
@@ -364,7 +377,7 @@ class DesktopService:
 
     def _pairing_key(self) -> bytes | None:
         try:
-            return parse_pairing_key(self.settings.desktop_pairing_key.read_bytes()[:33])
+            return parse_pairing_key(self.settings.desktop_pairing_key.read_bytes()[:256])
         except OSError:
             return None
 

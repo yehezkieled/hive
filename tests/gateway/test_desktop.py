@@ -154,7 +154,7 @@ def world(tmp_path: Path) -> World:
     root = tmp_path / "HiveDesktop"
     (root / "public").mkdir(parents=True)
     (root / "pairing").mkdir()
-    (root / "pairing" / "pairing.key").write_bytes(KEY)
+    (root / "pairing" / "pairing.key").write_text(KEY.hex() + "\r\n")
     (root / "public" / "identity.pub").write_text(IDENTITY + "\n")
     state = tmp_path / "sc-state"
     state.mkdir()
@@ -275,9 +275,14 @@ def test_sc_query_and_the_keys_are_read_strictly() -> None:
     assert parse_identity(IDENTITY.upper().replace("X", "x") + "\r\n") == IDENTITY
     assert parse_identity(IDENTITY) is None  # the line end is part of the format
     assert parse_identity("03" + "5a" * 64 + "\n") is None
-    assert parse_pairing_key(KEY) == KEY
-    assert parse_pairing_key(KEY.hex().encode()) is None
-    assert parse_pairing_key(KEY + b"\n") is None
+    # 64 hex digits, as the installer writes it and the agent reads it (protocol.md 10.3)
+    assert parse_pairing_key(KEY.hex().encode()) == KEY
+    assert parse_pairing_key(KEY.hex().upper().encode() + b"\r\n") == KEY
+    assert parse_pairing_key(b"  " + KEY.hex().encode() + b"\n") == KEY
+    assert parse_pairing_key(KEY) is None  # raw bytes are not the file's format
+    assert parse_pairing_key(KEY.hex()[:62].encode()) is None
+    assert parse_pairing_key(KEY.hex().encode() + b"00") is None
+    assert parse_pairing_key(KEY.hex().encode().replace(b"0", b"g", 1)) is None
     assert parse_pairing_key(b"short") is None
 
 

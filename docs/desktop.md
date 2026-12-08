@@ -113,7 +113,7 @@ loses focus or is hidden are released at once.
 | Variable | Default and meaning |
 |---|---|
 | `HIVE_GATEWAY_DESKTOP` | off; `on` turns the tab on |
-| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop`: the agent's data folder (`public/status.json`, `public/identity.pub`, and `pairing/pairing.key`, the link's pairing key: exactly 32 raw bytes) |
+| `HIVE_GATEWAY_DESKTOP_ROOT` | `/mnt/c/ProgramData/HiveDesktop`: the agent's data folder (`public/status.json`, `public/identity.pub`, and `pairing/pairing.key`, the link's pairing key: 64 hex digits, as the installer writes it and the agent reads it) |
 | `HIVE_GATEWAY_DESKTOP_SC` | `sc.exe` on `PATH`, else `/mnt/c/Windows/System32/sc.exe`: reads the service and sends the arm code; `off` never arms |
 | `HIVE_GATEWAY_DESKTOP_AUTH` | unset; `dev-none` signs off without a passkey (protocol.md 13) for a throwaway desk. The page then shows a red DEV banner; it still refuses an answer from outside `100.64.0.0/10`. A desk on the live port refuses to start with it. |
 | `HIVE_GATEWAY_PORT` | `8480`; the agent's link must name it in its `Host` |

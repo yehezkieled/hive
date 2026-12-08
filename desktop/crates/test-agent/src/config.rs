@@ -5,7 +5,7 @@
 //! ```json
 //! {
 //!   "address": "100.64.0.1:48446",
-//!   "origin": "https://desktop-lfme032.tailfb3900.ts.net:8446",
+//!   "origin": "https://pc.example.ts.net:8446",
 //!   "identity_key": "identity.key",
 //!   "desk": { "address": "127.0.0.1:8480", "pairing_key": "pairing.key" },
 //!   "devices": [
