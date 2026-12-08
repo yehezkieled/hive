@@ -10,6 +10,7 @@ refusals. They also prove that the crew channel left the captain's own vectors a
 from __future__ import annotations
 
 import json
+import random
 
 import pytest
 
@@ -464,3 +465,37 @@ def test_card_number_rule(vectors: dict) -> None:
     assert not crew.has_card_number("4242- 4242- 4242- 4242")
     assert crew.has_card_number("card: 4242 4242 4242 4242.")
     assert crew.has_card_number("4242 4242 4242 4242 4242 4242 4242 4242")  # two in one run
+
+
+def test_card_rule_false_alarm_rates() -> None:
+    """The rates financial-guard.md states (section 5, R9, open decision 2) still hold."""
+    rng = random.Random(39)
+
+    def row(count: int, low: int, high: int) -> str:
+        return " ".join(str(rng.randint(low, high)) for _ in range(count))
+
+    shapes = {
+        "six prices": (84, lambda: " ".join(f"{rng.uniform(0, 1000):.2f}" for _ in range(6))),
+        "eight numbers of up to five digits": (54, lambda: row(8, 0, 99999)),
+        "six numbers of up to four digits": (33, lambda: row(6, 0, 9999)),
+        "six four-digit numbers": (27, lambda: row(6, 1000, 9999)),
+        "four six-digit numbers": (19, lambda: row(4, 100000, 999999)),
+        "one random 16-digit number": (10, lambda: f"{rng.randrange(10**16):016d}"),
+        "a date and a time": (
+            0,
+            lambda: (
+                f"{rng.randint(2000, 2030)}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d} "
+                f"{rng.randint(0, 23):02d}:{rng.randint(0, 59):02d}:{rng.randint(0, 59):02d}"
+            ),
+        ),
+    }
+    rows = 4000
+    for name, (stated, make) in shapes.items():
+        rate = 100 * sum(crew.has_card_number(make()) for _ in range(rows)) / rows
+        assert abs(rate - stated) <= 3, (name, rate)
+    for certain in (
+        "0.00 0.00 0.00 0.00 0.00",
+        "1024 2048 4096 8192 16384",
+        "v1.2.3 10.0.19045.3803",
+    ):
+        assert crew.has_card_number(certain), certain

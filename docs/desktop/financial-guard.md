@@ -380,13 +380,39 @@ for phone numbers: an earlier draft skipped a run that followed a plus sign, and
 card-length stretch after a plus sign had to be caught as well, nothing useful was left
 of it, so it is removed. `+62 812-3456-7899` is a hit.
 
-The rule errs towards yes, and false alarms are part of it. One in ten random numbers
-of the right length passes the Luhn check, so a long order number, a tracking number, a
-13-digit phone number or a time in milliseconds will sometimes trip. Because white space
-joins groups, a line of small numbers (a table row, a date beside a time) is one run,
-and any stretch of its whole groups that fits rule 5 is a hit; for pictures, G9 joins
-everything on one line of the screen first. That costs a new grant. A miss does not come
-back.
+The rule errs towards yes, and false alarms are part of it. They are common on ordinary
+numbers. One in ten random numbers of the right length passes the Luhn check, so a long
+order number, a tracking number, a 13-digit phone number or a time in milliseconds trips
+about one time in ten. Because white space and full stops join groups, a line of numbers
+(a table row, a row of prices) is one run with many stretches of whole groups in it, and
+any one of them that fits rule 5 is a hit; for pictures, G9 joins everything on one line
+of the screen first.
+
+**How often it trips on ordinary numbers.** Measured with the reference function over
+20,000 random rows of each shape, numbers parted by one space. The test
+`test_card_rule_false_alarm_rates` in `tests/desktop_protocol/test_crew_vectors.py` fails
+if a figure here goes stale.
+
+| One line holding | Trips |
+|---|---|
+| Six prices, such as `12.50 340.99` | about 84% |
+| Eight numbers of up to five digits | about 54% |
+| Six numbers of up to four digits | about 33% |
+| Six four-digit numbers (years, sizes) | about 27% |
+| Four six-digit numbers | about 19% |
+| One random 16-digit number | about 10% |
+| A date and a time, such as `2026-12-09 14:03:22` | 0% |
+
+Some lines are certain hits, not chance: `0.00 0.00 0.00 0.00 0.00` (a stretch of nothing
+but zeros passes the Luhn check), `1024 2048 4096 8192 16384` and
+`v1.2.3 10.0.19045.3803`.
+
+What this means: a grant on a spreadsheet, or any still with a table, a file listing with
+sizes or a log on screen, will usually end at the first still (G9, reason 7), and in
+hand-over the PC then locks. The same holds for G11 when the crew types numbers key by
+key with Tab or a space between them. Nothing leaks; the cost is stopped work and a new
+grant. A miss does not come back. Whether the rule stays this strict is the captain's
+[open decision 2](#11-choices-and-a-recommendation).
 
 **What the rule still misses.** Stated plainly, and repeated in R2:
 
@@ -475,7 +501,7 @@ anywhere, or types a real card number. The tests use:
 | Unit tests | CI, with the Linux test agent's crew mode | The gate for every verdict and every state; masking; table loading; the fail-closed timer; the log's words |
 | Build test | CI | G15 |
 | Scripts K.6 a to l | The real PC, booked, captain present | Each rule against real windows |
-| **Miss rate** | The real PC | A set of test card pages drawn in the fonts, sizes, scales, themes and zoom levels the PC really shows, at still scales 1, 2 and 4. Each is put through G9. The number missed is written down. Any miss is a finding, and the measured rate goes into [section 10](#10-residual-risk) in place of the word "sometimes". |
+| **Miss rate** | The real PC | A set of test card pages drawn in the fonts, sizes, scales, themes and zoom levels the PC really shows, at still scales 1, 2 and 4. Each is put through G9. The number missed is written down. Any miss is a finding, and the measured rate goes into [section 10](#10-residual-risk), R2. |
 | **Latency** | The real PC | The time from a stand-in money window appearing to the input gate closing, measured 100 times. The worst case is written into R3. |
 | Review | - | The security lane, against S37 to S42 and this document, by an instance that did not write the code |
 
@@ -632,10 +658,25 @@ the guard until it is added at the PC. The baseline goes stale without updates.
 
 ### R9. False alarms, and stopping on purpose
 
-The rules err towards yes, so work will sometimes stop for a tracking number, a phone
-number, a row of figures in a table or a page that mentions checkout
-([section 5](#5-the-card-number-rule)). Anything running as him can also make the guard
-trip on purpose by opening a browser. Both only stop the crew.
+The rules err towards yes, and the card-number rule trips on ordinary numbers often.
+Measured with the reference function over 20,000 random rows of each shape
+([section 5](#5-the-card-number-rule) has the table): one line holding six prices such
+as `12.50 340.99` trips about 84% of the time; eight numbers of up to five digits about
+54%; six numbers of up to four digits about 33%; six four-digit numbers (years, sizes)
+about 27%; four six-digit numbers about 19%; one random 16-digit number, such as a
+tracking number, about 10%; a date and a time such as `2026-12-09 14:03:22` 0%. Certain
+hits, not chance: `0.00 0.00 0.00 0.00 0.00`, `1024 2048 4096 8192 16384` and
+`v1.2.3 10.0.19045.3803`.
+
+So a grant on a spreadsheet, or any still with a table, a file listing with sizes or a
+log on screen, will usually end at the first still (G9, reason 7), and in hand-over the
+PC then locks. The same holds for G11 when the crew types numbers key by key with Tab or
+a space between them. A page that mentions checkout can stop work as well. Nothing
+leaks; the cost is stopped work. A narrower rule is the captain's
+[open decision 2](#11-choices-and-a-recommendation).
+
+Anything running as him can also make the guard trip on purpose by opening a browser.
+Both only stop the crew.
 
 ### R10. The review store
 
@@ -699,6 +740,34 @@ with keeping money off this PC (C1). The installed setting stays `any` and the c
 stays 4 until he answers: it is his call. Nothing of the crew channel is built until he
 has answered it. The channel does not wait for the earlier checkpoints; its first code
 waits for this one answer.
+
+**Open decision 2, for the captain, wanted together with open decision 1.** The
+card-number rule strict, as written, or a narrower rule that stops less ordinary work on
+tables of numbers. As written it ends a grant on most rows of prices and on many rows of
+plain numbers ([section 5](#5-the-card-number-rule), R9). Until he answers, the rule
+stays strict as written; it is not changed without him.
+
+Recommended: the narrower rule, which adds two conditions to rule 5: (a) a stretch of
+nothing but zeros is not a card number; (b) every group of the stretch but the last has
+four or more digits. It is a proposal and is not in the reference or the vectors.
+Measured the same way with that variant:
+
+| One line holding | Strict, as written | Narrower |
+|---|---|---|
+| Six prices | about 84% | about 0% |
+| Eight numbers of up to five digits | about 54% | about 53% |
+| Six numbers of up to four digits | about 33% | about 21% |
+| Six four-digit numbers | about 27% | about 27% |
+| Four six-digit numbers | about 19% | about 19% |
+
+`0.00 0.00 0.00 0.00 0.00` and `v1.2.3 10.0.19045.3803` stop tripping;
+`1024 2048 4096 8192 16384` still trips. Every hit among the `card_scan` vectors stays a
+hit but one: `+62 812-3456-7899`, the stretch written as a phone number, whose first
+groups have two and three digits. That is what the narrower rule newly misses: a card
+number written in groups shorter than four digits, such as pairs of digits, or digit by
+digit with spaces. Neither rule helps rows of numbers of four or more digits, which trip
+about a fifth to a half of the time under both. That is the price of joining groups
+across white space, which is what catches a card number drawn in boxes.
 
 | # | Choice | Reduces | Costs |
 |---|---|---|---|

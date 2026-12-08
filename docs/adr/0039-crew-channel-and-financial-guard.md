@@ -129,12 +129,19 @@ a financial guard that the PC enforces.
 - **A SYSTEM process now reads more of what the user's programs supply** (window titles,
   program names, field types) to sense the screen. That is new attack surface next to
   SYSTEM rights and gets its own review.
-- **One decision is open and comes first.** "Never touch my financials" is not fully met
-  with hand-over allowed at any tier, the installed setting: a browser the crew starts at
-  tier 4 can run a page before the guard trips, and in hand-over nobody is watching. The
-  recommendation is hand-over for one-app grants only, with money kept off this PC. The
-  installed setting stays as it is until he answers, and nothing of the crew channel is
-  built until he has.
+- **Two decisions are open. The first comes before any crew code.** "Never touch my
+  financials" is not fully met with hand-over allowed at any tier, the installed
+  setting: a browser the crew starts at tier 4 can run a page before the guard trips,
+  and in hand-over nobody is watching. The recommendation is hand-over for one-app
+  grants only, with money kept off this PC. The installed setting stays as it is until
+  he answers, and nothing of the crew channel is built until he has. The second is
+  wanted with it: the card-number rule strict, as written, or narrower. As written it ends a grant on about 84% of lines holding six
+  prices and on a fifth to a half of rows of plain numbers; nothing leaks, the cost is
+  stopped work. The recommendation is the narrower rule (a stretch of nothing but zeros
+  is not a card number, and every group but the last has four or more digits), which
+  newly misses a card number written in groups shorter than four digits. The rule stays
+  strict as written until he answers. Both are at the top of
+  [`financial-guard.md`, section 11](../desktop/financial-guard.md#11-choices-and-a-recommendation).
 - **He has choices to answer**, listed with a recommendation in
   [`financial-guard.md`, section 11](../desktop/financial-guard.md#11-choices-and-a-recommendation):
   keep saved cards and bank sign-ins off this PC; no browser of his for the crew, ever;

@@ -1126,6 +1126,20 @@ ceiling stays 4 until he answers: it is his call. Nothing of the crew channel is
 until he has answered it. The channel does not wait for the earlier checkpoints; its first
 code waits for this one answer.
 
+**Open decision 2, for the captain, wanted together with open decision 1.** The
+card-number rule strict, as written, or a narrower rule that stops less ordinary work on
+tables of numbers. As written, one line of six prices on screen ends the grant about 84%
+of the time, and rows of plain numbers a fifth to a half of the time
+([financial-guard.md, section 5](financial-guard.md#5-the-card-number-rule)). Until he
+answers, the rule stays strict as written; it is not changed without him. Recommended:
+the narrower rule, which adds two conditions to rule 5: (a) a stretch of nothing but
+zeros is not a card number; (b) every group of the stretch but the last has four or more
+digits. It takes rows of prices to about 0% and newly misses a card number written in
+groups shorter than four digits; neither rule helps rows of numbers of four or more
+digits. The measured figures for both, and the one `card_scan` vector that would stop
+being a hit, are at the top of
+[financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
+
 Nothing in this document has run on Windows. Each row is `[UNSURE]` until its test is
 done. The tests marked "probe" read and change nothing on the PC beyond their own
 window and are captain steps like every other Windows run
