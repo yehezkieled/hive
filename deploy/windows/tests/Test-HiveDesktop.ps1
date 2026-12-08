@@ -164,7 +164,7 @@ Assert-Equal '0001ff' (ConvertTo-HiveHex (ConvertTo-HiveFixedBytes ([byte[]](1, 
 # The program folder: LOCAL SERVICE (the net helper) and everyone read and run; only
 # SYSTEM and administrators write (protocol.md 10.3).
 Assert-Equal 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;WD)(A;OICI;0x1200a9;;;LS)' (Get-HiveProgramSddl) 'program folder rules'
-# The net helper's account is named by no private folder (protocol.md 10.7).
+# The net helper's account is named by no private folder (protocol.md, the net helper rights).
 foreach ($v in (Get-HiveDesktopFolderSddl 'S-1-5-21-1-2-3-1001').Values) { Assert-False ($v -match ';;;(LS|WD|AU|BU)\)' -and $v -notmatch '^D:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)\((A;;0x1200a9;;;WD|A;OICI;FR;;;WD)\)$') "no wide reader: $v" }
 
 # ---- the door ----------------------------------------------------------------------------------
@@ -182,7 +182,7 @@ Assert-Equal 'open' (Get-HiveDoorVerdict @($tail) $false 'live') 'no scoped rule
 Assert-Equal 'open' (Get-HiveDoorVerdict @($tail, $any) $true 'live') 'bound on every address: open'
 Assert-Equal 'open' (Get-HiveDoorVerdict @($tail) $true 'idle') 'bound while the agent says idle: open'
 
-# The service's armed rule (protocol.md 10.8), as Get-HiveRuleView reads it.
+# The service's armed rule (protocol.md, Tailscale and the packet filters), as Get-HiveRuleView reads it.
 $net = 'C:\Program Files\Hive\Desktop\hive-desktop-net.exe'
 $rule = [pscustomobject]@{ Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'UDP'; LocalPort = @('48446')
   RemoteAddress = @('100.101.102.104', '100.70.1.2/255.255.255.255'); Program = $net; Profile = 'Any' }

@@ -3,7 +3,8 @@
 
 /// The program's own folder: helpers are started only from here.
 pub const PROGRAM_DIR: &str = r"C:\Program Files\Hive\Desktop";
-/// The net helper's program: the packet filters apply to it alone (protocol.md 10.7).
+/// The net helper's program: the packet filters apply to it alone
+/// (protocol.md, Tailscale and the packet filters).
 pub const NET_PROGRAM: &str = r"C:\Program Files\Hive\Desktop\hive-desktop-net.exe";
 /// The settings.
 pub const SETTINGS: &str = r"C:\ProgramData\HiveDesktop\config\settings.json";
@@ -63,7 +64,7 @@ mod tests {
         .replace('\'', "''");
         let command = format!(
             ". '{script}'; $l = Get-HiveDesktopLayout; $f = Get-HiveDesktopFolderSddl '{SID}'; \
-             $l.Service; $l.EventSource; $l.ProgramDir; $l.Settings; $l.IdentityKey; \
+             $l.Service; $l.EventSource; $l.ProgramDir; $l.NetExe; $l.Settings; $l.IdentityKey; \
              $l.PairingKey; $l.Status; $l.OffMarker; $l.AuditLog; \
              $f['config']; $f['devices']; $f['secret']; $f['public']; $f['pairing']"
         );
@@ -91,6 +92,7 @@ mod tests {
                 SERVICE,
                 EVENT_SOURCE,
                 PROGRAM_DIR,
+                NET_PROGRAM,
                 SETTINGS,
                 IDENTITY_KEY,
                 PAIRING_KEY,

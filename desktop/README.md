@@ -104,7 +104,8 @@ the net helper's packet filters (Windows Filtering Platform bounds plus a Window
 admit, only while armed), as protocol.md 10.7 describes; both are still unproven on the
 PC (`deploy/windows/Probe-HiveDesktopTailnet.ps1` is the read-only probe for them). The
 net helper runs as a cut-down `LOCAL SERVICE` at Low integrity (protocol.md 10.8), which
-only the PC can prove too; the installer makes no account for it. The passkey check is the auth lane's (`hive-desktop-auth`).
+only the PC can prove too; the installer makes no account for it. The passkey check is
+the auth lane's (`hive-desktop-auth`).
 What the agent does not do yet: it captures nothing (lane P), so a signed-off client gets
 no picture yet; and it sends no Ctrl+Alt+Del (open point 14).
 

@@ -9,7 +9,7 @@ reference behind it.
 | `Install-HiveAnywhere.ps1` | The one-sitting script. Run once as administrator. Idempotent; `-WhatIf` previews. |
 | `Register-HiveWsl.ps1` | The WSL keep-alive task. The installer calls it with `-LogonOnly`. Also usable alone (see `docs/fleet-up.md`). |
 | `HiveAdminHelper.ps1` | The narrow admin helper. Copied by the installer to `C:\Program Files\Hive\AdminHelper\`. |
-| `Probe-HiveDesktopTailnet.ps1` | Read-only probe for the desktop agent's Tailscale reading and packet filters ([protocol.md 10.7](../../docs/desktop/protocol.md#107-tailscale-and-the-packet-filters)). Run raised; changes nothing. |
+| `Probe-HiveDesktopTailnet.ps1` | Read-only probe for the desktop agent's Tailscale reading and packet filters ([protocol.md](../../docs/desktop/protocol.md), Tailscale and the packet filters). Run raised; changes nothing. |
 | `HiveDesktop.ps1` | The remote desktop agent: `install`, `update`, `verify`, `off`, `uninstall`. Raised, except `verify`. See [below](#the-desktop-agent-hivedesktopps1). |
 | `desktop-settings.json` | The agent's settings as shipped, with a placeholder origin; `make-desktop-bundle.sh` puts the desk's own in. |
 | `make-desktop-bundle.sh` | Builds `hive-desktop.exe` and `hive-desktop-net.exe` on this host and puts them, `HiveDesktop.ps1`, the settings and `SHA256SUMS` in one folder. |
@@ -175,7 +175,7 @@ If there was no `.wslconfig` before, delete it instead of moving the backup.
 ## The desktop agent: HiveDesktop.ps1
 
 The installer of `hive-desktop.exe`, the Desktop tab's agent, and its net helper
-`hive-desktop-net.exe` (protocol.md 10.7). The captain's steps are
+`hive-desktop-net.exe` (protocol.md, the net helper rights). The captain's steps are
 [`docs/desktop/install.md`](../../docs/desktop/install.md); the contract is
 [`docs/desktop/protocol.md`](../../docs/desktop/protocol.md) section 10. It downloads
 nothing. Every step checks first and reports `changed`, `unchanged`, `ok`, `info`,
@@ -196,7 +196,7 @@ is 1 if any step failed or `verify` found a problem.
 | Settings | `config\settings.json`: the settings file with `owner_sid` added (and `port` 48446 if absent), UTF-8 without a byte order mark. Warns when a tile's program does not exist. | Byte for byte the same. |
 | Event Log source | `HiveDesktop` in the Application log. | Exists. |
 | Service | `HiveDesktop`: `"C:\Program Files\Hive\Desktop\hive-desktop.exe" service`, LocalSystem, automatic; restart after 5 s, 5 s, 60 s on failure; rules `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCRPWPDTLOCRRC;;;<captain>)`, so no other account can query, start, stop or arm it. | Same program, start, account and rules. |
-| Firewall | No rule is made: the service adds `Hive Desktop net helper (armed)` (group `Hive Desktop`; inbound allow, UDP on its port, for `hive-desktop-net.exe`, from the enrolled devices' addresses) only while armed, and removes it (protocol.md 10.8). Any other rule naming either program or in the `Hive Desktop` group is removed. | No such other rule. |
+| Firewall | No rule is made: the service adds `Hive Desktop net helper (armed)` (group `Hive Desktop`; inbound allow, UDP on its port, for `hive-desktop-net.exe`, from the enrolled devices' addresses) only while armed, and removes it (protocol.md, Tailscale and the packet filters). Any other rule naming either program or in the `Hive Desktop` group is removed. | No such other rule. |
 | Start | Starts the service; when the keys or settings step changed something, stops and starts a running service, since the agent reads them only when it starts. Reads `public\status.json`. A `fault` is a problem. | Running, and keys and settings unchanged. |
 | Verify | As below. | - |
 
@@ -212,7 +212,7 @@ Unchanged when both hashes are already the installed ones. Settings, keys and de
 Changes nothing. Prints: the service (state, start, account, program) and its
 permissions; the agent's `status.json`; both programs and their hashes; each firewall
 profile; every rule for the programs or in the `Hive Desktop` group, with its port and
-addresses (the armed rule is checked against protocol.md 10.8 and is a problem while the
+addresses (the armed rule is checked against protocol.md, Tailscale and the packet filters and is a problem while the
 agent is not armed; any other rule is a problem); the packet filters with "Hive" in
 their name (raised only, from `netsh wfp show filters`); what is bound to the UDP port
 and by which process (anything but the net helper is a problem); how many of each
