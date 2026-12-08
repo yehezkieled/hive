@@ -105,13 +105,23 @@ admit, only while armed), as protocol.md 10.7 describes; both are still unproven
 PC (`deploy/windows/Probe-HiveDesktopTailnet.ps1` is the read-only probe for them). The
 net helper runs as a cut-down `LOCAL SERVICE` at Low integrity (protocol.md 10.8), which
 only the PC can prove too. The passkey check is the auth lane's (`hive-desktop-auth`).
-What the agent does not do yet: it captures nothing (lane P), so a signed-off client gets
-no picture yet; and it sends no Ctrl+Alt+Del (open point 14).
+What the agent does not do yet: it sends no Ctrl+Alt+Del (open point 14).
+
+The session helper sends the picture while a connection is attached: desktop duplication
+of the primary display on whichever desktop has input (the user's, or Winlogon's for the
+lock screen, the sign-in screen and admin prompts), opened again on a fresh thread each
+time Windows switches desktop; NVENC when it opens and encodes its probe picture, the
+software encoder otherwise or after NVENC fails; `VIDEO` to the net helper and
+`FEEDBACK` into the ladder over its media pipe, which the supervisor relays (protocol.md
+10.4); the pointer and `SCREEN`'s picture figures through the supervisor.
 
 What fails on the PC is written to `C:\ProgramData\HiveDesktop\diag.log` (SYSTEM and
 administrators only): each step that failed with its Windows error, and the net
 helper's own lines, cut to printable text and rate-held. It holds no keys and no
-message bytes.
+message bytes. The session helper keeps its own, `session-helper.log` beside it (moved
+to `session-helper.old.log` at 1 MiB, same access): desktop switches, capture and
+encoder choices with Windows' errors, and a picture summary every 10 s. It never holds
+input, typed text or anything from the screen.
 
 ### Turning it off at the PC
 

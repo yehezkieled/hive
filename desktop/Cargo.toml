@@ -24,6 +24,7 @@ hive-desktop-client = { path = "crates/client" }
 hive-desktop-test-agent = { path = "crates/test-agent" }
 hive-desktop-netsim = { path = "crates/netsim" }
 hive-desktop-media = { path = "crates/media" }
+hive-desktop-media-win = { path = "crates/media-win" }
 hive-desktop-softenc = { path = "crates/softenc" }
 hive-desktop-auth = { path = "crates/auth" }
 hive-desktop-auth-console = { path = "crates/auth-console" }

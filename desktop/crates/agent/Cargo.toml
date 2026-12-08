@@ -16,12 +16,15 @@ hive-desktop-pipe.workspace = true
 hive-desktop-audit.workspace = true
 hive-desktop-auth.workspace = true
 hive-desktop-auth-console.workspace = true
+hive-desktop-media.workspace = true
+hive-desktop-ladder.workspace = true
 hex.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 hive-desktop-keys.workspace = true
 hive-desktop-supervisor.workspace = true
 hive-desktop-session.workspace = true
+hive-desktop-media-win.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
@@ -31,6 +34,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Environment",
     "Win32_System_EventLog",
     "Win32_System_IO",

@@ -21,6 +21,11 @@ pub const STATUS: &str = r"C:\ProgramData\HiveDesktop\public\status.json";
 pub const AUDIT_LOG: &str = r"C:\ProgramData\HiveDesktop\audit.log";
 /// The diagnostic log: what failed, for the first runs (SYSTEM and administrators only).
 pub const DIAG_LOG: &str = r"C:\ProgramData\HiveDesktop\diag.log";
+/// The session helper's diagnostic log: the picture and the desktops, never input or
+/// anything from the screen. Administrators and SYSTEM only.
+pub const SESSION_LOG: &str = r"C:\ProgramData\HiveDesktop\session-helper.log";
+/// The log before the last one, kept when it grows past its size.
+pub const SESSION_LOG_OLD: &str = r"C:\ProgramData\HiveDesktop\session-helper.old.log";
 /// The raised console's pipe.
 pub const CONSOLE_PIPE: &str = r"\\.\pipe\HiveDesktop.console";
 /// The service's name.
