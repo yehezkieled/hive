@@ -83,8 +83,10 @@ cargo xwin build --target x86_64-pc-windows-msvc -p hive-desktop-media-win
 ```
 
 Nothing here is built on, copied to or run on the PC. CI's `desktop-windows` job lints
-and tests `media`, `softenc` and `media-win` on a Windows runner (decision D5: a Windows
-runner only tests); the runner has no NVIDIA card, so it runs the unit tests, not NVENC.
+and tests `media`, `softenc`, `media-win`, `agent`, `supervisor`, `session`, `pipe`,
+`audit` and `auth-console` on a Windows runner (decision D5: a Windows runner only
+tests). The runner has no NVIDIA card, so it runs the unit tests, not NVENC; and it does
+not install or start the service, so the agent's Win32 layer is linted there, not run.
 
 | Crate | What it is | Contract |
 |---|---|---|
