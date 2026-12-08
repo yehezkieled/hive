@@ -79,6 +79,7 @@ APPS = 16  # places in the agent's app list (tile 5's arg is 0 to 15)
 LABEL_LINK = b"hive-desktop/1 link\x00"
 LABEL_LINK_ACK = b"hive-desktop/1 link-ack\x00"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX64_ANY = re.compile(r"[0-9a-fA-F]{64}")
 _ID16 = re.compile(r"^[0-9a-f]{16}$")
 _IDENTITY = re.compile(r"^04[0-9a-fA-F]{128}\r?\n$")
 _VERSION = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
@@ -195,8 +196,13 @@ def parse_identity(text: str) -> str | None:
 
 
 def parse_pairing_key(raw: bytes) -> bytes | None:
-    """The pairing key: exactly 32 bytes (section 5.3)."""
-    return raw if len(raw) == 32 else None
+    """The pairing key file (section 5.3, 10.3): 64 hex digits, surrounding white space
+    allowed, read the same way the agent reads it. The key is the 32 bytes they spell."""
+    try:
+        text = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None
+    return bytes.fromhex(text) if _HEX64_ANY.fullmatch(text) else None
 
 
 def link_proof(key: bytes, desk_nonce: bytes, agent_nonce: bytes) -> bytes:
@@ -364,7 +370,7 @@ class DesktopService:
 
     def _pairing_key(self) -> bytes | None:
         try:
-            return parse_pairing_key(self.settings.desktop_pairing_key.read_bytes()[:33])
+            return parse_pairing_key(self.settings.desktop_pairing_key.read_bytes()[:256])
         except OSError:
             return None
 

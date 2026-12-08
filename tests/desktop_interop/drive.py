@@ -1,0 +1,272 @@
+"""Drives the desk's Desktop page in Chrome against the Rust test agent, over the Chrome
+DevTools Protocol with trusted input: two taps, offer and answer through the desk, ICE to
+the ICE-lite agent, sign-off (a virtual-authenticator passkey, or DEV_ASSERT on a dev-none
+desk), the picture, a click and three keys, Extend (a fresh passkey touch) and Close.
+
+Writes ``result.json`` and screenshots into the run folder and exits 0 only when every step
+passed.
+
+usage: drive.py <run-dir> [dev-none]
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import sys
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import websockets
+
+RUN = Path(sys.argv[1])
+DEV = len(sys.argv) > 2 and sys.argv[2] == "dev-none"
+URL = "https://localhost:18481/machine/desktop"
+SHOTS = RUN / "shots"
+PC = "100.64.0.1"
+
+STATE = """(() => { const t = id => (document.getElementById(id) || {}).textContent;
+  const v = document.getElementById('dsk-video');
+  return {state: t('dsk-state'), msg: t('dsk-msg-text'), who: t('dsk-who'), note: t('dsk-note'),
+    bar: (document.getElementById('dsk-bar') || {dataset: {}}).dataset.s,
+    w: v && v.videoWidth, h: v && v.videoHeight}; })()"""
+
+STATS = """(async () => { const r = []; const pc = window.__pc; if (!pc) return [];
+  (await pc.getStats()).forEach(s => { if (['candidate-pair', 'local-candidate',
+    'remote-candidate', 'inbound-rtp'].includes(s.type)) r.push(s); }); return r; })()"""
+
+# The decoded picture's colour at (fx, fy), and how many bright pixels the scancode strip
+# under the test picture's blocks holds.
+PIXELS = """(() => { const v = document.getElementById('dsk-video');
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  const g = c.getContext('2d'); g.drawImage(v, 0, 0);
+  const p = g.getImageData(Math.floor(c.width * %f), Math.floor(c.height * %f), 1, 1).data;
+  const s = g.getImageData(0, Math.floor(c.height * 0.74), Math.floor(c.width * 0.5),
+    Math.floor(c.height * 0.12)).data;
+  let n = 0; for (let i = 0; i < s.length; i += 4) n += s[i] > 128 ? 1 : 0;
+  return {block: [p[0], p[1], p[2]], strip: n}; })()"""
+
+# A read-only handle on the page's peer connection, for getStats and its configuration.
+HOOK = """(() => { const P = window.RTCPeerConnection;
+  window.RTCPeerConnection = function (c) { const pc = new P(c); window.__pc = pc;
+    window.__config = JSON.stringify(c); return pc; };
+  window.RTCPeerConnection.prototype = P.prototype; })();"""
+
+
+class CDP:
+    def __init__(self, ws: Any) -> None:
+        self.ws, self.n = ws, 0
+        self.events: list[dict] = []
+        self.waiting: dict[int, asyncio.Future] = {}
+        self.reader = asyncio.ensure_future(self._read())
+
+    async def _read(self) -> None:
+        async for raw in self.ws:
+            m = json.loads(raw)
+            if m.get("id") in self.waiting:
+                self.waiting.pop(m["id"]).set_result(m)
+            elif "method" in m:
+                self.events.append(m)
+
+    async def __call__(self, method: str, **params: Any) -> dict:
+        self.n += 1
+        fut = asyncio.get_running_loop().create_future()
+        self.waiting[self.n] = fut
+        await self.ws.send(json.dumps({"id": self.n, "method": method, "params": params}))
+        m = await asyncio.wait_for(fut, 30)
+        if "error" in m:
+            raise RuntimeError(f"{method}: {m['error']}")
+        return m.get("result", {})
+
+    async def js(self, expr: str) -> Any:
+        r = await self("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in r:
+            raise RuntimeError(f"js: {r['exceptionDetails']}")
+        return r["result"].get("value")
+
+    async def shot(self, name: str) -> None:
+        r = await self("Page.captureScreenshot", format="png")
+        (SHOTS / f"{name}.png").write_bytes(base64.b64decode(r["data"]))
+
+    async def click(self, x: float, y: float) -> None:
+        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+            extra = {} if kind == "mouseMoved" else {"button": "left", "clickCount": 1}
+            await self("Input.dispatchMouseEvent", type=kind, x=x, y=y, **extra)
+
+    async def key(self, key: str, code: str, vk: int, text: str) -> None:
+        d = {"key": key, "code": code, "windowsVirtualKeyCode": vk}
+        await self("Input.dispatchKeyEvent", type="keyDown", text=text, **d)
+        await self("Input.dispatchKeyEvent", type="keyUp", **d)
+
+
+async def until(c: CDP, pred: Any, timeout: float) -> tuple[dict, bool]:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while True:
+        st = await c.js(STATE)
+        if pred(st):
+            return st, True
+        if loop.time() > end:
+            return st, False
+        await asyncio.sleep(0.25)
+
+
+def agent_log() -> str:
+    return "\n".join(
+        line for line in (RUN / "agent.log").read_text().splitlines() if "OpenH264" not in line
+    )
+
+
+async def main() -> int:
+    SHOTS.mkdir(exist_ok=True)
+    out: dict[str, Any] = {"dev": DEV, "steps": []}
+
+    def step(name: str, ok: bool, **detail: Any) -> None:
+        out["steps"].append({"step": name, "ok": bool(ok), **detail})
+        line = json.dumps(detail, default=str)[:300]
+        print(("PASS " if ok else "FAIL ") + name, line, flush=True)
+
+    req = urllib.request.Request("http://127.0.0.1:9333/json/new?about:blank", method="PUT")
+    target = json.load(urllib.request.urlopen(req))
+    async with websockets.connect(target["webSocketDebuggerUrl"], max_size=None) as ws:
+        c = CDP(ws)
+        for domain in ("Page", "Runtime", "Log"):
+            await c(f"{domain}.enable")
+        await c("Page.addScriptToEvaluateOnNewDocument", source=HOOK)
+        authenticator = ""
+        if not DEV:
+            v = json.loads((RUN / "vauth.json").read_text())
+            await c("WebAuthn.enable", enableUI=False)
+            options = {
+                "protocol": "ctap2",
+                "transport": "internal",
+                "hasResidentKey": True,
+                "hasUserVerification": True,
+                "isUserVerified": True,
+                "automaticPresenceSimulation": True,
+            }
+            a = await c("WebAuthn.addVirtualAuthenticator", options=options)
+            authenticator = a["authenticatorId"]
+            credential = {
+                "credentialId": v["credentialId"],
+                "isResidentCredential": False,
+                "rpId": v["rpId"],
+                "privateKey": v["privateKey"],
+                "signCount": 0,
+            }
+            await c("WebAuthn.addCredential", authenticatorId=authenticator, credential=credential)
+        await c("Page.navigate", url=URL)
+        await asyncio.sleep(2)
+        await c.shot("01-gate")
+        dev = await c.js("document.getElementById('dsk').getAttribute('data-dev')")
+        step("page", dev == ("1" if DEV else "0"), data_dev=dev)
+
+        # Two taps on "Whole screen" (tile 6): the first asks to confirm, the second opens.
+        for _ in range(2):
+            await c.js("document.querySelector('.dgate [data-tile=\"6\"]').click()")
+            await asyncio.sleep(0.8)
+        st, ok = await until(c, lambda s: (s["w"] or 0) > 0 and s["bar"] == "live", 25)
+        await c.shot("02-live")
+        step("live picture", ok, **st)
+        if not ok:
+            out["agent_log"] = agent_log()[-3000:]
+            return finish(out, c)
+
+        stats = await c.js(STATS)
+        config = await c.js("window.__config")
+        cands = {s["id"]: s for s in stats if s["type"].endswith("-candidate")}
+        pairs = [
+            (
+                cands[p["localCandidateId"]].get("address"),
+                cands[p["remoteCandidateId"]].get("address"),
+                cands[p["remoteCandidateId"]].get("port"),
+            )
+            for p in stats
+            if p["type"] == "candidate-pair" and p.get("nominated")
+        ]
+        step(
+            "one pair to the agent's tailnet address, no ICE server",
+            len(pairs) == 1 and pairs[0][1] == PC and '"iceServers":[]' in (config or ""),
+            pairs=pairs,
+            config=config,
+        )
+        inbound = [s for s in stats if s["type"] == "inbound-rtp"]
+        frames = inbound[0].get("framesDecoded", 0) if inbound else 0
+        step("H.264 decoded", frames > 0, frames=frames)
+        log = agent_log()
+        signed = "dev-assert conn=1: passkey check skipped" in log
+        step(
+            "sign-off by the expected route",
+            signed if DEV else ("ready conn=1" in log and not signed),
+            dev=DEV,
+        )
+
+        # A click and three keys. The test picture shows what the agent received: the
+        # clicked block changes colour and the scancodes are drawn under the blocks. Both
+        # are read from the decoded video.
+        rect = await c.js(
+            "(() => { const r = document.getElementById('dsk-video').getBoundingClientRect();"
+            " return [r.x, r.y, r.width, r.height]; })()"
+        )
+        vw, vh = st["w"], st["h"]
+        scale = min(rect[2] / vw, rect[3] / vh)  # letterboxed: object-fit contain
+        ox = rect[0] + (rect[2] - vw * scale) / 2
+        oy = rect[1] + (rect[3] - vh * scale) / 2
+        fx, fy = 0.125, 0.6  # inside the first block
+        before = await c.js(PIXELS % (fx, fy))
+        await c.click(ox + vw * scale * fx, oy + vh * scale * fy)
+        await asyncio.sleep(0.4)
+        for key in (("h", "KeyH", 72, "h"), ("i", "KeyI", 73, "i"), ("Enter", "Enter", 13, "\r")):
+            await c.key(*key)
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(1.5)
+        after = await c.js(PIXELS % (fx, fy))
+        await c.shot("03-after-input")
+        step(
+            "click reaches the agent",
+            before["block"] != after["block"],
+            before=before["block"],
+            after=after["block"],
+        )
+        step(
+            "keys reach the agent",
+            after["strip"] > before["strip"] + 300,
+            before=before["strip"],
+            after=after["strip"],
+        )
+
+        if not DEV:
+            await c.js("document.getElementById('dsk-extend').click()")
+            await asyncio.sleep(2.5)
+            st = await c.js(STATE)
+            creds = await c("WebAuthn.getCredentials", authenticatorId=authenticator)
+            counts = [x["signCount"] for x in creds["credentials"]]
+            await c.shot("04-extended")
+            step(
+                "Extend asks for a fresh passkey touch",
+                counts == [2] and "touch conn=1 verified=true" in agent_log(),
+                sign_counts=counts,
+                note=st["note"],
+            )
+
+        await c.js("document.getElementById('dsk-close').click()")
+        st, ok = await until(c, lambda s: s["bar"] != "live", 8)
+        await asyncio.sleep(1)
+        await c.shot("05-closed")
+        step("Close ends the session", ok and "end reason=1 word=closed" in agent_log(), **st)
+        return finish(out, c)
+
+
+def finish(out: dict, c: CDP) -> int:
+    kinds = ("Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded")
+    out["console"] = [str(e["params"])[:300] for e in c.events if e["method"] in kinds]
+    (RUN / "result.json").write_text(json.dumps(out, indent=1, default=str))
+    bad = [s["step"] for s in out["steps"] if not s["ok"]]
+    print("RESULT", f"red: {bad}" if bad else "green", flush=True)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

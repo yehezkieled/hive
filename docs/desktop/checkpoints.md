@@ -121,6 +121,11 @@ Worker, on this host. Runs in CI as well.
 **Pass when** picture, click and keys work, and the page's vectors test passes against
 [`vectors/v1.json`](vectors/v1.json). **Proves** S5, S22.
 
+Steps 1 to 3 are scripted, with a passkey from Chrome's virtual authenticator and again on
+the development profile: `uv run pytest -m integration tests/desktop_interop`. It builds the
+test agent, runs the desk, the agent and Chrome in network namespaces of their own with
+tailnet-range addresses, and reads the click and the keys back from the decoded picture.
+
 ### 1.2 The real desktop on home wifi
 
 Captain at the iPad, Worker starting the prototype. After C3.

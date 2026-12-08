@@ -97,6 +97,8 @@ fn serve(path: &Path) -> Result<(), String> {
         println!("no desk link in the file: nothing will send offers");
     }
 
+    let mut drops = agent.transport().drops();
+    let mut drops_at = Instant::now();
     loop {
         while let Ok((sdp, reply)) = offers.try_recv() {
             let answer = agent.offer(Instant::now(), &sdp).map_err(|e| {
@@ -109,6 +111,19 @@ fn serve(path: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         while let Some(line) = agent.poll_log() {
             println!("{line}");
+        }
+        // What the transport dropped unread, at most once a second: the first thing to look
+        // at when a device's packets do not seem to arrive.
+        if drops_at.elapsed() >= Duration::from_secs(1) && agent.transport().drops() != drops {
+            drops = agent.transport().drops();
+            drops_at = Instant::now();
+            let from = drops
+                .last_not_allowed
+                .map_or(String::new(), |ip| format!(" (latest from {ip})"));
+            println!(
+                "dropped so far: not-allowed={}{from} oversize={} unclaimed={}",
+                drops.not_allowed, drops.oversize, drops.unclaimed
+            );
         }
     }
 }
