@@ -177,8 +177,9 @@ def render_rdp(view: rdp.RdpView, ctx: Ctx) -> str:
     checks = (
         f"<ol class='chain chain--one'>{rows}</ol>"
         if rows
-        else "<p class=empty>Nothing is read while the door is switched off. Remote Desktop’s "
-        "own state is on the <a href='/machine'>Machine page</a>.</p>"
+        # a grid: the sentence goes in one paragraph, so its link stays in the line
+        else "<div class=empty><p>Nothing is read while the door is switched off. Remote "
+        "Desktop’s own state is on the <a href='/machine'>Machine page</a>.</p></div>"
     )
     warn = sum(c.state == machine.WARN for c in view.checks)
     unknown = sum(c.state == machine.UNKNOWN for c in view.checks)

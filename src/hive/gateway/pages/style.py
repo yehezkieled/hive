@@ -511,7 +511,7 @@ border-radius:2px 2px 0 0;background:var(--mark)}
 .rdp__act form .act-warn,.rdp__act form .act-err{flex-basis:100%;margin:0}
 .rdp__act form .act-warn{order:-1;color:var(--ink)}
 .rdp__act a.btn{text-decoration:none}
-.rdp .banner code,.rdp__how code,.rdp__hint code,.rdpcard code{display:inline-block;max-width:100%;overflow-wrap:anywhere;vertical-align:bottom}
+.rdp .banner code,.rdp__how code,.rdp__hint code,.rdpcard code{overflow-wrap:anywhere}
 .rdp__now>.rdp__hint{margin-top:12px;padding:10px 12px;border-radius:var(--r1);background:var(--card);color:var(--ink);font-size:14px}
 .rdp__hint[hidden]{display:none}
 .rdp__how{list-style:none;margin:14px 0 0;padding:0}
