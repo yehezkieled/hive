@@ -450,6 +450,13 @@ function Resolve-HiveOwnerSid([string]$Owner) {
   return $sid
 }
 
+function Get-HiveDataFolder($L, [string]$Name) {
+  # A folder of the folder-rules map: '' is the data folder itself. Windows PowerShell 5.1's
+  # Join-Path refuses an empty child path.
+  if ($Name) { return $L.DataDir + '\' + $Name }
+  return $L.DataDir
+}
+
 function Write-HiveTextFile([string]$Path, [string]$Text) {
   # UTF-8 with no byte order mark: the agent's JSON reader takes nothing else.
   [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
@@ -738,7 +745,7 @@ function Invoke-HiveInstall([string]$SettingsPath, [string]$Exe, [string]$NetExe
     $changed = $false
     foreach ($k in $sddl.Keys) {
       if ($k -eq 'secret') { continue } # made by the keys step, which needs it writable first
-      if (Set-HiveFolder (Join-Path $L.DataDir $k) $sddl[$k]) { $changed = $true }
+      if (Set-HiveFolder (Get-HiveDataFolder $L $k) $sddl[$k]) { $changed = $true }
     }
     if ($changed) { 'changed' } else { 'unchanged' }
   }
@@ -1030,7 +1037,7 @@ function Invoke-HiveVerify {
       if (Test-HiveUserSid $ownerSid) {
         $want = Get-HiveDesktopFolderSddl $ownerSid
         foreach ($k in $want.Keys) {
-          $path = Join-Path $L.DataDir $k
+          $path = Get-HiveDataFolder $L $k
           $have = ''
           try { $have = Get-HiveSddl $path } catch { $have = "(unreadable: $($_.Exception.Message))" }
           $name = "folder $($L.DataDir)"
