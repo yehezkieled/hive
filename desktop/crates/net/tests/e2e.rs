@@ -222,6 +222,23 @@ struct Win {
     to_session: Vec<ToSession>,
     audits: Vec<Event>,
     net_log: Arc<Mutex<Vec<String>>>,
+    /// The net helper's `FEEDBACK` pipe is never read: every write to it blocks.
+    feedback_stuck: bool,
+}
+
+/// A `FEEDBACK` pipe whose reader never reads: every write blocks for good.
+struct Stuck;
+
+impl Write for Stuck {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        loop {
+            thread::park();
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Win {
@@ -241,6 +258,7 @@ impl Win {
             to_session: Vec::new(),
             audits: Vec::new(),
             net_log: Arc::default(),
+            feedback_stuck: false,
         }
     }
 
@@ -261,9 +279,14 @@ impl Host for Win {
         *self.video_to_net.lock().unwrap() = Some(Box::new(video_w));
         let to_session = self.feedback_to_session.clone();
         thread::spawn(move || relay_feedback(feedback_r, &to_session));
+        let feedback: Box<dyn Write + Send> = if self.feedback_stuck {
+            Box::new(Stuck)
+        } else {
+            Box::new(feedback_w)
+        };
         let media = Media {
             video: Box::new(video_r),
-            feedback: Box::new(feedback_w),
+            feedback,
         };
         let log = self.net_log.clone();
         let thread = thread::spawn(move || {
@@ -427,10 +450,16 @@ impl World {
     }
 
     fn new() -> World {
+        World::with(|_| {})
+    }
+
+    /// A world whose fake Windows is set up by `setup` before the supervisor boots.
+    fn with(setup: impl FnOnce(&mut Win)) -> World {
         let desk = Desk::start();
         let port = free_udp_port();
         let (tx, inbound) = mpsc::channel();
         let mut win = Win::new(tx);
+        setup(&mut win);
         let identity = IdentityKey::generate().unwrap();
         let pinned = identity.public();
         let t0 = Instant::now();
@@ -663,4 +692,48 @@ fn a_stranger_off_the_allowlist_never_reaches_the_supervisor() {
         IpAddr::V4(IPAD),
         "the test's own premise"
     );
+}
+
+#[test]
+fn a_feedback_reader_that_never_reads_does_not_stop_the_pictures() {
+    let mut w = World::with(|win| win.feedback_stuck = true);
+    w.arm();
+
+    let (socket, mut client) = w.client(IPAD);
+    let frames = |events: &[SessionEvent]| {
+        events
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::Frame(_)))
+            .count()
+    };
+    // Well past FEEDBACK_EVERY times the writer's queue: the writer blocked on its first
+    // record and the queue behind it filled long ago.
+    let early = w.run(&socket, &mut client, Duration::from_secs(2));
+    let _ = w.run(&socket, &mut client, Duration::from_secs(5));
+    let late = w.run(&socket, &mut client, Duration::from_secs(1));
+    let log = w.win.net_log.lock().unwrap().clone();
+
+    assert!(
+        early.iter().any(|e| matches!(e, SessionEvent::Ready(_))),
+        "the client signs off: {early:?}\nnet helper: {log:?}"
+    );
+    assert!(
+        frames(&early) >= 10,
+        "pictures reach the client at first: {}\nnet helper: {log:?}",
+        frames(&early)
+    );
+    assert!(
+        frames(&late) >= 10,
+        "pictures still reach the client in the last second: {}\nnet helper: {log:?}",
+        frames(&late)
+    );
+    assert_eq!(w.sup.state(), State::Live);
+    let fed = w
+        .win
+        .pictures
+        .as_ref()
+        .unwrap()
+        .feedback
+        .load(Ordering::Relaxed);
+    assert_eq!(fed, 0, "the test's own premise: no FEEDBACK gets through");
 }
