@@ -67,8 +67,8 @@ then run `rustfmt` on the output and put the header's notice back on top.
 Windows part only refuses to ask unless the process is elevated and its input is a real
 console, and flushes the console's input before each question. Each question shows a fresh
 code and only that code typed back answers yes, so nothing typed ahead can answer. The
-console says "Enrolled." only when its caller reports that the device is stored. CI does
-not build the Windows part; check it with
+console says "Enrolled." only when its caller reports that the device is stored. CI's
+`desktop-windows` job lints and tests the Windows part (below); on this host, check it with
 `cargo clippy -p hive-desktop-auth-console --all-targets --target x86_64-pc-windows-msvc -- -D warnings`.
 
 The Windows program is cross-built on this host from WSL with
@@ -83,8 +83,10 @@ cargo xwin build --target x86_64-pc-windows-msvc -p hive-desktop-media-win
 ```
 
 Nothing here is built on, copied to or run on the PC. CI's `desktop-windows` job lints
-and tests `media`, `softenc` and `media-win` on a Windows runner (decision D5: a Windows
-runner only tests); the runner has no NVIDIA card, so it runs the unit tests, not NVENC.
+and tests `media`, `softenc`, `media-win`, `agent`, `supervisor`, `session`, `pipe`,
+`audit` and `auth-console` on a Windows runner (decision D5: a Windows runner only
+tests). The runner has no NVIDIA card, so it runs the unit tests, not NVENC; and it does
+not install or start the service, so the agent's Win32 layer is linted there, not run.
 
 | Crate | What it is | Contract |
 |---|---|---|
