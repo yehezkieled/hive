@@ -284,3 +284,35 @@ fn a_store_that_failed_is_reported_as_not_enrolled() {
     assert_eq!(failed.lines().count(), 1, "{failed}");
     assert!(!captain.seen.contains("\nEnrolled."), "{}", captain.seen);
 }
+
+#[test]
+fn a_code_drawn_elsewhere_is_shown_and_the_line_after_it_returned() {
+    let code = ConfirmCode::draw().unwrap();
+    let shown = code.as_str().to_string();
+
+    let (mut console, captain) = open();
+    captain.types("yes\n");
+    captain.types("ye");
+    let at_the_keys = std::thread::spawn(move || {
+        let mut captain = captain;
+        assert_eq!(captain.reads_the_code(), shown);
+        captain.types(&format!("{shown}\n"));
+        captain
+    });
+    let typed = console.ask_with_code(&prompt(), &code, LONG);
+    let _captain = at_the_keys.join().unwrap();
+    // The whole line typed ahead is gone; the partial one spoils the line it starts.
+    assert_eq!(typed, Ok(format!("ye{}\n", code.as_str())));
+
+    let (mut console, captain) = open();
+    assert_eq!(
+        console.ask_with_code(&prompt(), &code, Duration::from_millis(100)),
+        Err(Decision::TimedOut)
+    );
+    drop(captain);
+    let mut console = LineConsole::new(Cursor::new(Vec::new()), Vec::new());
+    assert_eq!(
+        console.ask_with_code(&prompt(), &code, LONG),
+        Err(Decision::No)
+    );
+}

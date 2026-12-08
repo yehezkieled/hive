@@ -2,7 +2,8 @@
 //! with a raised token can open it, and only from this PC. The service makes the pipe as
 //! the first of its name or not at all, and serves one connection at a time; a command
 //! opens a connection for each request and closes it after the reply, so a command that
-//! waits (for a device, or for the captain's `yes`) never keeps another out. The service
+//! waits (for a device, or for the captain to type the question's code) never keeps another
+//! out. The service
 //! tells the supervisor whether the client sits in the session that owns the PC's own
 //! screen; the client talks only to a pipe whose server runs as LocalSystem.
 
@@ -14,6 +15,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
+use hive_desktop_auth_console::{ConfirmCode, Decision, Prompt, RaisedConsole};
 use hive_desktop_pipe::console::{Reply, Request};
 use hive_desktop_pipe::{CONSOLE_FRAME_MAX, Deframer};
 use windows_sys::Win32::Foundation::{
@@ -30,7 +32,7 @@ use windows_sys::Win32::System::Pipes::{
 
 use super::service::Ev;
 use super::sys::{SecurityDescriptor, console_session, last_code, owned, process_is_system, wide};
-use crate::cli::{self, Command, Link};
+use crate::cli::{self, Captain, Command, Link};
 use crate::paths;
 
 /// Full access for LocalSystem and the Administrators group; nobody else. A medium
@@ -183,13 +185,29 @@ fn served_by_system(pipe: &File) -> bool {
     ok != 0 && process_is_system(pid)
 }
 
+/// The enrolment question is asked only in an elevated process reading a real console,
+/// whose input is flushed before the question.
+impl Captain for RaisedConsole {
+    fn ask(
+        &mut self,
+        prompt: &Prompt,
+        code: &ConfirmCode,
+        within: Duration,
+    ) -> Result<String, Decision> {
+        self.ask_with_code(prompt, code, within)
+    }
+
+    fn report(&mut self, stored: Result<(), &str>) {
+        RaisedConsole::report(self, stored);
+    }
+}
+
 /// Runs a raised console command against the service.
 pub fn client(command: Command) -> i32 {
-    let stdin = io::stdin();
     cli::console(
         command,
         &mut PipeLink,
-        &mut stdin.lock(),
+        || RaisedConsole::open().map_err(|e| e.to_string()),
         &mut io::stdout(),
         &mut || thread::sleep(Duration::from_secs(1)),
     )

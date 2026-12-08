@@ -744,17 +744,16 @@ fn off_on_and_enrolment_are_refused_from_a_console_that_is_not_at_the_pc() {
     w.peer_up(1, PHONE);
     assert_eq!(w.hello(&mut c), None);
     w.assert(&mut c, 0xB2);
-    assert!(matches!(
-        w.console_elsewhere(Request::EnrolPoll),
-        Reply::Enrol(EnrolState::Pending(_))
-    ));
-    for yes in [true, false] {
-        assert_eq!(w.console_elsewhere(Request::EnrolAnswer(yes)), refused);
+    let Reply::Enrol(EnrolState::Pending(p)) = w.console_elsewhere(Request::EnrolPoll) else {
+        panic!()
+    };
+    for typed in [p.code, "no".into()] {
+        assert_eq!(w.console_elsewhere(Request::EnrolAnswer(typed)), refused);
     }
     assert_eq!(w.sup.state(), State::Enrol);
     assert_eq!(w.sup.devices().len(), 2);
     assert_eq!(
-        w.console(Request::EnrolAnswer(false)),
+        w.console(Request::EnrolAnswer("no".into())),
         Reply::Outcome(Outcome::Done)
     );
 
@@ -2020,8 +2019,9 @@ fn enrolment_with_a_new_passkey_waits_for_the_console() {
     w.later(30 * SECOND);
     w.auth(&mut c, AuthC2s::Keepalive);
     w.win.take();
+    assert_eq!(p.node, "phone");
     assert_eq!(
-        w.console(Request::EnrolAnswer(true)),
+        w.console(Request::EnrolAnswer(p.code)),
         Reply::Outcome(Outcome::Done)
     );
     assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(true)]);
@@ -2063,6 +2063,112 @@ fn an_unanswered_enrolment_ends_unenrolled() {
     assert!(w.win.did.contains(&Did::RemoveFilters));
 }
 
+/// A pending enrolment of the phone with the iPad's synced passkey; returns the code the
+/// console was given for the question.
+fn pending_phone(w: &mut World, c: &mut Client) -> String {
+    assert_eq!(w.console(Request::Enrol), Reply::Outcome(Outcome::Done));
+    w.peer_up(1, PHONE);
+    assert_eq!(w.hello(c), None);
+    w.assert(c, 0xA1);
+    assert!(matches!(w.auth_to(c)[..], [AuthS2c::EnrolWait(_)]));
+    w.win.take();
+    let Reply::Enrol(EnrolState::Pending(p)) = w.console(Request::EnrolPoll) else {
+        panic!()
+    };
+    assert!(ConfirmCode::parse(&p.code).is_some(), "{:?}", p.code);
+    p.code
+}
+
+/// 6.8 step 6: only the code drawn for this question, typed back in time, enrols.
+#[test]
+fn only_the_questions_own_code_typed_in_time_enrols() {
+    let mut w = World::new();
+    let mut c = Client::new(1, Intent::Enrol);
+    let code = pending_phone(&mut w, &mut c);
+    assert_eq!(
+        w.console(Request::EnrolAnswer(code)),
+        Reply::Outcome(Outcome::Done)
+    );
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(true)]);
+    assert_eq!(w.sup.devices().len(), 2);
+
+    let wrong: [fn(&str) -> String; 6] = [
+        |_| "yes".into(),
+        |_| String::new(),
+        |code| code.to_lowercase(),
+        |code| format!("{code} "),
+        |code| format!("{code}\n"),
+        |code| code[..ConfirmCode::LEN - 1].into(),
+    ];
+    for typed in wrong {
+        let mut w = World::new();
+        let mut c = Client::new(1, Intent::Enrol);
+        let code = pending_phone(&mut w, &mut c);
+        let typed = typed(&code);
+        assert_eq!(
+            w.console(Request::EnrolAnswer(typed.clone())),
+            Reply::Outcome(Outcome::Done),
+            "{typed:?}"
+        );
+        assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)], "{typed:?}");
+        assert!(
+            w.win
+                .audits()
+                .iter()
+                .any(|e| matches!(e, Event::Enrol { ok: false, .. })),
+            "{typed:?}"
+        );
+        assert_eq!(w.sup.devices().len(), 1, "{typed:?}");
+        assert_eq!(w.sup.state(), State::Idle, "{typed:?}");
+    }
+}
+
+#[test]
+fn each_question_draws_its_own_code_and_a_stale_one_refuses() {
+    let mut w = World::new();
+    let mut c = Client::new(1, Intent::Enrol);
+    let stale = pending_phone(&mut w, &mut c);
+    w.console(Request::EnrolAnswer("no".into()));
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)]);
+
+    let mut c = Client::new(1, Intent::Enrol);
+    let fresh = pending_phone(&mut w, &mut c);
+    assert_ne!(fresh, stale);
+    assert_eq!(
+        w.console(Request::EnrolAnswer(stale)),
+        Reply::Outcome(Outcome::Done)
+    );
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)]);
+    assert_eq!(w.sup.devices().len(), 1);
+}
+
+/// 6.8 step 6: the supervisor keeps the time; the right code typed late enrols nothing.
+#[test]
+fn the_right_code_typed_late_is_too_late() {
+    let mut w = World::new();
+    let mut c = Client::new(1, Intent::Enrol);
+    let code = pending_phone(&mut w, &mut c);
+    // Late by the clock, before the timer's own tick has ended it.
+    w.t.mono_ms += 2 * MINUTE;
+    w.t.unix_ms += 2 * MINUTE;
+    assert_eq!(
+        w.console(Request::EnrolAnswer(code)),
+        Reply::Outcome(Outcome::State)
+    );
+    assert_eq!(w.auth_to(&mut c), [AuthS2c::EnrolDone(false)]);
+    assert!(
+        w.win
+            .audits()
+            .iter()
+            .any(|e| matches!(e, Event::Enrol { ok: false, .. }))
+    );
+    assert_eq!(w.sup.devices().len(), 1);
+    assert_eq!(
+        w.console(Request::EnrolPoll),
+        Reply::Enrol(EnrolState::Ended(false))
+    );
+}
+
 /// 6.8: the captain's `yes` is for the one device the console showed.
 #[test]
 fn a_second_enrol_sign_off_is_refused_while_one_waits_for_the_console() {
@@ -2083,7 +2189,7 @@ fn a_second_enrol_sign_off_is_refused_while_one_waits_for_the_console() {
     };
     assert_eq!(p.label, "phone");
     assert_eq!(
-        w.console(Request::EnrolAnswer(true)),
+        w.console(Request::EnrolAnswer(p.code)),
         Reply::Outcome(Outcome::Done)
     );
     assert_eq!(w.sup.devices().len(), 2);
@@ -2169,7 +2275,7 @@ fn whatever_ends_a_pending_enrolment_tells_the_device_logs_it_and_closes_the_ope
             "{what}"
         );
         assert_eq!(
-            w.console(Request::EnrolAnswer(true)),
+            w.console(Request::EnrolAnswer("K7M2QX".into())),
             Reply::Outcome(Outcome::State),
             "{what}"
         );
@@ -2234,7 +2340,7 @@ fn a_connection_number_given_again_ends_the_enrolment_it_carried() {
         Reply::Enrol(EnrolState::Ended(false))
     );
     assert_eq!(
-        w.console(Request::EnrolAnswer(true)),
+        w.console(Request::EnrolAnswer("K7M2QX".into())),
         Reply::Outcome(Outcome::State)
     );
     assert_eq!(w.sup.devices().len(), 1);

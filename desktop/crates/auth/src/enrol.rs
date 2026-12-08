@@ -153,6 +153,13 @@ impl ConfirmCode {
         Ok(ConfirmCode(code))
     }
 
+    /// A code drawn elsewhere (by the supervisor), as the console receives it: `None`
+    /// unless it is [`ConfirmCode::LEN`] characters of the code's alphabet.
+    pub fn parse(text: &str) -> Option<ConfirmCode> {
+        (text.len() == Self::LEN && text.bytes().all(|b| CODE_ALPHABET.contains(&b)))
+            .then(|| ConfirmCode(text.to_string()))
+    }
+
     /// The code's text.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -453,6 +460,10 @@ mod tests {
                 "{code:?}"
             );
             assert!(code.is_typed(code.as_str()));
+            assert_eq!(ConfirmCode::parse(code.as_str()).as_ref(), Some(code));
+        }
+        for bad in ["", "K7M2Q", "K7M2QXX", "k7m2qx", "K7M2Q0", "K7M2Q\n"] {
+            assert_eq!(ConfirmCode::parse(bad), None, "{bad:?}");
         }
         // 30^6 codes: 64 draws that all agree would mean the draw is not random.
         assert!(codes.iter().any(|c| c != &codes[0]));

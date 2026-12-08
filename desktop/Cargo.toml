@@ -26,6 +26,7 @@ hive-desktop-netsim = { path = "crates/netsim" }
 hive-desktop-media = { path = "crates/media" }
 hive-desktop-softenc = { path = "crates/softenc" }
 hive-desktop-auth = { path = "crates/auth" }
+hive-desktop-auth-console = { path = "crates/auth-console" }
 hive-desktop-audit = { path = "crates/audit" }
 hive-desktop-pipe = { path = "crates/pipe" }
 hive-desktop-supervisor = { path = "crates/supervisor" }

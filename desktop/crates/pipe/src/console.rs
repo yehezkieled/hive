@@ -14,9 +14,13 @@ use crate::{Frame, PipeError, encode_frame};
 pub const MAX_NAME: usize = 128;
 /// The most devices `devices` lists.
 pub const MAX_DEVICES: usize = 64;
+/// The longest enrolment code the supervisor sends, in bytes.
+pub const MAX_CODE: usize = 16;
+/// The longest enrolment answer the console sends, in bytes.
+pub const MAX_ANSWER: usize = 64;
 
 /// A request from the raised console.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// `off`: end any session with reason 6, stop the helpers, remove the filters, store
     /// `off`. Needs no passkey; does nothing else.
@@ -27,8 +31,9 @@ pub enum Request {
     Enrol,
     /// While enrolment is open: is a device waiting for the captain's answer?
     EnrolPoll,
-    /// The captain's answer: `yes` (true) or anything else.
-    EnrolAnswer(bool),
+    /// The line the captain typed after the pending question's code was shown, without
+    /// its line end. Only that code enrols; the supervisor judges it.
+    EnrolAnswer(String),
     /// `devices`: list the enrolled devices.
     Devices,
     /// `revoke <n>`: remove device `n` (from 1, as `devices` lists them).
@@ -71,19 +76,23 @@ pub struct DeviceRow {
     pub fingerprint: [u8; FINGERPRINT_LEN],
 }
 
-/// A device waiting for the captain's `yes` (section 6.8 step 6).
+/// A device waiting for the captain to type the question's code (section 6.8 step 6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
     /// The device's Tailscale name.
     pub name: String,
     /// Its owner's Tailscale login.
     pub owner: String,
+    /// Its Tailscale stable node id.
+    pub node: String,
     /// The passkey's fingerprint, as the device shows it.
     pub fingerprint: [u8; FINGERPRINT_LEN],
     /// The label it will be stored under.
     pub label: String,
     /// Whether the passkey is new, or already enrolled for another device.
     pub new_passkey: bool,
+    /// The code drawn fresh for this question, which the captain types back to enrol.
+    pub code: String,
 }
 
 /// Where enrolment stands.
@@ -132,7 +141,9 @@ impl Request {
             Request::On => encode_frame(ON, &[]),
             Request::Enrol => encode_frame(ENROL, &[]),
             Request::EnrolPoll => encode_frame(ENROL_POLL, &[]),
-            Request::EnrolAnswer(yes) => encode_frame(ENROL_ANSWER, &[u8::from(*yes)]),
+            Request::EnrolAnswer(typed) => {
+                encode_frame(ENROL_ANSWER, &Out::new().text(bounded(typed, MAX_ANSWER)).0)
+            }
             Request::Devices => encode_frame(DEVICES, &[]),
             Request::Revoke(n) => encode_frame(REVOKE, &n.to_be_bytes()),
         }
@@ -146,11 +157,7 @@ impl Request {
             ON => Request::On,
             ENROL => Request::Enrol,
             ENROL_POLL => Request::EnrolPoll,
-            ENROL_ANSWER => Request::EnrolAnswer(match r.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(PipeError::Range("answer")),
-            }),
+            ENROL_ANSWER => Request::EnrolAnswer(r.text(MAX_ANSWER, "answer")?),
             DEVICES => Request::Devices,
             REVOKE => Request::Revoke(r.u16()?),
             other => return Err(PipeError::UnknownType(other)),
@@ -196,9 +203,11 @@ impl Reply {
                             .u8(1)
                             .text(bounded(&p.name, MAX_NAME))
                             .text(bounded(&p.owner, MAX_NAME))
+                            .text(bounded(&p.node, MAX_NAME))
                             .bytes(&p.fingerprint)
                             .text(bounded(&p.label, MAX_LABEL))
                             .u8(u8::from(p.new_passkey))
+                            .text(bounded(&p.code, MAX_CODE))
                             .0
                     }
                     EnrolState::Ended(ok) => vec![2, u8::from(*ok)],
@@ -234,9 +243,11 @@ impl Reply {
                 1 => EnrolState::Pending(Pending {
                     name: r.text(MAX_NAME, "name")?,
                     owner: r.text(MAX_NAME, "owner")?,
+                    node: r.text(MAX_NAME, "node")?,
                     fingerprint: r.array()?,
                     label: r.text(MAX_LABEL, "label")?,
                     new_passkey: r.u8()? == 1,
+                    code: r.text(MAX_CODE, "code")?,
                 }),
                 2 => EnrolState::Ended(r.u8()? == 1),
                 3 => EnrolState::Closed,
@@ -267,7 +278,8 @@ mod tests {
             Request::On,
             Request::Enrol,
             Request::EnrolPoll,
-            Request::EnrolAnswer(true),
+            Request::EnrolAnswer("K7M2QX".into()),
+            Request::EnrolAnswer(String::new()),
             Request::Devices,
             Request::Revoke(3),
         ] {
@@ -283,9 +295,11 @@ mod tests {
             Reply::Enrol(EnrolState::Pending(Pending {
                 name: "ipad-pro".into(),
                 owner: "captain@example.com".into(),
+                node: "nIpadCNTRL".into(),
                 fingerprint: [1; 10],
                 label: "ipad-pro".into(),
                 new_passkey: false,
+                code: "K7M2QX".into(),
             })),
             Reply::Enrol(EnrolState::Waiting),
             Reply::Enrol(EnrolState::Ended(true)),
@@ -314,13 +328,32 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_past_its_bound_is_refused() {
+        let long = Out::new().text(&"A".repeat(MAX_ANSWER + 1)).0;
+        assert!(
+            Request::decode(&Frame {
+                kind: ENROL_ANSWER,
+                body: long
+            })
+            .is_err()
+        );
+        let cut = Request::EnrolAnswer("A".repeat(MAX_ANSWER + 1));
+        assert_eq!(
+            Request::decode(&frame(&cut.encode())).unwrap(),
+            Request::EnrolAnswer("A".repeat(MAX_ANSWER))
+        );
+    }
+
+    #[test]
     fn long_names_are_cut_on_a_character_boundary() {
         let r = Reply::Enrol(EnrolState::Pending(Pending {
             name: "é".repeat(100),
             owner: "o".into(),
+            node: "n".into(),
             fingerprint: [0; 10],
             label: "l".into(),
             new_passkey: true,
+            code: "K7M2QX".into(),
         }));
         let Reply::Enrol(EnrolState::Pending(p)) = Reply::decode(&frame(&r.encode())).unwrap()
         else {

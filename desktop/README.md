@@ -112,7 +112,8 @@ PC, stops the helpers, removes the filters, stores the `off` marker and logs
 enrol. Only `hive-desktop.exe on`, raised at the PC, returns it to `idle`; it does not
 arm. Both are refused from any other session, such as Remote Desktop.
 
-`enrol` (shows the device's name, owner and passkey code, then asks for `yes`) is also
+`enrol` (shows the device's name, owner and passkey code with a code the supervisor
+drew fresh for the question, and asks the captain to type that code back) is also
 for a raised console at the PC only. `devices` and `revoke <n>` work from any raised
 console. `version` and `status` need nothing.
 

@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::{Confirm, Decision, LineConsole, Prompt};
+use crate::{Confirm, ConfirmCode, Decision, LineConsole, Prompt};
 
 /// Why the console will not ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +71,27 @@ impl RaisedConsole {
         })
     }
 
+    /// [`LineConsole::ask_with_code`], after flushing the console's input buffer.
+    pub fn ask_with_code(
+        &mut self,
+        prompt: &Prompt,
+        code: &ConfirmCode,
+        within: Duration,
+    ) -> Result<String, Decision> {
+        if !self.flush() {
+            return Err(Decision::No);
+        }
+        self.console.ask_with_code(prompt, code, within)
+    }
+
+    /// Throws away keys pressed before the question, in the console's buffer (lines
+    /// already read are thrown away by the [`LineConsole`]).
+    fn flush(&mut self) -> bool {
+        // SAFETY: `self.input` is the console input handle checked in `open`, which the
+        // process keeps open for its life.
+        unsafe { FlushConsoleInputBuffer(self.input) != 0 }
+    }
+
     /// Says how storing the device went, after the captain typed the code: "Enrolled."
     /// once it is stored, or that it is not enrolled and why.
     pub fn report<E: std::fmt::Display>(&mut self, stored: Result<(), E>) {
@@ -80,12 +101,7 @@ impl RaisedConsole {
 
 impl Confirm for RaisedConsole {
     fn confirm(&mut self, prompt: &Prompt, within: Duration) -> Decision {
-        // Keys pressed before the question are thrown away, in the console's buffer and
-        // in lines already read.
-        // SAFETY: `self.input` is the console input handle checked in `open`, which the
-        // process keeps open for its life.
-        let flushed = unsafe { FlushConsoleInputBuffer(self.input) };
-        if flushed == 0 {
+        if !self.flush() {
             return Decision::No;
         }
         self.console.confirm(prompt, within)

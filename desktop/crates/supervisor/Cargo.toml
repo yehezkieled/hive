@@ -12,10 +12,12 @@ hive-desktop-seal.workspace = true
 hive-desktop-keys.workspace = true
 hive-desktop-pipe.workspace = true
 hive-desktop-audit.workspace = true
+hive-desktop-auth.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
 zeroize.workspace = true
+subtle.workspace = true
 
 [dev-dependencies]
 p256.workspace = true

@@ -74,11 +74,44 @@ impl<W: Write> LineConsole<W> {
 
     /// Asks: shows the prompt with a fresh code and returns the answer to it.
     fn ask(&mut self, prompt: &Prompt, within: Duration) -> Decision {
-        self.discard_typed_ahead();
         let Ok(code) = ConfirmCode::draw() else {
             // Without a fresh code there is nothing only this question's answer can hold.
             return Decision::No;
         };
+        let decision = match self.show_and_read(prompt, &code, within) {
+            Ok(line) if code.is_typed(&line) => Decision::Yes,
+            Ok(_) => Decision::No,
+            Err(decision) => decision,
+        };
+        let said = match decision {
+            Decision::Yes => "Code accepted; storing the device.",
+            Decision::No => "Not enrolled.",
+            Decision::TimedOut => "\nNo answer in time: not enrolled.",
+        };
+        let _ = writeln!(self.out, "{said}");
+        decision
+    }
+
+    /// Asks with a code drawn elsewhere (the supervisor's, which also judges the answer):
+    /// shows the prompt and `code`, and returns the one line typed after them. Lines typed
+    /// before are thrown away. [`Decision::TimedOut`] after `within`, [`Decision::No`] if
+    /// the question could not be shown or the input ended.
+    pub fn ask_with_code(
+        &mut self,
+        prompt: &Prompt,
+        code: &ConfirmCode,
+        within: Duration,
+    ) -> Result<String, Decision> {
+        self.show_and_read(prompt, code, within)
+    }
+
+    fn show_and_read(
+        &mut self,
+        prompt: &Prompt,
+        code: &ConfirmCode,
+        within: Duration,
+    ) -> Result<String, Decision> {
+        self.discard_typed_ahead();
         let shown = prompt
             .lines()
             .iter()
@@ -88,20 +121,13 @@ impl<W: Write> LineConsole<W> {
             .and_then(|()| self.out.flush());
         if shown.is_err() {
             // A question the captain cannot see cannot be answered yes.
-            return Decision::No;
+            return Err(Decision::No);
         }
-        let decision = match self.lines.recv_timeout(within) {
-            Ok(line) if code.is_typed(&line) => Decision::Yes,
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => Decision::No,
-            Err(RecvTimeoutError::Timeout) => Decision::TimedOut,
-        };
-        let said = match decision {
-            Decision::Yes => "Code accepted; storing the device.",
-            Decision::No => "Not enrolled.",
-            Decision::TimedOut => "\nNo answer in time: not enrolled.",
-        };
-        let _ = writeln!(self.out, "{said}");
-        decision
+        match self.lines.recv_timeout(within) {
+            Ok(line) => Ok(line),
+            Err(RecvTimeoutError::Disconnected) => Err(Decision::No),
+            Err(RecvTimeoutError::Timeout) => Err(Decision::TimedOut),
+        }
     }
 
     /// Says how storing the device went, after the captain typed the code: "Enrolled."

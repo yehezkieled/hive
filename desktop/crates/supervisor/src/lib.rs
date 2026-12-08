@@ -22,7 +22,8 @@
 //!   most 3 times in 60 s.
 //! - **6** Sign-off: the device check, the identity signature over the transcript, the
 //!   passkey check (through [`PasskeyCheck`], the auth lane's part), the keys. Enrolment
-//!   ends with the captain typing `yes` at the raised console.
+//!   ends with the captain typing, at the raised console, the code drawn fresh for the
+//!   question; only that code, in time, enrols.
 //! - **7** Every sealed frame is authenticated here before its contents are read; the
 //!   session helper gets `ctl` and `ptr` messages only after that.
 //! - **10.1** It decodes no network format: the net helper's records are fixed-layout and
@@ -43,6 +44,7 @@ use hive_desktop_audit::{
     ArmResult, CheckWord, DeviceCheckResult, DeviceRef, Event, FaultWord, Label, LinkFigures,
     LockResult, Role, Screen as AuditScreen, SessionId, SignOffResult,
 };
+use hive_desktop_auth::enrol::ConfirmCode;
 use hive_desktop_keys::{self as keys, Ephemeral, IdentityKey, Transcript};
 use hive_desktop_pipe::console::{self, DeviceRow, EnrolState, Outcome, Pending, Reply, Request};
 use hive_desktop_pipe::net::{Bad, FromNet, RawAssertion, SealedFrame, ToNet};
@@ -54,6 +56,7 @@ use hive_desktop_wire::msg::{
     AuthC2s, AuthS2c, CtlS2c, Desktop, EndReason, Notice, Path, Purpose, Ready,
 };
 use hive_desktop_wire::signoff::{Challenge, FromAgent, Hello, Intent, RefuseReason};
+use subtle::ConstantTimeEq;
 
 use crate::files::{DeviceRecord, Settings, status_json};
 use crate::tailnet::{Peer, SelfNode};
@@ -267,6 +270,7 @@ struct Enrolling {
     new_passkey: bool,
     peer: Peer,
     fingerprint: [u8; 10],
+    code: ConfirmCode,
     answer_by_ms: u64,
 }
 
@@ -671,7 +675,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             }),
             Request::Enrol => Reply::Outcome(self.open_enrolment(now, host)),
             Request::EnrolPoll => Reply::Enrol(self.enrol_state()),
-            Request::EnrolAnswer(yes) => Reply::Outcome(self.enrol_answer(now, yes, host)),
+            Request::EnrolAnswer(typed) => Reply::Outcome(self.enrol_answer(now, &typed, host)),
             Request::Devices => Reply::Devices(
                 self.devices
                     .iter()
@@ -756,9 +760,11 @@ impl<P: PasskeyCheck> Supervisor<P> {
             (_, Some((_, e))) => EnrolState::Pending(Pending {
                 name: e.peer.name.clone(),
                 owner: e.peer.owner.clone(),
+                node: e.peer.stable_id.clone(),
                 fingerprint: e.fingerprint,
                 label: e.record.label.clone(),
                 new_passkey: e.new_passkey,
+                code: e.code.as_str().to_string(),
             }),
             (Some(EnrolStatus::Waiting), None) if self.state == State::Enrol => EnrolState::Waiting,
             (Some(EnrolStatus::Ended(ok)), None) => EnrolState::Ended(*ok),
@@ -766,12 +772,16 @@ impl<P: PasskeyCheck> Supervisor<P> {
         }
     }
 
-    fn enrol_answer(&mut self, now: Now, yes: bool, host: &mut impl Host) -> Outcome {
-        let Some((conn, _)) = self.pending_enrolment() else {
+    /// Enrols only when `typed` is the code drawn for the pending question, typed in time.
+    /// Any other answer, or a late one, ends the enrolment unenrolled.
+    fn enrol_answer(&mut self, now: Now, typed: &str, host: &mut impl Host) -> Outcome {
+        let Some((conn, e)) = self.pending_enrolment() else {
             return Outcome::State;
         };
+        let late = now.mono_ms >= e.answer_by_ms;
+        let yes = !late && bool::from(typed.as_bytes().ct_eq(e.code.as_str().as_bytes()));
         self.finish_enrolment(now, conn, yes, host);
-        Outcome::Done
+        if late { Outcome::State } else { Outcome::Done }
     }
 
     /// The opening is closing for another reason: a device waiting for the answer is told
@@ -790,9 +800,36 @@ impl<P: PasskeyCheck> Supervisor<P> {
         else {
             return;
         };
+        let e = &mut *e;
+        self.end_enrolment(
+            now,
+            conn,
+            &mut e.channels,
+            &e.record,
+            e.fingerprint,
+            e.new_passkey,
+            yes,
+            host,
+        );
+    }
+
+    /// Stores the device when the captain said yes, tells the device and the log how it
+    /// went, and closes the opening.
+    #[allow(clippy::too_many_arguments)]
+    fn end_enrolment(
+        &mut self,
+        now: Now,
+        conn: u32,
+        channels: &mut AgentChannels,
+        record: &DeviceRecord,
+        fingerprint: [u8; 10],
+        new_passkey: bool,
+        yes: bool,
+        host: &mut impl Host,
+    ) {
         let mut ok = false;
         if yes && self.devices.len() < files::MAX_DEVICES {
-            let mut record = e.record.clone();
+            let mut record = record.clone();
             record.enrolled_s = now.unix_ms / 1000;
             self.devices.push(record);
             ok = host.save_devices(&self.devices);
@@ -801,7 +838,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
             }
         }
         if let Ok(bytes) = AuthS2c::EnrolDone(ok).encode()
-            && let Ok(frame) = e.channels.seal(Channel::Auth, &bytes)
+            && let Ok(frame) = channels.seal(Channel::Auth, &bytes)
         {
             host.to_net(ToNet::Out {
                 conn,
@@ -814,9 +851,9 @@ impl<P: PasskeyCheck> Supervisor<P> {
             host,
             Event::Enrol {
                 ok,
-                device: device_ref(&e.record.label),
-                fingerprint: e.fingerprint,
-                new_passkey: e.new_passkey,
+                device: device_ref(&record.label),
+                fingerprint,
+                new_passkey,
             },
         );
         // One enrolment per opening: it closes after the answer.
@@ -1356,6 +1393,19 @@ impl<P: PasskeyCheck> Supervisor<P> {
             counter,
             enrolled_s: now.unix_ms / 1000,
         };
+        // A question with no fresh code could be answered by anything typed ahead.
+        let Ok(code) = ConfirmCode::draw() else {
+            return self.end_enrolment(
+                now,
+                conn,
+                &mut channels,
+                &record,
+                fingerprint,
+                new_passkey,
+                false,
+                host,
+            );
+        };
         if let Some(c) = self.conns.get_mut(&conn) {
             c.phase = Phase::Enrolling(Box::new(Enrolling {
                 channels,
@@ -1363,6 +1413,7 @@ impl<P: PasskeyCheck> Supervisor<P> {
                 new_passkey,
                 peer,
                 fingerprint,
+                code,
                 answer_by_ms: now.mono_ms + ENROL_ANSWER_MS,
             }));
         }

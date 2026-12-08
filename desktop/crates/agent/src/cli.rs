@@ -2,10 +2,15 @@
 //! the supervisor. Portable: the Windows layer gives it the pipe, the keyboard and the
 //! screen, and the tests give it fakes.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
+use std::time::Duration;
 
 use hive_desktop_audit::utc;
-use hive_desktop_pipe::console::{EnrolState, Outcome, Reply, Request};
+use hive_desktop_auth::devices::{Label, NodeId};
+use hive_desktop_auth::enrol::PasskeyKind;
+use hive_desktop_auth::rules::limits::CONSOLE_ANSWER;
+use hive_desktop_auth_console::{ConfirmCode, Decision, LineConsole, Prompt};
+use hive_desktop_pipe::console::{EnrolState, Outcome, Pending, Reply, Request};
 use hive_desktop_wire::signoff::fingerprint_text;
 
 /// What `hive-desktop.exe` was asked to do.
@@ -64,17 +69,49 @@ pub trait Link {
     fn ask(&mut self, request: Request) -> Result<Reply, String>;
 }
 
+/// The console at the PC that asks the captain an enrolment question
+/// (`hive-desktop-auth-console`): it shows the question with the supervisor's code and
+/// returns the one line typed after it, never one typed before.
+pub trait Captain {
+    /// Shows `prompt` and `code`, and returns the line typed after them, or why there is
+    /// none ([`Decision::TimedOut`] after `within`).
+    fn ask(
+        &mut self,
+        prompt: &Prompt,
+        code: &ConfirmCode,
+        within: Duration,
+    ) -> Result<String, Decision>;
+    /// Says how the enrolment went, once the supervisor has said.
+    fn report(&mut self, stored: Result<(), &str>);
+}
+
+impl<W: Write> Captain for LineConsole<W> {
+    fn ask(
+        &mut self,
+        prompt: &Prompt,
+        code: &ConfirmCode,
+        within: Duration,
+    ) -> Result<String, Decision> {
+        self.ask_with_code(prompt, code, within)
+    }
+
+    fn report(&mut self, stored: Result<(), &str>) {
+        LineConsole::report(self, stored);
+    }
+}
+
 /// The raised console's side of one command: talks to the supervisor through `link`,
-/// reads the captain's answer from `input`, writes to `out`, and calls `wait` between
-/// polls. Returns the process's exit code.
-pub fn console(
+/// opens the captain's console with `captain` (for `enrol` only, before enrolment
+/// opens), writes to `out`, and calls `wait` between polls. Returns the process's exit
+/// code.
+pub fn console<C: Captain>(
     command: Command,
     link: &mut impl Link,
-    input: &mut impl BufRead,
+    captain: impl FnOnce() -> Result<C, String>,
     out: &mut impl Write,
     wait: &mut impl FnMut(),
 ) -> i32 {
-    match run(command, link, input, out, wait) {
+    match run(command, link, captain, out, wait) {
         Ok(code) => code,
         Err(e) => {
             let _ = writeln!(out, "hive-desktop: {e}");
@@ -83,10 +120,10 @@ pub fn console(
     }
 }
 
-fn run(
+fn run<C: Captain>(
     command: Command,
     link: &mut impl Link,
-    input: &mut impl BufRead,
+    captain: impl FnOnce() -> Result<C, String>,
     out: &mut impl Write,
     wait: &mut impl FnMut(),
 ) -> Result<i32, String> {
@@ -173,15 +210,32 @@ fn run(
             w(out, &text)?;
             Ok(code)
         }
-        Command::Enrol => enrol(link, input, out, wait),
+        Command::Enrol => enrol(link, &mut captain()?, out, wait),
         _ => Err("not a console command".into()),
     }
 }
 
-/// Opens enrolment, waits for a device, shows what the captain must check, and asks him.
+/// The question as the captain's console shows it, if the supervisor's details make one.
+fn prompt(p: &Pending) -> Option<Prompt> {
+    Some(Prompt {
+        device: p.name.clone(),
+        owner: p.owner.clone(),
+        node: NodeId::new(&p.node).ok()?,
+        fingerprint: p.fingerprint,
+        passkey: if p.new_passkey {
+            PasskeyKind::New
+        } else {
+            PasskeyKind::Existing(Vec::new())
+        },
+        label: Label::new(&p.label).ok()?,
+    })
+}
+
+/// Opens enrolment, waits for a device, and asks the captain to type back the code the
+/// supervisor drew for the question; the supervisor judges the answer.
 fn enrol(
     link: &mut impl Link,
-    input: &mut impl BufRead,
+    captain: &mut impl Captain,
     out: &mut impl Write,
     wait: &mut impl FnMut(),
 ) -> Result<i32, String> {
@@ -219,35 +273,28 @@ fn enrol(
             EnrolState::Pending(p) if !answered => {
                 answered = true;
                 w(out, "")?;
-                w(out, &format!("Device:       {}", p.name))?;
-                w(out, &format!("Owner:        {}", p.owner))?;
-                w(out, &format!("Label:        {}", p.label))?;
-                w(
-                    out,
-                    &format!(
-                        "Passkey:      {} ({})",
-                        fingerprint_text(&p.fingerprint),
-                        if p.new_passkey {
-                            "a new passkey"
-                        } else {
-                            "a passkey already enrolled"
-                        }
-                    ),
-                )?;
-                w(
-                    out,
-                    "The device shows the same passkey code. Check that they match.",
-                )?;
-                write!(
-                    out,
-                    "Type yes to enrol this device, anything else to refuse: "
-                )
-                .and_then(|()| out.flush())
-                .map_err(|e| e.to_string())?;
-                let mut line = String::new();
-                input.read_line(&mut line).map_err(|e| e.to_string())?;
-                let yes = line.trim() == "yes";
-                match link.ask(Request::EnrolAnswer(yes))? {
+                let typed = match (prompt(&p), ConfirmCode::parse(&p.code)) {
+                    (Some(prompt), Some(code)) => captain.ask(&prompt, &code, CONSOLE_ANSWER),
+                    _ => {
+                        w(out, "The supervisor's question could not be shown.")?;
+                        Err(Decision::No)
+                    }
+                };
+                let typed = match typed {
+                    Ok(line) => line
+                        .strip_suffix("\r\n")
+                        .or_else(|| line.strip_suffix('\n'))
+                        .or_else(|| line.strip_suffix('\r'))
+                        .unwrap_or(&line)
+                        .to_string(),
+                    Err(Decision::TimedOut) => {
+                        w(out, "")?;
+                        w(out, "No answer in time.")?;
+                        String::new()
+                    }
+                    Err(_) => String::new(),
+                };
+                match link.ask(Request::EnrolAnswer(typed))? {
                     Reply::Outcome(Outcome::Done) => {}
                     _ => {
                         w(out, "Too late: the enrolment had already ended.")?;
@@ -257,11 +304,18 @@ fn enrol(
             }
             EnrolState::Pending(_) => wait(),
             EnrolState::Ended(true) => {
-                w(out, "The device is enrolled.")?;
+                captain.report(Ok(()));
                 return Ok(0);
             }
             EnrolState::Ended(false) => {
-                w(out, "Nothing was enrolled.")?;
+                if answered {
+                    captain.report(Err(
+                        "the code shown was not typed back in time, or the device could not \
+                         be stored",
+                    ));
+                } else {
+                    w(out, "Nothing was enrolled.")?;
+                }
                 return Ok(1);
             }
             EnrolState::Closed => {
@@ -292,20 +346,52 @@ mod tests {
         }
     }
 
-    fn talk(command: Command, replies: Vec<Reply>, typed: &str) -> (i32, Vec<Request>, String) {
+    /// The captain's console: what it was asked and said, and what he types.
+    struct Keys {
+        typed: Result<String, Decision>,
+        asked: Vec<(Prompt, String)>,
+        said: Vec<Result<(), String>>,
+    }
+
+    impl Captain for &mut Keys {
+        fn ask(
+            &mut self,
+            prompt: &Prompt,
+            code: &ConfirmCode,
+            within: Duration,
+        ) -> Result<String, Decision> {
+            assert_eq!(within, CONSOLE_ANSWER);
+            self.asked.push((prompt.clone(), code.as_str().to_string()));
+            self.typed.clone()
+        }
+
+        fn report(&mut self, stored: Result<(), &str>) {
+            self.said.push(stored.map_err(str::to_string));
+        }
+    }
+
+    fn talk_typing(
+        command: Command,
+        replies: Vec<Reply>,
+        typed: Result<String, Decision>,
+    ) -> (i32, Vec<Request>, String, Keys) {
         let mut link = Script {
             replies: replies.into(),
             asked: Vec::new(),
         };
+        let mut keys = Keys {
+            typed,
+            asked: Vec::new(),
+            said: Vec::new(),
+        };
         let mut out = Vec::new();
-        let code = console(
-            command,
-            &mut link,
-            &mut typed.as_bytes(),
-            &mut out,
-            &mut || {},
-        );
-        (code, link.asked, String::from_utf8(out).unwrap())
+        let code = console(command, &mut link, || Ok(&mut keys), &mut out, &mut || {});
+        (code, link.asked, String::from_utf8(out).unwrap(), keys)
+    }
+
+    fn talk(command: Command, replies: Vec<Reply>, typed: &str) -> (i32, Vec<Request>, String) {
+        let (code, asked, text, _) = talk_typing(command, replies, Ok(typed.to_string()));
+        (code, asked, text)
     }
 
     #[test]
@@ -352,32 +438,99 @@ mod tests {
         assert!(text.contains(&fingerprint_text(&[0xAB; 10])));
     }
 
+    const CODE: &str = "K7M2QX";
+
     fn pending() -> Reply {
         Reply::Enrol(EnrolState::Pending(Pending {
             name: "phone.tail1234.ts.net".into(),
             owner: "captain@example.com".into(),
+            node: "nPhoneCNTRL".into(),
             fingerprint: [1; 10],
             label: "phone".into(),
             new_passkey: true,
+            code: CODE.into(),
         }))
     }
 
-    #[test]
-    fn enrolment_shows_the_fingerprint_and_takes_only_yes() {
-        let replies = vec![
+    fn enrolment(ended: bool) -> Vec<Reply> {
+        vec![
             Reply::Outcome(Outcome::Done),
             Reply::Enrol(EnrolState::Waiting),
             pending(),
             Reply::Outcome(Outcome::Done),
-            Reply::Enrol(EnrolState::Ended(true)),
-        ];
-        let (code, asked, text) = talk(Command::Enrol, replies.clone(), "yes\n");
-        assert_eq!(code, 0);
-        assert!(asked.contains(&Request::EnrolAnswer(true)));
-        assert!(text.contains(&fingerprint_text(&[1; 10])));
-        assert!(text.contains("phone.tail1234.ts.net"));
-        let (_, asked, _) = talk(Command::Enrol, replies, "Yes please\n");
-        assert!(asked.contains(&Request::EnrolAnswer(false)));
+            Reply::Enrol(EnrolState::Ended(ended)),
+        ]
+    }
+
+    #[test]
+    fn enrolment_shows_the_supervisors_code_and_sends_the_line_typed() {
+        for end in ["\n", "\r\n", "\r", ""] {
+            let (code, asked, _, keys) =
+                talk_typing(Command::Enrol, enrolment(true), Ok(format!("{CODE}{end}")));
+            assert_eq!(code, 0);
+            assert!(
+                asked.contains(&Request::EnrolAnswer(CODE.into())),
+                "{end:?}"
+            );
+            let [(prompt, shown)] = &keys.asked[..] else {
+                panic!("{:?}", keys.asked)
+            };
+            assert_eq!(shown, CODE);
+            assert_eq!(prompt.device, "phone.tail1234.ts.net");
+            assert_eq!(prompt.fingerprint, [1; 10]);
+            assert_eq!(prompt.passkey, PasskeyKind::New);
+            // "Enrolled" is said only on the supervisor's word that the device is stored.
+            assert_eq!(keys.said, [Ok(())]);
+        }
+        // Anything else is sent as typed, for the supervisor to refuse.
+        let (code, asked, _, keys) =
+            talk_typing(Command::Enrol, enrolment(false), Ok("yes\n".into()));
+        assert_eq!(code, 1);
+        assert!(asked.contains(&Request::EnrolAnswer("yes".into())));
+        assert!(matches!(keys.said[..], [Err(_)]));
+    }
+
+    #[test]
+    fn no_answer_sends_an_empty_one_and_a_bad_question_is_not_asked() {
+        for why in [Decision::TimedOut, Decision::No] {
+            let (code, asked, _, _) = talk_typing(Command::Enrol, enrolment(false), Err(why));
+            assert_eq!(code, 1);
+            assert!(
+                asked.contains(&Request::EnrolAnswer(String::new())),
+                "{why:?}"
+            );
+        }
+        let Reply::Enrol(EnrolState::Pending(mut p)) = pending() else {
+            panic!()
+        };
+        p.code = "yes".into();
+        let mut replies = enrolment(false);
+        replies[2] = Reply::Enrol(EnrolState::Pending(p));
+        let (code, asked, text, keys) =
+            talk_typing(Command::Enrol, replies, Ok(format!("{CODE}\n")));
+        assert_eq!(code, 1);
+        assert!(keys.asked.is_empty());
+        assert!(asked.contains(&Request::EnrolAnswer(String::new())));
+        assert!(text.contains("could not be shown"), "{text}");
+    }
+
+    #[test]
+    fn a_console_that_cannot_ask_opens_nothing() {
+        let mut link = Script {
+            replies: VecDeque::new(),
+            asked: Vec::new(),
+        };
+        let mut out = Vec::new();
+        let code = console(
+            Command::Enrol,
+            &mut link,
+            || Err::<&mut Keys, _>("the answer must be typed at the console, not piped in".into()),
+            &mut out,
+            &mut || {},
+        );
+        assert_eq!(code, 1);
+        assert!(link.asked.is_empty());
+        assert!(String::from_utf8(out).unwrap().contains("not piped in"));
     }
 
     #[test]
@@ -387,7 +540,7 @@ mod tests {
             pending(),
             Reply::Outcome(Outcome::State),
         ];
-        let (code, _, text) = talk(Command::Enrol, replies, "yes\n");
+        let (code, _, text) = talk(Command::Enrol, replies, "K7M2QX\n");
         assert_eq!(code, 1);
         assert!(text.contains("Too late"));
         let (code, _, text) = talk(Command::Enrol, vec![Reply::Outcome(Outcome::State)], "");

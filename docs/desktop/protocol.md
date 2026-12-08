@@ -647,7 +647,7 @@ with reason 9.
 
 Enrolment is opened only at the PC, by the captain, in a raised console:
 `hive-desktop.exe enrol`. "At the PC" is checked, not assumed: the supervisor refuses
-`enrol`, and the `yes` of step 6, from a raised console in any session but the one that
+`enrol`, and the answer of step 6, from a raised console in any session but the one that
 owns the PC's own screen (a Remote Desktop session, for example), exactly as it refuses
 `off` and `on` ([10.2](#102-the-command-line)). The supervisor moves to `enrol` for at
 most 10 minutes. In that state the device check admits every device of the captain's own
@@ -978,7 +978,7 @@ changes by a pull request to this document.
 |---|---|---|
 | `hive-desktop.exe version` | - | Prints the version |
 | `hive-desktop.exe status` | - | Prints the status file |
-| `hive-desktop.exe enrol` | Raised console at the PC | Opens enrolment and takes the captain's answer ([6.8](#68-enrolment)) |
+| `hive-desktop.exe enrol` | Raised console at the PC | Opens enrolment and takes the captain's answer ([6.8](#68-enrolment)): the supervisor draws the question's code and judges the line typed after it; the command asks only from a real console (not a pipe or a file), with its input flushed before the question |
 | `hive-desktop.exe devices` | Raised console, any session | Lists enrolled devices |
 | `hive-desktop.exe revoke <n>` | Raised console, any session | Removes device *n* and ends its session |
 | `hive-desktop.exe off` | Raised console at the PC | Ends any session with reason 6, stops helpers, removes filters and stores `off`; no passkey required. It cannot arm, start a session, enrol or turn the agent on. |
@@ -1005,7 +1005,8 @@ Two rules keep an unraised program from standing in for the service on that pipe
 
 The pipe serves one connection at a time, and a command opens a connection for each
 request and closes it after the reply. A command that is waiting, such as `enrol`
-waiting for a device or for the captain's `yes`, therefore never keeps `off` out.
+waiting for a device or for the captain to type the code, therefore never keeps `off`
+out.
 
 The roles themselves (`service`, `session-helper`, `net-helper`)
 are started by Windows and the supervisor, and refuse to run when started any other way.
@@ -1295,7 +1296,7 @@ any audit line cannot be written, the supervisor faults with `settings`:
 The same holds when the agent cannot store something it must keep across a restart: the
 `off` marker of a desk hard-off (no `OFF_DONE` is sent and the connection is dropped), or
 a passkey's new counter after a sign-off or a touch. A failed store at the raised console
-(`off`, `on`, `revoke`, the `yes` to an enrolment) fails there and changes nothing.
+(`off`, `on`, `revoke`, the right code typed for an enrolment) fails there and changes nothing.
 
 ## 13. Profiles
 
