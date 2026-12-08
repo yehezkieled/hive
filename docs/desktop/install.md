@@ -232,7 +232,7 @@ From the gentlest to the most complete. Each says what you should see.
 | `& "C:\Program Files\Hive\Desktop\hive-desktop.exe" off` | Raised PowerShell at the PC | "The agent is off: any session has ended and the PC is locked." |
 | `& "C:\Program Files\Hive\Desktop\hive-desktop.exe" on` | Raised PowerShell at the PC | "The agent is on and idle." (undoes the two above) |
 | `… HiveDesktop.ps1 off` (break-glass) | Raised PowerShell | The agent's own `off`, then the service stopped and **Disabled**, and the armed firewall rule removed if one was left; ends in `door: SHUT`. Undo it with `install`, then `hive-desktop.exe on`. |
-| `… HiveDesktop.ps1 uninstall` | Raised PowerShell | Each step `[changed]`, then "Removed: nothing of the Hive Desktop is left on this PC." Health: **Not installed**. Your iPad's passkey stays on the iPad; delete it in Settings, Passwords if you like. |
+| `… HiveDesktop.ps1 uninstall` | Raised PowerShell, in a folder other than `C:\Program Files\Hive\Desktop` (Windows cannot delete the folder the console is in) | Each step `[changed]`, then "Removed: nothing of the Hive Desktop is left on this PC." Health: **Not installed**. Your iPad's passkey stays on the iPad; delete it in Settings, Passwords if you like. |
 
 To switch the desk's Desktop tab off again, the worker removes `desktop.conf` (step 5)
 and restarts the desk.

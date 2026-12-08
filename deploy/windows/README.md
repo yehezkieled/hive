@@ -245,7 +245,8 @@ firewall rule for either program, in the `Hive Desktop` group or named `Hive Des
 helper (armed)`, and the Event Log source; deletes the program folder (and
 `C:\Program Files\Hive` if nothing else is in it) and the data folder, after taking it
 back for administrators with `takeown` and `icacls` (administrators may only read
-`secret`). Ends by listing anything left behind, or "Removed: nothing of the Hive Desktop
+`secret`). A link (junction or symbolic link) inside the data folder is deleted first, as
+a link, so nothing it points at is taken back or deleted. Ends by listing anything left behind, or "Removed: nothing of the Hive Desktop
 is left on this PC."
 
 ### Tests
@@ -254,7 +255,8 @@ is left on this PC."
 SDDL and the check of the service's rules, the settings check against the agent's own
 broken cases, the settings JSON, key generation, the program folder's rules, the data
 folder paths, the tailnet range, the door verdict, the armed rule check, the by-meaning
-rule comparison and the agent-listener filter (also with no agent process running).
+rule comparison, the agent-listener filter (also with no agent process running) and that
+`uninstall` deletes a link inside the data folder without touching what it points at.
 `desktop/crates/agent/src/paths.rs` runs the installer's `Get-HiveDesktopLayout` and
 `Get-HiveDesktopFolderSddl` in `pwsh` and checks them against `paths.rs` and `acl.rs`
 (skipped without `pwsh`). `tests/test_windows_deploy.py` checks that `identity.pub` is the

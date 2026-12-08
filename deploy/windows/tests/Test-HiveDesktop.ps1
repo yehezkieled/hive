@@ -142,7 +142,6 @@ Assert-Equal '' (@(Get-HiveDesktopSettingsProblems $back) -join ';') 'the writte
 Assert-Equal ($sample.apps | ConvertTo-Json -Depth 4 -Compress) ($back.apps | ConvertTo-Json -Depth 4 -Compress) 'apps are kept as they were'
 Assert-Equal 'v,origin,rp_id,port,desk,admin_shell,wsl,apps,owner_sid' (($back.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') 'keys keep their order'
 Assert-Equal 48446 (ConvertTo-HiveDesktopSettingsJson $noPort $SID | ConvertFrom-Json).port 'a missing port is written as 48446'
-if ($env:HIVE_DESKTOP_SETTINGS_OUT) { [System.IO.File]::WriteAllText($env:HIVE_DESKTOP_SETTINGS_OUT, $json) }
 
 # ---- keys --------------------------------------------------------------------------------------
 $k = New-HiveIdentityKey
@@ -353,6 +352,49 @@ foreach ($k in $rules.Keys) { [void](Set-HiveFolder (Get-HiveDataFolder $lay $k)
 Assert-Equal 0 @(Get-HiveDataFolderProblems $lay $SID).Count 'locked-down folders with no other owner are safe to use'
 $script:fakeRules[(Get-HiveDataFolder $lay 'config')] = 'D:AI(A;OICIID;FA;;;SY)(A;OICIID;0x1301bf;;;BU)'
 Assert-Equal 1 @(Get-HiveDataFolderProblems $lay $SID).Count 'a folder still on its inherited rules is not'
+
+# ---- uninstall: a link inside the data folder is deleted, never followed ------------------------
+# The real Remove-HiveDataFolder runs on a real folder under the temp folder; only takeown
+# and icacls are pretend, and note whether a link was still there when they ran.
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('hive-test-' + [guid]::NewGuid().ToString('N'))
+$data = Join-Path $tmp 'data'
+$target = Join-Path $tmp 'target'
+$beyond = Join-Path $tmp 'beyond'
+$linkType = if ($env:OS -eq 'Windows_NT') { 'Junction' } else { 'SymbolicLink' }
+foreach ($d in @((Join-Path $data 'devices'), $target, $beyond)) { [void](New-Item -ItemType Directory -Path $d -Force) }
+[System.IO.File]::WriteAllText((Join-Path (Join-Path $data 'devices') 'devices.json'), '{}')
+[System.IO.File]::WriteAllText((Join-Path $target 'kept.txt'), 'kept')
+[System.IO.File]::WriteAllText((Join-Path $beyond 'kept.txt'), 'kept')
+$planted = @((Join-Path $data 'link'), (Join-Path (Join-Path $data 'devices') 'link'))
+foreach ($p in $planted) { [void](New-Item -ItemType $linkType -Path $p -Target $target) }
+$inner = Join-Path $target 'inner'
+[void](New-Item -ItemType $linkType -Path $inner -Target $beyond)
+$script:tookBack = @()
+function Test-PlantedLink { @($planted | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0 }
+function takeown.exe { $script:tookBack += "takeown link=$(Test-PlantedLink)" }
+function icacls.exe { $script:tookBack += "icacls link=$(Test-PlantedLink)" }
+try {
+  Assert-Equal 3 @(Get-HiveLinks $tmp).Count 'each link is found once: the link inside a link''s target is found from the target only'
+  Assert-Equal 'changed' (Remove-HiveDataFolder $data) 'the data folder is removed'
+  Assert-Equal 'takeown link=False;icacls link=False' ($script:tookBack -join ';') 'no link is left when the folder is taken back'
+  Assert-False (Test-Path -LiteralPath $data) 'the data folder is gone'
+  Assert-Equal 'kept' ([System.IO.File]::ReadAllText((Join-Path $target 'kept.txt'))) 'what a link pointed at is not touched'
+  Assert-True (Test-Path -LiteralPath $inner) 'and nothing inside it was looked at: a link there is still there'
+  Assert-Equal 'kept' ([System.IO.File]::ReadAllText((Join-Path $beyond 'kept.txt'))) 'nor what that link points at'
+
+  $script:tookBack = @()
+  $rootLink = Join-Path $tmp 'data'
+  [void](New-Item -ItemType $linkType -Path $rootLink -Target $target)
+  Assert-Equal 'changed' (Remove-HiveDataFolder $rootLink) 'a data folder that is itself a link is removed'
+  Assert-False (Test-Path -LiteralPath $rootLink) 'the link is gone'
+  Assert-Equal 0 $script:tookBack.Count 'and nothing is taken back through it'
+  Assert-Equal 'kept' ([System.IO.File]::ReadAllText((Join-Path $target 'kept.txt'))) 'what it pointed at is not touched'
+  Assert-Equal 'unchanged' (Remove-HiveDataFolder $rootLink) 'no data folder: nothing to do'
+} finally {
+  foreach ($l in @(Get-HiveLinks $tmp)) { $l.Delete() }
+  Remove-Item -LiteralPath $tmp -Recurse -Force
+  foreach ($f in @('takeown.exe', 'icacls.exe')) { Remove-Item -LiteralPath "function:\$f" }
+}
 
 Write-Output "passed=$script:passes failed=$script:failures"
 if ($script:failures -gt 0) { exit 1 }

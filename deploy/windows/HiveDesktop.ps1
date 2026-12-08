@@ -868,6 +868,33 @@ function Invoke-HiveOff {
   Invoke-HiveVerify | Out-Null
 }
 
+function Get-HiveLinks([string]$Root) {
+  # Every link (junction, symbolic link) at or under a folder, found without going through
+  # any of them: what a link points at is never listed.
+  $links = @()
+  $todo = New-Object System.Collections.Stack
+  $todo.Push((Get-Item -LiteralPath $Root -Force))
+  while ($todo.Count -gt 0) {
+    $i = $todo.Pop()
+    if ($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $links += $i }
+    elseif ($i.PSIsContainer) { foreach ($c in @(Get-ChildItem -LiteralPath $i.FullName -Force)) { $todo.Push($c) } }
+  }
+  return $links
+}
+
+function Remove-HiveDataFolder([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return 'unchanged' }
+  # takeown /r, icacls /t and Remove-Item -Recurse may go through a link to the folder it
+  # points at. Each link is deleted first, as a link: what it points at is left alone.
+  foreach ($link in @(Get-HiveLinks $Dir)) { $link.Delete() }
+  if (-not (Test-Path -LiteralPath $Dir)) { return 'changed' }
+  # Administrators may only read the identity key's folder; take the folder back first.
+  & takeown.exe /f $Dir /a /r | Out-Null
+  & icacls.exe $Dir /grant '*S-1-5-32-544:(OI)(CI)F' /t /c /q | Out-Null
+  Remove-Item -LiteralPath $Dir -Recurse -Force
+  'changed'
+}
+
 function Invoke-HiveUninstall {
   Assert-HiveRaised
   $L = Get-HiveDesktopLayout
@@ -897,14 +924,7 @@ function Invoke-HiveUninstall {
     if ((Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force)) { Remove-Item -LiteralPath $parent -Force }
     'changed'
   }
-  Invoke-HiveStep 'data folder' {
-    if (-not (Test-Path -LiteralPath $L.DataDir)) { return 'unchanged' }
-    # Administrators may only read the identity key's folder; take the folder back first.
-    & takeown.exe /f $L.DataDir /a /r | Out-Null
-    & icacls.exe $L.DataDir /grant '*S-1-5-32-544:(OI)(CI)F' /t /c /q | Out-Null
-    Remove-Item -LiteralPath $L.DataDir -Recurse -Force
-    'changed'
-  }
+  Invoke-HiveStep 'data folder' { Remove-HiveDataFolder $L.DataDir }
   Write-Host ''
   $left = @()
   if (Get-Service -Name $L.Service -ErrorAction SilentlyContinue) { $left += 'the service (Windows deletes it once nothing holds it open; restart if it stays)' }
