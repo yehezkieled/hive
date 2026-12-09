@@ -665,7 +665,8 @@ mod tests {
     use super::*;
     use crate::win::sys::running_as_system;
 
-    /// One class of a token's information, in an 8-byte aligned buffer.
+    /// One class of a token's information, in an 8-byte aligned buffer: for the classes
+    /// whose length varies (a fixed-length class must be asked for at its exact size).
     fn token_info(token: &OwnedHandle, class: i32) -> Vec<u64> {
         let mut buffer = vec![0u64; 512];
         let mut needed = 0u32;
@@ -775,10 +776,23 @@ mod tests {
             "it runs at Low integrity"
         );
 
-        let elevation = token_info(&token, TokenElevation);
-        // SAFETY: Windows wrote a TOKEN_ELEVATION at the start of the live buffer.
-        let elevated = unsafe { (*(elevation.as_ptr() as *const TOKEN_ELEVATION)).TokenIsElevated };
-        assert_eq!(elevated, 0, "it is not elevated");
+        // Not through `token_info`: Windows refuses this class unless the length given is
+        // exactly the structure's.
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut needed = 0u32;
+        // SAFETY: the token is open with TOKEN_QUERY; the buffer is a TOKEN_ELEVATION and
+        // its exact size is given.
+        let ok = unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenElevation,
+                &mut elevation as *mut TOKEN_ELEVATION as *mut c_void,
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut needed,
+            )
+        };
+        assert!(ok != 0, "its elevation: {}", last_error());
+        assert_eq!(elevation.TokenIsElevated, 0, "it is not elevated");
 
         let held = privileges(&token);
         assert!(

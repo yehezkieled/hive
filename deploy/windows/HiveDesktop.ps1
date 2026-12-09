@@ -989,9 +989,8 @@ function Invoke-HiveVerify {
   $state = ''
   $svc = Get-HiveService $L.Service
   $ownerSid = ''
-  if (Test-Path -LiteralPath $L.Settings) {
-    try { $ownerSid = ([System.IO.File]::ReadAllText($L.Settings) | ConvertFrom-Json).owner_sid } catch { $ownerSid = '' }
-  }
+  # No Test-Path first: unraised it throws on a file in a folder the account may not list.
+  try { $ownerSid = ([System.IO.File]::ReadAllText($L.Settings) | ConvertFrom-Json).owner_sid } catch { $ownerSid = '' }
   if (-not $ownerSid -and -not $raised) { $ownerSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
   if ($null -eq $svc) {
     $installed = (Test-Path -LiteralPath $L.ProgramDir) -or (Test-Path -LiteralPath $L.DataDir)
