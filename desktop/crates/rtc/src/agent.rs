@@ -582,7 +582,8 @@ impl Agent {
     /// for more"). While the picture moves, str0m pads up to
     /// `minimum` when the picture sends less, and probes towards `desired`. While it is
     /// still (no frame for [`STILL_AFTER`]) nothing is padded up to `minimum`; the padding
-    /// comes back with the next frame.
+    /// comes back only once frames have come for [`STILL_AFTER`] without a break and
+    /// carried at least [`MOVING_FLOOR_KBPS`] (see the module notes).
     pub fn set_bitrate(&mut self, conn: ConnId, minimum_kbps: u32, desired_kbps: u32) {
         let Some(now) = self.now else { return };
         if let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) {
