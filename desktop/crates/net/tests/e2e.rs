@@ -749,6 +749,57 @@ fn rates_from_the_session_helper_reach_the_link() {
 }
 
 #[test]
+fn rates_end_with_a_connection_that_goes_by_itself() {
+    let rates = Rates {
+        padding_kbps: 1_500,
+        desired_kbps: 3_000,
+    };
+    let mut w = World::with(|win| win.rates = Some(rates));
+    w.arm();
+    let (socket, mut client) = w.client(IPAD);
+    let events = w.run(&socket, &mut client, Duration::from_secs(6));
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Ready(_))));
+    let padded = kbps_before(&w.arrived, Instant::now(), Duration::from_secs(2));
+    assert!(
+        padded > 900.0,
+        "the first connection is padded: {padded:.0} kbit/s"
+    );
+
+    // The client goes silent: nobody drops the connection, the link finds it gone.
+    drop(client);
+    drop(socket);
+    let until = Instant::now() + Duration::from_secs(90);
+    while !w.win.to_session.contains(&ToSession::Detached) {
+        assert!(Instant::now() < until, "the silent connection never ended");
+        w.pump();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(w.sup.state(), State::Live, "the session waits for a return");
+
+    // The session helper that carries on sends no RATES of its own here, so whatever
+    // the link pads to on the connection that comes back is left from the one that went.
+    w.arrived.clear();
+    let (socket, mut client) = w.client(IPAD);
+    let events = w.run(&socket, &mut client, Duration::from_secs(6));
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Ready(_))));
+    assert!(
+        events.iter().any(|e| matches!(e, SessionEvent::Frame(_))),
+        "pictures reach the connection that came back"
+    );
+    let after = kbps_before(&w.arrived, Instant::now(), Duration::from_secs(2));
+    let log = w.win.net_log.lock().unwrap().clone();
+    assert!(
+        after < 600.0,
+        "the connection that came back carries the picture only: {after:.0} kbit/s\n\
+         net helper: {log:?}"
+    );
+
+    let now = w.now();
+    w.sup.stopping(now, &mut w.win);
+    w.win.stop_pictures();
+}
+
+#[test]
 fn a_stranger_off_the_allowlist_never_reaches_the_supervisor() {
     let mut w = World::new();
     w.arm();

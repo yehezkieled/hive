@@ -529,6 +529,7 @@ pub fn run(
                 AgentEvent::PeerDown { conn } => {
                     if video_to == Some(conn) {
                         video_to = None;
+                        rates = None;
                     }
                     FromNet::PeerDown { conn }
                 }
