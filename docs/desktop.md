@@ -78,8 +78,8 @@ loses focus or is hidden are released at once.
   serves one connection; it is revoked when the agent leaves armed, enrolling or live.
 - **6 opens per 15 minutes**, counted across desk restarts (`desktop-opens`).
 - Session length, idle end and the lock at the end are the agent's (protocol.md 4.3).
-- If the connection drops, the page tries to come back for **50 seconds**, then returns
-  to the tiles.
+- If the connection drops, the page tries to come back for **45 seconds** from the drop,
+  then returns to the tiles. A short blip that mends itself needs no touch.
 
 ## When something goes wrong
 
