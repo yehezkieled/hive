@@ -211,8 +211,15 @@ failed, no wait grows from it, and the next motion is probed at once.
   and that fall says nothing about the link.
 - The risk this takes: the held estimate does not age. If the link gets slower during a
   long still spell and loses less than 5%, the picture comes back at the old rate and
-  only a queue over 250 ms or loss brings the rung down. The simulator's links do not
-  change during still spells, so no test covers it.
+  only a queue over 250 ms or loss brings the rung down. Short bursts do not correct it
+  either: the held estimate is set only while padding is on, so once a sustained motion
+  has set it, if the link slows and the picture then moves in bursts shorter than 1 s
+  with gaps of 1 s or more (a window opening, a page flick), padding never turns on, the
+  stale higher estimate is still what the ladder reads and what `str0m`'s estimator is
+  started from again at each burst, and the rung steps down only by the 250 ms queue rule
+  or 5% loss for 2 s; the slower link is learned only when a motion lasts over 1 s. The
+  simulator's links do not change during still spells or between bursts, so no test
+  covers it.
 
 **Changing the encoder.** Bitrate and frame rate change without restarting the encoder
 (NVIDIA's `NvEncReconfigureEncoder`, per the plan). The bitrate is raised only when the
