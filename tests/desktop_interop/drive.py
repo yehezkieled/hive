@@ -52,12 +52,13 @@ PIXELS = """(() => { const v = document.getElementById('dsk-video');
   let n = 0; for (let i = 0; i < s.length; i += 4) n += s[i] > 128 ? 1 : 0;
   return {block: [p[0], p[1], p[2]], strip: n}; })()"""
 
-# The tap ring, before the picture catches up: where the ring's centre is and where the
-# cursor's corner is, both on the page.
+# The tap ring, before the picture catches up: where the ring's centre is and, when the
+# cursor is drawn, where its corner is (the test agent's pointer has its hot spot there),
+# both on the page.
 RING = """(() => { const e = document.getElementById('dsk-tap'); if (e.hidden) return null;
-  const r = e.getBoundingClientRect();
-  const c = document.getElementById('dsk-cursor').getBoundingClientRect();
-  return {ring: [r.x + r.width / 2, r.y + r.height / 2], cursor: [c.x, c.y]}; })()"""
+  const r = e.getBoundingClientRect(), k = document.getElementById('dsk-cursor');
+  const c = k.hidden ? null : k.getBoundingClientRect();
+  return {ring: [r.x + r.width / 2, r.y + r.height / 2], cursor: c && [c.x, c.y]}; })()"""
 
 # A read-only handle on the page's peer connection, for getStats and its configuration.
 HOOK = """(() => { const P = window.RTCPeerConnection;
@@ -274,10 +275,14 @@ async def main() -> int:
         ringed = await c.js(RING)
         await c.shot("04-tapped")
         step(
-            "a tap rings where it landed",
+            "a tap rings where it landed and the cursor goes there",
             ringed is not None
             and abs(ringed["ring"][0] - tx) < 1.5
-            and abs(ringed["ring"][1] - ty) < 1.5,
+            and abs(ringed["ring"][1] - ty) < 1.5
+            and (
+                ringed["cursor"] is None
+                or (abs(ringed["cursor"][0] - tx) < 1.5 and abs(ringed["cursor"][1] - ty) < 1.5)
+            ),
             ring=ringed,
             at=[tx, ty],
         )
