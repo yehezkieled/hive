@@ -958,7 +958,9 @@ function Invoke-HiveUninstall {
 }
 
 function Test-HiveCanRead([string]$Path) {
-  try { [void][System.IO.File]::ReadAllBytes($Path); return $true } catch { return $false }
+  # Shares everything, so a file the service holds open (the audit log) is refused only by
+  # its access rule, never by how it is shared.
+  try { ([System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')).Dispose(); return $true } catch { return $false }
 }
 
 function Test-HiveCanWrite([string]$Path) {

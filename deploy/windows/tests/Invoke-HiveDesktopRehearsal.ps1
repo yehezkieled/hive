@@ -311,8 +311,9 @@ if ($installedOk) {
     $text = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
     $text | ForEach-Object { Write-Host "  | $_" }
     Test-Check 'the test ran as SYSTEM and passed' ($result -eq 0 -and ($text -match 'test result: ok\. 1 passed')) "task result $result"
-    $said = @($text | Where-Object { $_ -match '^net helper: pid' })
-    Test-Check 'the net helper ran as LOCAL SERVICE at Low integrity, alone in its job, and ended with it' ($said.Count -eq 1) (($said -join '') -replace '^net helper: ', '')
+    # The test harness prints the test's own line after the test's name, on the same line.
+    $said = @($text | Where-Object { $_ -match 'net helper: pid' })
+    Test-Check 'the net helper ran as LOCAL SERVICE at Low integrity, alone in its job, and ended with it' ($said.Count -eq 1) (($said -join '') -replace '^.*?(?=net helper: )', '')
   } catch {
     Test-Check 'the net helper test could be run' $false $_.Exception.Message
   } finally {

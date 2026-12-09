@@ -412,5 +412,17 @@ try {
   foreach ($f in @('takeown.exe', 'icacls.exe')) { Remove-Item -LiteralPath "function:\$f" }
 }
 
+# ---- the unraised read probe ----------------------------------------------------------------
+# The service holds its audit log open for append, sharing it for reading only.
+$held = Join-Path ([System.IO.Path]::GetTempPath()) ('hive-held-' + [guid]::NewGuid().ToString('N'))
+$holder = [System.IO.File]::Open($held, 'Append', 'Write', 'Read')
+try {
+  Assert-True (Test-HiveCanRead $held) 'a file its writer holds open can still be read'
+} finally {
+  $holder.Dispose()
+  Remove-Item -LiteralPath $held -Force
+}
+Assert-False (Test-HiveCanRead $held) 'a file that is not there cannot be read'
+
 Write-Output "passed=$script:passes failed=$script:failures"
 if ($script:failures -gt 0) { exit 1 }
