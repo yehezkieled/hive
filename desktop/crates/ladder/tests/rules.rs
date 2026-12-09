@@ -8,7 +8,7 @@ const TICK: u64 = 500;
 
 /// The estimate that gives `A` = `a_kbps` after the headroom.
 fn e_for(a_kbps: f64) -> u32 {
-    (a_kbps / 0.85).ceil() as u32
+    (a_kbps / Tuning::default().headroom).ceil() as u32
 }
 
 fn input(now_ms: u64, estimate_kbps: u32) -> Input {
@@ -16,6 +16,7 @@ fn input(now_ms: u64, estimate_kbps: u32) -> Input {
         now_ms,
         estimate_kbps,
         queue_ms: 0,
+        loss_permille: 0,
         view: WHOLE,
         path: Path::Direct,
         max_decode_pixels: None,
@@ -221,10 +222,13 @@ fn t6_a_shared_relay_caps_at_standard_30() {
         d.iter().all(|x| x.rung >= Rung::Standard && x.fps <= 30),
         "relay from the start"
     );
+    // The transport is never asked to probe past Standard's top, and once there, with the
+    // estimate well above it, that top is what it is asked for.
     assert!(
-        d.iter().all(|x| x.desired_kbps == 10_000),
-        "probe towards Standard's top"
+        d.iter().all(|x| x.desired_kbps <= 10_000),
+        "never probe past Standard's top"
     );
+    assert_eq!(d.last().unwrap().desired_kbps, 10_000);
 
     // Direct, at Sharp, then the path becomes a relay.
     let mut ladder = Ladder::new(Tuning::default());
@@ -359,6 +363,7 @@ fn t10_a_full_queue_steps_down_at_once() {
     );
     let queued = |t| Input {
         queue_ms: 400,
+        loss_permille: 0,
         ..input(t, e_for(11_000.0))
     };
     let d = ladder.tick(&queued(50_000)).unwrap();
@@ -386,6 +391,7 @@ fn t10_a_full_queue_steps_down_at_once() {
     let d = ladder
         .tick(&Input {
             queue_ms: 251,
+            loss_permille: 0,
             ..input(30_000, 50_000)
         })
         .unwrap();
@@ -395,6 +401,7 @@ fn t10_a_full_queue_steps_down_at_once() {
     let d = ladder
         .tick(&Input {
             queue_ms: 250,
+            loss_permille: 0,
             ..input(0, 3_000)
         })
         .unwrap();
@@ -458,13 +465,154 @@ fn no_rung_fits_below_the_smallest_decode_limit_and_later_resumes() {
 }
 
 #[test]
-fn the_encoder_bitrate_moves_only_by_ten_percent() {
+fn the_encoder_bitrate_rises_only_by_ten_percent_and_falls_at_once() {
     let mut ladder = Ladder::new(Tuning::default());
     let d = ladder.tick(&input(0, e_for(3_000.0))).unwrap();
     assert_eq!(d.encoder_kbps, d.target_kbps);
     let first = d.encoder_kbps;
     let d = ladder.tick(&input(500, e_for(3_200.0))).unwrap();
-    assert_eq!(d.encoder_kbps, first, "under 10%: unchanged");
+    assert_eq!(d.encoder_kbps, first, "up under 10%: unchanged");
     let d = ladder.tick(&input(1_000, e_for(3_400.0))).unwrap();
-    assert_eq!(d.encoder_kbps, d.target_kbps, "10% or more: follows");
+    assert_eq!(d.encoder_kbps, d.target_kbps, "up 10% or more: follows");
+    let d = ladder.tick(&input(1_500, e_for(3_300.0))).unwrap();
+    assert_eq!(d.encoder_kbps, d.target_kbps, "down by any amount: follows");
+}
+
+/// The encoder's bitrate is never above the budget, `min(A, hi(rung))`, whatever the
+/// estimate does: random walks, steps and noise, on every path and view.
+#[test]
+fn the_encoder_bitrate_never_exceeds_the_budget() {
+    let tuning = Tuning::default();
+    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    for (path, view) in [
+        (Path::Direct, WHOLE),
+        (Path::Relay, WHOLE),
+        (Path::Direct, (1920, 1440)),
+        (Path::Unknown, (1280, 720)),
+    ] {
+        let mut ladder = Ladder::new(tuning.clone());
+        let mut e = 2_000f64;
+        for k in 0..4_000u64 {
+            // A random walk of up to 15% a tick, with an occasional jump anywhere.
+            e = if next() % 50 == 0 {
+                (next() % 40_000) as f64
+            } else {
+                e * (0.85 + (next() % 3_000) as f64 / 10_000.0)
+            }
+            .clamp(0.0, 200_000.0);
+            let queue_ms = if next() % 40 == 0 { 400 } else { 0 };
+            let d = ladder
+                .tick(&Input {
+                    queue_ms,
+                    view,
+                    path,
+                    ..input(k * TICK, e as u32)
+                })
+                .unwrap();
+            let (lo_e, hi_e) = tuning.estimate_bounds_kbps;
+            let a = tuning.headroom * f64::from((e as u32).clamp(lo_e, hi_e));
+            let hi = ladder.band(d.rung, view).1;
+            assert!(
+                f64::from(d.encoder_kbps) <= a.min(hi),
+                "tick {k} on {path:?} {view:?}: encoder {} kbit/s over the budget {:.0} \
+                 (A {a:.0}, hi {hi:.0})",
+                d.encoder_kbps,
+                a.min(hi)
+            );
+            assert!(d.encoder_kbps <= d.target_kbps);
+        }
+    }
+}
+
+/// Asking the link for more (ladder.md section 4): the picture sends only the headroom's
+/// share of the estimate, so an estimate that settled low is probed with padding until it
+/// reaches what the next rung needs, and a probe that meets loss stops and waits, longer
+/// each time.
+#[test]
+fn an_estimate_that_settled_low_is_probed_for_the_next_rung() {
+    let tuning = Tuning::default();
+    // Light's band, well under what Standard needs: E = 3,300 gives A = 2,475.
+    let stuck = 3_300;
+    let need = tuning.up_margin * 5_000.0 / tuning.headroom;
+    let mut ladder = Ladder::new(tuning.clone());
+    let d = run(&mut ladder, 40, |t| input(t, stuck));
+    assert!(d.iter().all(|x| x.rung == Rung::Light));
+    let probing: Vec<usize> = (0..d.len())
+        .filter(|i| d[*i].padding_kbps > d[*i].encoder_kbps)
+        .collect();
+    assert!(!probing.is_empty(), "padding tops the sent rate up");
+    let p = &d[probing[0]];
+    assert!(
+        probing[0] <= 4,
+        "the first probe starts at once: tick {}",
+        probing[0]
+    );
+    assert_eq!(p.desired_kbps, need.ceil() as u32, "probe towards Standard");
+    // Enough is sent for the estimate to grow to the need (at most 1.5 times what is sent).
+    assert!(f64::from(p.padding_kbps) * tuning.estimate_growth >= need);
+    // A probe that does not reach the rung stops after its 15 s (probe_ms) and waits.
+    let len = probing.len() as u64 * TICK;
+    assert!(len <= tuning.probe_ms + TICK, "probed for {len} ms");
+    let last = d.last().unwrap();
+    assert_eq!(
+        (last.padding_kbps, last.desired_kbps),
+        (last.encoder_kbps, last.target_kbps)
+    );
+
+    // Once the estimate has grown, it steps up and stops padding past the picture.
+    let d = run(&mut ladder, 40, |t| input(20_000 + t, (need * 1.05) as u32));
+    let last = d.last().unwrap();
+    assert_eq!(last.rung, Rung::Standard);
+    assert_eq!(last.padding_kbps, last.encoder_kbps);
+
+    // Loss while probing stops the probe; the next one waits 40 s, then 80 s.
+    let mut ladder = Ladder::new(tuning.clone());
+    let lossy = |t, loss| Input {
+        loss_permille: loss,
+        ..input(t, stuck)
+    };
+    let mut starts = Vec::new();
+    let mut probing = false;
+    for k in 0..800u64 {
+        let now = k * TICK;
+        // Every probe meets loss on its second tick.
+        let loss = if probing { 20 } else { 0 };
+        let d = ladder.tick(&lossy(now, loss)).unwrap();
+        let p = d.padding_kbps > d.encoder_kbps;
+        if p && !probing {
+            starts.push(now);
+        }
+        probing = p;
+        assert!(d.desired_kbps <= need.ceil() as u32);
+    }
+    let gaps: Vec<u64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.len() >= 3, "probes at {starts:?}");
+    assert!(
+        gaps.windows(2).all(|g| g[1] >= g[0]),
+        "waits grow: {gaps:?}"
+    );
+    assert!(
+        gaps[1] >= 40_000,
+        "the second wait is at least 40 s: {gaps:?}"
+    );
+}
+
+/// A relay path at its ceiling, or a link that already carries the next rung, asks the
+/// transport for nothing beyond what the picture may use.
+#[test]
+fn no_probe_at_the_ceiling() {
+    let mut ladder = Ladder::new(Tuning::default());
+    let d = run(&mut ladder, 120, |t| input(t, 50_000));
+    let last = d.last().unwrap();
+    assert_eq!(last.rung, Rung::Sharp);
+    assert_eq!(
+        (last.padding_kbps, last.desired_kbps),
+        (last.encoder_kbps, last.target_kbps)
+    );
 }

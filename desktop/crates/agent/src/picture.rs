@@ -671,8 +671,11 @@ impl Driver {
             } => {
                 if self.bitrate != Some((minimum_kbps, desired_kbps)) {
                     self.bitrate = Some((minimum_kbps, desired_kbps));
+                    // Not the encoder's bitrate: during a probe the padding is above it.
+                    // Logged only: protocol v1 has no record to take it to the net helper.
                     self.log(format!(
-                        "encoder at {minimum_kbps} kbit/s, probing towards {desired_kbps}"
+                        "link to pad to {minimum_kbps} kbit/s and probe towards \
+                         {desired_kbps} (not sent: the net helper has no record for it)"
                     ));
                 }
                 None

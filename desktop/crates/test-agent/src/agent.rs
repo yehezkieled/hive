@@ -24,7 +24,7 @@ use hive_desktop_auth::rules::{self, HelloLimit, HelloWindow, Pending, TouchFail
 use hive_desktop_auth::{Accepted, Answer, Site};
 use hive_desktop_keys::{self as keys, Ephemeral, IdentityKey, Transcript};
 use hive_desktop_ladder::{Decision, Input as LadderInput, Ladder, Rung, Tuning};
-use hive_desktop_rtc::agent::{AgentEvent, ConnId, OfferRefused};
+use hive_desktop_rtc::agent::{AgentEvent, ConnId, Feedback, OfferRefused};
 use hive_desktop_rtc::{Agent, AgentConfig, Channel, Datagram, Endpoint};
 use hive_desktop_seal::{AgentChannels, Inbound};
 use hive_desktop_wire::msg::{
@@ -177,6 +177,10 @@ pub struct Settings {
     /// Time from capture to a frame being handed to the transport (the simulator's stand-
     /// in for capture and encode; zero for a real encoder, whose time is real).
     pub encode_delay: Duration,
+    /// Whether the test picture moves on its own (its bar moves every frame). A still
+    /// picture changes only on input, and then only is a frame sent (ladder.md section 5,
+    /// rule 1).
+    pub moving: bool,
 }
 
 impl Settings {
@@ -193,6 +197,7 @@ impl Settings {
             start_kbps: 2_000,
             passkeys: Box::new(WebAuthnCheck::default()),
             encode_delay: Duration::ZERO,
+            moving: true,
         }
     }
 }
@@ -208,6 +213,8 @@ struct Challenged {
 struct Video {
     ladder: Ladder,
     decision: Option<Decision>,
+    /// The link as the transport last reported it, for the ladder.
+    feedback: Option<Feedback>,
     started: Instant,
     next_tick: Instant,
     next_frame: Instant,
@@ -267,6 +274,7 @@ pub struct TestAgent {
     off: bool,
     hellos: HelloLimit,
     log: VecDeque<String>,
+    video_bytes: u64,
 }
 
 fn ms(d: Duration) -> u64 {
@@ -301,6 +309,7 @@ impl TestAgent {
             off: false,
             hellos: HelloLimit::new(),
             log: VecDeque::new(),
+            video_bytes: 0,
         }
     }
 
@@ -326,6 +335,43 @@ impl TestAgent {
     /// The test picture.
     pub fn pattern(&self) -> &Pattern {
         &self.pattern
+    }
+
+    /// The bytes of encoded picture handed to the transport so far, on every connection.
+    pub fn video_bytes(&self) -> u64 {
+        self.video_bytes
+    }
+
+    /// Sets the test picture moving or still, from now on.
+    pub fn set_moving(&mut self, moving: bool) {
+        self.settings.moving = moving;
+    }
+
+    /// The ladder's latest decision for a connection, if it has one.
+    pub fn decision(&self, conn: ConnId) -> Option<Decision> {
+        match self.conns.get(&conn) {
+            Some(Conn {
+                phase: Phase::Live(live),
+                ..
+            }) => live.video.decision,
+            _ => None,
+        }
+    }
+
+    /// The link as the transport last reported it to the ladder, for a connection.
+    pub fn feedback(&self, conn: ConnId) -> Option<Feedback> {
+        match self.conns.get(&conn) {
+            Some(Conn {
+                phase: Phase::Live(live),
+                ..
+            }) => live.video.feedback,
+            _ => None,
+        }
+    }
+
+    /// The connection the session is on now, if any.
+    pub fn session_conn(&self) -> Option<ConnId> {
+        self.session.as_ref().and_then(|s| s.conn)
     }
 
     /// The transport, for its counters.
@@ -566,6 +612,7 @@ impl TestAgent {
                 video: Video {
                     ladder,
                     decision: None,
+                    feedback: None,
                     started: now,
                     next_tick: now,
                     next_frame: now,
@@ -942,6 +989,7 @@ impl TestAgent {
             now_ms: 0,
             estimate_kbps: feedback.kbps,
             queue_ms: u32::from(feedback.queue_ms),
+            loss_permille: feedback.loss_permille,
             view: self.settings.desktop,
             path: self.settings.path,
             max_decode_pixels: self.settings.max_decode_pixels,
@@ -954,6 +1002,7 @@ impl TestAgent {
             return;
         };
         let v = &mut live.video;
+        v.feedback = Some(feedback);
         if feedback.keyframe {
             v.keyframe = true;
         }
@@ -984,7 +1033,7 @@ impl TestAgent {
             s.rung = Some(decision.rung);
         }
         self.rtc
-            .set_bitrate(conn, decision.encoder_kbps, decision.desired_kbps);
+            .set_bitrate(conn, decision.padding_kbps, decision.desired_kbps);
         if decision.changed && !first {
             self.send_screen(conn);
         }
@@ -1017,8 +1066,9 @@ impl TestAgent {
             let Some((_, capture_us, frame)) = v.pending.pop_front() else {
                 break;
             };
-            if let Err(e) = self.rtc.write_video(now, conn, capture_us, &frame) {
-                self.log.push_back(format!("video conn={conn} {e}"));
+            match self.rtc.write_video(now, conn, capture_us, &frame) {
+                Ok(()) => self.video_bytes += frame.len() as u64,
+                Err(e) => self.log.push_back(format!("video conn={conn} {e}")),
             }
         }
         let Some(Conn {
@@ -1033,22 +1083,33 @@ impl TestAgent {
         if now < v.next_frame {
             return;
         }
-        let interval = Duration::from_micros(1_000_000 / u64::from(decision.fps.max(1)));
-        // A late frame is not caught up: the encoder holds at most one waiting frame.
-        v.next_frame = (v.next_frame + interval).max(now);
         let keyframe = v.keyframe
             && v.last_keyframe
                 .is_none_or(|t| now.saturating_duration_since(t) >= limits::KEYFRAME_GAP);
+        // Nothing changes, nothing is sent: a still picture is encoded only when input
+        // changed it or a key frame is due.
+        if !self.settings.moving && !self.pattern.changed() && !keyframe {
+            return;
+        }
+        let interval = Duration::from_micros(1_000_000 / u64::from(decision.fps.max(1)));
+        // A late frame is not caught up: the encoder holds at most one waiting frame.
+        let next = v.next_frame + interval;
+        v.next_frame = if next <= now { now + interval } else { next };
         if keyframe {
             v.keyframe = false;
             v.last_keyframe = Some(now);
         }
-        self.pattern.advance();
+        let small = !self.settings.moving && !keyframe;
+        if self.settings.moving {
+            self.pattern.advance();
+        }
+        self.pattern.take_changed();
         let request = Request {
             size: decision.encoded,
             keyframe,
             kbps: decision.encoder_kbps.max(1),
             fps: decision.fps,
+            small,
         };
         let capture_us = now.saturating_duration_since(self.t0).as_micros() as u64;
         match self.encoder.encode(&self.pattern, request) {
@@ -1127,7 +1188,16 @@ impl TestAgent {
                 Phase::Challenged(ch) => wake.push(ch.expires),
                 Phase::Live(live) => {
                     wake.push(live.video.next_tick);
-                    wake.push(live.video.next_frame);
+                    let v = &live.video;
+                    if v.no_rung_fits {
+                        // No picture is sent, so only the ladder's tick is due.
+                    } else if self.settings.moving || self.pattern.changed() {
+                        wake.push(v.next_frame);
+                    } else if v.keyframe {
+                        // A still picture waits for the key frame's turn, not in a loop.
+                        let turn = v.last_keyframe.map(|t| t + limits::KEYFRAME_GAP);
+                        wake.push(turn.map_or(v.next_frame, |t| t.max(v.next_frame)));
+                    }
                     if let Some((due, _, _)) = live.video.pending.front() {
                         wake.push(*due);
                     }

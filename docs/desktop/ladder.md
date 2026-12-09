@@ -67,7 +67,7 @@ Once every **tick** of 500 ms:
 | Input | From |
 |---|---|
 | `E`: what the link is estimated to carry, in kbit/s | The WebRTC stack's bandwidth estimate (`str0m`: `enable_bwe`, the `EgressBitrateEstimate` event), through the net helper's `FEEDBACK` |
-| Round trip and loss | The same message. Used for the meter and for repair ([section 5](#5-rules-that-hold-at-every-rung)), not for choosing the rung. |
+| Round trip and loss | The same message. Used for the meter and for repair ([section 5](#5-rules-that-hold-at-every-rung)), not for choosing the rung. Loss also decides when the ladder may probe for more ([section 4](#4-choosing-the-rung), "Asking the link for more"). |
 | How much is waiting to be sent, as milliseconds of picture | The net helper's send queue |
 | The view's size | The session helper itself |
 | The path: direct, shared relay, peer relay, unknown | The supervisor, from Tailscale |
@@ -81,7 +81,7 @@ helper can make the picture worse or flood the link. It cannot do more.
 ## 4. Choosing the rung
 
 ```
-A       = 0.85 * E                    leave room for repair packets and the data channels
+A       = 0.75 * E                    leave room for repair packets and the data channels
 ceiling = 1                           the best rung allowed
           2 on a shared relay path    no more than Standard at 30 frames/s
           and never a rung whose picture is larger than the client can decode
@@ -139,7 +139,7 @@ every tick:
 | Value | Start | Meaning |
 |---|---|---|
 | Tick | 500 ms | How often the ladder runs |
-| Headroom | 0.85 | The share of the estimate given to the picture |
+| Headroom | 0.75 | The share of the estimate given to the picture. 0.85 at first; at 0.85 profile B (section 7) froze for up to 2.1 s and asked for 15 to 18 key frames in 5 minutes, against up to 1.15 s and 3 to 9 at 0.75 |
 | Down after | 2 ticks (1 s) | How long the link must be short before stepping down |
 | Queue limit | 250 ms | More than this waiting means the link is short right now |
 | Up margin | 1.2 | How far above the next rung's lower bound the link must be |
@@ -164,17 +164,65 @@ comes back within the 60 s of grace
 rung it had.
 
 **Asking the link for more.** A bandwidth estimate only grows if something is sent to
-test it. The transport is told the bitrate in use and the bitrate wanted (the ceiling
-rung's upper bound), and sends padding to probe towards it. With `str0m` this is one
-call each tick, `rtc.bwe().set_bitrate(minimum, desired)`: `minimum` is the encoder's
-bitrate now, which padding tops the sent rate up to, and `desired` is the ceiling rung's
-upper bound, which a raise above the estimate probes towards (`hive-desktop-rtc`,
-`Agent::set_bitrate`).
+test it, and the picture sends only `A`, less than the estimate, so without help the
+estimate stays where it first settled. Each tick the ladder gives the transport two
+rates, `padding` and `desired`; with `str0m` this is `rtc.bwe().set_bitrate(padding,
+desired)` (`hive-desktop-rtc`, `Agent::set_bitrate`). Padding tops the sent rate up to
+`padding`; a raise of `desired` above the estimate makes `str0m` probe towards it.
+
+**The installed agent does not do this yet.** Only the test agent and the simulator
+call `Agent::set_bitrate`. On the PC the session helper works out `padding` and
+`desired` and only logs them: protocol v1 has no record that takes them to the net
+helper, which never calls `set_bitrate`, so there `str0m` pads nothing and probes for
+nothing, and the estimate can stay where it first settled. A pipe record for it is the
+next change.
+
+**Known limit: probes burn out on a still picture.** The ladder is not told the picture
+is still, so its probes run while the transport pads nothing. The estimate cannot grow,
+each probe counts as failed, and the wait between probes grows to 160 s; after about
+2 minutes of a still screen, the next motion can wait that long for a probe and stay a
+rung low. It shows only where `set_bitrate` is called (the test agent and the simulator
+today). The pipe record change will fix it by telling the ladder the picture is still.
+
+- Normally `padding` is the encoder's bitrate and `desired` is `min(A, hi(rung))`, so
+  `str0m`'s own probes, which burst above the estimate, run only when asked for.
+- A **probe** for the next rung up runs when the estimate is under what that rung needs
+  (`need = 1.2 * lo(next) / headroom`), the hold allows a step up, the link has lost
+  less than 1% for `dwell` ticks, and the wait after the last probe is over. While it
+  runs, `padding` is `need / 1.5 * 1.1` (`str0m` grows its estimate to at most 1.5 times
+  what is acknowledged) and `desired` is `need`. It runs on after the estimate reaches
+  `need`, through the dwell, because without padding the estimate falls back before the
+  step up.
+- A probe ends with the step up; or, when the estimate falls by 10% or more in a tick,
+  the link loses 1% or more, or 15 s pass, it stops and the next one waits: 40 s after
+  the first failed probe, then twice as long each time up to 160 s. A change of rung,
+  either way, cuts the wait to at most 20 s from then, since failed probes for one rung
+  say nothing about another.
+- While the picture is still, the transport pads nothing up to `padding`. It pads again
+  only after frames have come for 1 s without a gap of 1 s and carried at least
+  100 kbit/s over the last second. `str0m` pads by sending the last video packet again,
+  and after the small frames a tap, typing in a shell or a blinking caret make, that is a
+  flood of tiny packets; such frames, however often, are not motion.
+- While the picture is still, the estimate the ladder reads is no lower than it was while
+  the picture last moved, unless the link has lost 5% or more for 2 s (a quiet picture
+  sends so few packets that one report's loss is noisy: on a link losing 2%, single
+  reports reach 5%). At the first frame after a still spell, and again when padding
+  turns back on (output may scroll straight after typing, with no gap), if the estimate
+  has fallen, `str0m`'s estimator starts again from that value; otherwise its pacer holds back an
+  encoder set from the held estimate, the queue reads as overuse, and the estimate falls
+  on down. A picture that sends almost nothing drives the estimate down (on a jittery link
+  delay noise counts as overuse, which cuts the estimate to 85% of what was acknowledged),
+  and that fall says nothing about the link.
+- The risk this takes: the held estimate does not age. If the link gets slower during a
+  long still spell and loses less than 5%, the picture comes back at the old rate and
+  only a queue over 250 ms or loss brings the rung down. The simulator's links do not
+  change during still spells, so no test covers it.
 
 **Changing the encoder.** Bitrate and frame rate change without restarting the encoder
-(NVIDIA's `NvEncReconfigureEncoder`, per the plan). The bitrate is changed only when it
-moves by 10% or more, at most once a tick. A change of size starts with a key frame, and
-`SCREEN` is sent before it. A frame-rate change within Standard keeps the same size.
+(NVIDIA's `NvEncReconfigureEncoder`, per the plan). The bitrate is raised only when the
+budget has risen by 10% or more, at most once a tick; it is lowered at once whenever the
+budget falls, so the encoder never runs above `min(A, hi(rung))`. A change of size
+starts with a key frame, and `SCREEN` is sent before it. A frame-rate change within Standard keeps the same size.
 
 ## 5. Rules that hold at every rung
 

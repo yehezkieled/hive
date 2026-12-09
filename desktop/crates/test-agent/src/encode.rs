@@ -3,6 +3,9 @@
 //! - [`Synthetic`] stands in for an encoder in the simulator: frames of the size the
 //!   bitrate allows, carrying the picture's state as text, so the client can read what a
 //!   frame shows without decoding H.264. It is fast enough to run minutes of virtual time.
+//!   Like a real encoder's rate control, it caps a key frame at what the link carries in
+//!   300 ms (ladder.md section 5, rule 3) and pays the excess back from the frames after
+//!   it, so what it sends over a second stays within the bitrate.
 //! - `OpenH264` (feature `h264`) is a real encoder, for a real browser.
 
 use crate::pattern::{BLOCKS, Pattern, State};
@@ -18,6 +21,9 @@ pub struct Request {
     pub kbps: u32,
     /// The frame rate.
     pub fps: u8,
+    /// Only a small part of an otherwise still picture changed (a tap, a key, a caret):
+    /// a real encoder's frame is then a few hundred bytes, whatever the bitrate.
+    pub small: bool,
 }
 
 /// Turns the picture into one H.264 access unit, Annex B.
@@ -29,25 +35,48 @@ pub trait Encoder {
 /// The simulator's encoder: no pixels, only sizes and the picture's state.
 #[derive(Debug, Clone)]
 pub struct Synthetic {
-    /// How much larger a key frame is than an ordinary one.
+    /// How much larger a key frame is than an ordinary one, before the 300 ms cap.
     pub keyframe_factor: u32,
+    /// Bytes sent beyond the bitrate, still to be paid back.
+    debt: usize,
+}
+
+impl Synthetic {
+    /// An encoder whose key frames are `keyframe_factor` ordinary frames, up to the cap.
+    pub fn new(keyframe_factor: u32) -> Synthetic {
+        Synthetic {
+            keyframe_factor,
+            debt: 0,
+        }
+    }
 }
 
 impl Default for Synthetic {
     fn default() -> Synthetic {
-        Synthetic { keyframe_factor: 3 }
+        Synthetic::new(3)
     }
+}
+
+/// What the link carries in 300 ms at `kbps`, in bytes: the most a key frame may be.
+pub fn keyframe_budget(kbps: u32) -> usize {
+    (u64::from(kbps) * 75 / 2) as usize
 }
 
 const MAGIC: &[u8] = b"HVSY";
 
+/// A [`Synthetic`] frame for a small change on a still picture, in bytes.
+pub const SMALL_FRAME: usize = 300;
+
 impl Encoder for Synthetic {
     fn encode(&mut self, pattern: &Pattern, r: Request) -> Result<Vec<u8>, String> {
         let per_frame = (u64::from(r.kbps) * 1000 / 8 / u64::from(r.fps.max(1))) as usize;
+        // An ordinary frame pays back at most half of itself, so the picture keeps moving.
         let size = if r.keyframe {
-            per_frame * self.keyframe_factor as usize
+            (per_frame * self.keyframe_factor as usize).min(keyframe_budget(r.kbps))
+        } else if r.small {
+            SMALL_FRAME.min(per_frame)
         } else {
-            per_frame
+            per_frame - self.debt.min(per_frame / 2)
         };
         let state = pattern.state();
         // NAL type 5 (IDR) or 1, then text only, so no start code can appear inside.
@@ -59,6 +88,7 @@ impl Encoder for Synthetic {
         out.extend_from_slice(format!("{:016x}", state.frame).as_bytes());
         let size = size.max(out.len() + 1);
         out.resize(size, b'x');
+        self.debt = (self.debt + size).saturating_sub(per_frame);
         Ok(out)
     }
 }
@@ -155,6 +185,7 @@ mod tests {
             keyframe: false,
             kbps: 2400,
             fps: 30,
+            small: false,
         };
         let f = e.encode(&p, r).unwrap();
         assert_eq!(f.len(), 10_000);
@@ -176,6 +207,38 @@ mod tests {
         assert_eq!(read_synthetic(b"\0\0\0\x01\x41nope"), None);
     }
 
+    #[test]
+    fn a_key_frame_is_capped_and_paid_back() {
+        let p = Pattern::new((1280, 720));
+        let mut e = Synthetic::new(20);
+        let r = Request {
+            size: (1280, 720),
+            keyframe: true,
+            kbps: 1200,
+            fps: 15,
+            small: false,
+        };
+        // 300 ms at 1200 kbit/s is 45,000 bytes; an ordinary frame is 10,000.
+        let sizes: Vec<usize> = (0..16)
+            .map(|i| {
+                e.encode(
+                    &p,
+                    Request {
+                        keyframe: i == 0,
+                        ..r
+                    },
+                )
+                .unwrap()
+                .len()
+            })
+            .collect();
+        assert_eq!(sizes[0], 45_000);
+        assert_eq!(&sizes[1..8], &[5_000; 7], "half a frame each until paid");
+        assert_eq!(&sizes[8..], &[10_000; 8]);
+        // One second of frames, the key frame included, is the second's bitrate.
+        assert_eq!(sizes[..15].iter().sum::<usize>(), 150_000);
+    }
+
     #[cfg(feature = "h264")]
     #[test]
     fn openh264_frames_decode_to_the_picture() {
@@ -190,6 +253,7 @@ mod tests {
             keyframe: true,
             kbps: 4000,
             fps: 30,
+            small: false,
         };
         let frame = e.encode(&p, r).unwrap();
         assert!(

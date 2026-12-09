@@ -85,8 +85,9 @@ pub struct Profile {
     pub path: Path,
 }
 
-/// The bottleneck's buffer in every profile: 100 ms at the link's rate. ladder.md does not
-/// give one; this is a starting point to tune with real traces `[UNSURE]`.
+/// The bottleneck's queue in every profile: 100 ms at the link's rate, on top of what is in
+/// flight. ladder.md does not give one; this is a starting point to tune with real traces
+/// `[UNSURE]`.
 pub const BUFFER: Duration = Duration::from_millis(100);
 
 impl Profile {
@@ -154,14 +155,26 @@ impl Profile {
         }
     }
 
-    /// The `str0m-netem` settings for one way.
-    pub fn netem(&self, seed: u64) -> NetemConfig {
+    /// The `str0m-netem` settings for one way's bottleneck: the link's rate and its queue,
+    /// with no delay, so the queue it holds is the bottleneck's alone.
+    pub fn bottleneck(&self) -> NetemConfig {
         let rate = u64::from(self.link_kbps) * 1000;
         let buffer = (rate / 8) as f64 * self.buffer.as_secs_f64();
+        NetemConfig::new().link(Bitrate::bps(rate), DataSize::bytes(buffer as i64))
+    }
+
+    /// The `str0m-netem` settings for one way's path after the bottleneck: delay, jitter
+    /// and loss.
+    ///
+    /// The path is kept first in, first out, as the internet nearly always is: a packet held
+    /// up by jitter holds up those behind it, but the time does not come out of the
+    /// bottleneck's rate. (`str0m-netem` on its own applies jitter before its rate limit,
+    /// so every jitter spike would leave the link idle and cut its rate.)
+    pub fn path(&self, seed: u64) -> NetemConfig {
         let config = NetemConfig::new()
             .latency(self.rtt / 2)
             .jitter(self.jitter)
-            .link(Bitrate::bps(rate), DataSize::bytes(buffer as i64))
+            .link(PATH_RATE, DataSize::bytes(i64::MAX / 2))
             .seed(seed);
         match self.loss {
             Loss::None => config,
@@ -189,13 +202,21 @@ impl AsRef<[u8]> for Packet {
     }
 }
 
-/// One way of the link.
+/// The path's rate after the bottleneck: fast enough to take nothing from it, there only
+/// to keep the path in order.
+const PATH_RATE: Bitrate = Bitrate::gbps(100);
+
+/// One way of the link: the bottleneck, then the path.
 pub struct Pipe {
-    netem: Netem<Packet>,
+    bottleneck: Netem<Packet>,
+    path: Netem<Packet>,
+    profile: Profile,
     blackout: Option<Blackout>,
     start: Instant,
     /// Packets put in.
     pub sent: u64,
+    /// Bytes put in.
+    pub bytes: u64,
     /// Packets that came out.
     pub delivered: u64,
     /// Packets dropped by a blackout.
@@ -205,28 +226,49 @@ pub struct Pipe {
 impl Pipe {
     fn new(profile: &Profile, seed: u64, start: Instant) -> Pipe {
         Pipe {
-            netem: Netem::new(profile.netem(seed)),
+            bottleneck: Netem::new(profile.bottleneck()),
+            path: Netem::new(profile.path(seed)),
+            profile: profile.clone(),
             blackout: profile.blackout,
             start,
             sent: 0,
+            bytes: 0,
             delivered: 0,
             blacked_out: 0,
         }
     }
 
+    /// Changes the bottleneck's rate from now on; packets already queued keep their place.
+    pub fn set_link_kbps(&mut self, kbps: u32) {
+        self.profile.link_kbps = kbps;
+        self.bottleneck.set_config(self.profile.bottleneck());
+    }
+
+    /// The bottleneck's rate now, kbit/s.
+    pub fn link_kbps(&self) -> u32 {
+        self.profile.link_kbps
+    }
+
     fn put(&mut self, now: Instant, d: Datagram) {
         self.sent += 1;
+        self.bytes += d.contents.len() as u64;
         if self.blackout.is_some_and(|b| b.contains(now - self.start)) {
             self.blacked_out += 1;
             return;
         }
-        self.netem.handle_input(Input::Packet(now, Packet(d)));
+        self.bottleneck.handle_input(Input::Packet(now, Packet(d)));
     }
 
     fn take(&mut self, now: Instant) -> Vec<Datagram> {
-        self.netem.handle_input(Input::Timeout(now));
+        self.bottleneck.handle_input(Input::Timeout(now));
+        while let Some(o) = self.bottleneck.poll_output() {
+            if let Output::Packet(p) = o {
+                self.path.handle_input(Input::Packet(now, p));
+            }
+        }
+        self.path.handle_input(Input::Timeout(now));
         let mut out = Vec::new();
-        while let Some(o) = self.netem.poll_output() {
+        while let Some(o) = self.path.poll_output() {
             if let Output::Packet(Packet(d)) = o {
                 // A packet in flight when a blackout starts is lost too.
                 if self.blackout.is_some_and(|b| b.contains(now - self.start)) {
@@ -278,25 +320,65 @@ impl<A: Endpoint, B: Endpoint> Net<A, B> {
         self.now - self.start
     }
 
-    /// Moves time on by `step`: sends what both ends have queued, delivers what arrives,
-    /// and wakes both ends.
+    /// Changes the bottleneck's rate both ways, from now on.
+    pub fn set_link_kbps(&mut self, kbps: u32) {
+        self.ab.set_link_kbps(kbps);
+        self.ba.set_link_kbps(kbps);
+    }
+
+    /// Moves time on by `step`: wakes both ends whenever they ask to be woken within it,
+    /// sending what they send at the time they send it, then delivers what arrives by its
+    /// end and wakes both ends there.
     pub fn step(&mut self, step: Duration) {
-        while let Some(d) = self.a.poll_transmit() {
-            self.ab.put(self.now, d);
+        let end = self.now + step;
+        run_until(&mut self.a, self.now, end, &mut self.ab);
+        run_until(&mut self.b, self.now, end, &mut self.ba);
+        self.now = end;
+        for d in self.ab.take(end) {
+            deliver(&mut self.b, end, d.source, d.destination, &d.contents);
         }
-        while let Some(d) = self.b.poll_transmit() {
-            self.ba.put(self.now, d);
+        for d in self.ba.take(end) {
+            deliver(&mut self.a, end, d.source, d.destination, &d.contents);
         }
-        self.now += step;
-        let now = self.now;
-        for d in self.ab.take(now) {
-            deliver(&mut self.b, now, d.source, d.destination, &d.contents);
+        self.a.handle_timeout(end);
+        self.b.handle_timeout(end);
+    }
+}
+
+/// The most times an end is woken in one step without its clock moving on. More means it
+/// asks for a time already past and never moves it: a bug in the end, which would otherwise
+/// only make a test slow.
+const MOST_WAKES: usize = 10_000;
+
+/// Sends what `e` has to send from `start`, then wakes it at each time it asks for before
+/// `end`, sending what it sends at that time. A paced transport sends a packet a wake and
+/// asks for the next a moment later, so waking it only once a step would cap every link
+/// at one packet a step.
+fn run_until<E: Endpoint>(e: &mut E, start: Instant, end: Instant, pipe: &mut Pipe) {
+    let mut now = start;
+    let mut same = 0;
+    loop {
+        while let Some(d) = e.poll_transmit() {
+            pipe.put(now, d);
         }
-        for d in self.ba.take(now) {
-            deliver(&mut self.a, now, d.source, d.destination, &d.contents);
+        match e.poll_timeout() {
+            Some(t) if t < end => {
+                if t > now {
+                    now = t;
+                    same = 0;
+                } else {
+                    same += 1;
+                    assert!(
+                        same < MOST_WAKES,
+                        "{} asks to be woken at {:?} before now, and keeps asking",
+                        std::any::type_name::<E>(),
+                        now - t,
+                    );
+                }
+                e.handle_timeout(now);
+            }
+            _ => return,
         }
-        self.a.handle_timeout(now);
-        self.b.handle_timeout(now);
     }
 }
 

@@ -14,6 +14,7 @@ str0m-netem.workspace = true
 [dev-dependencies]
 hive-desktop-client = { workspace = true, features = ["insecure-dev"] }
 hive-desktop-keys.workspace = true
+hive-desktop-ladder.workspace = true
 hive-desktop-test-agent = { workspace = true, default-features = false, features = ["insecure-dev"] }
 
 [lints]

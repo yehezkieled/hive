@@ -21,6 +21,7 @@ struct Wire {
     delay: Duration,
     in_flight: Vec<(Instant, Datagram)>,
     largest: usize,
+    sent_by_agent: usize,
 }
 
 impl Wire {
@@ -30,6 +31,7 @@ impl Wire {
             delay: Duration::from_millis(20),
             in_flight: Vec::new(),
             largest: 0,
+            sent_by_agent: 0,
         }
     }
 
@@ -44,6 +46,7 @@ impl Wire {
         let end = self.now + span;
         while self.now < end {
             while let Some(d) = agent.poll_transmit() {
+                self.sent_by_agent += 1;
                 self.largest = self.largest.max(d.contents.len());
                 self.in_flight.push((self.now + self.delay, d));
             }
@@ -441,4 +444,71 @@ fn the_client_refuses_bad_answers() {
 
     let (mut client, _) = Client::new(t0, addr(PHONE)).unwrap();
     assert!(client.accept_answer(&lan).is_err());
+}
+
+/// A loop that stalls between frames must not leave the agent asking to be woken in the
+/// past: after two frames half a second apart and no timeout until well after the picture
+/// went still, the next wake is not before now. Before, it stayed at the time padding would
+/// have come on, and the net helper's loop span on it.
+#[test]
+fn a_stalled_loop_is_not_asked_to_wake_in_the_past() {
+    let t0 = Instant::now();
+    let mut agent = agent(t0);
+    let mut wire = Wire::new(t0);
+    let (conn, mut client, _) = connect(&mut agent, t0, PHONE);
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
+    let mut frame = vec![0, 0, 0, 1, 0x41];
+    frame.extend(std::iter::repeat_n(7u8, 300));
+    let t = wire.now;
+    agent.write_video(t, conn, 0, &frame).unwrap();
+    agent
+        .write_video(t + Duration::from_millis(500), conn, 500_000, &frame)
+        .unwrap();
+    // Nothing runs again until 1.6 s after the first frame.
+    let now = t + Duration::from_millis(1600);
+    agent.handle_timeout(now);
+    let wake = agent.poll_timeout().expect("a connection wants a wake");
+    assert!(wake >= now, "asked to wake {:?} before now", now - wake);
+}
+
+/// Typing in a shell on a still screen is not motion: frames of a few hundred bytes, five
+/// a second, set off no padding up to the encoder's bitrate. str0m pads by resending the
+/// last packet, so padding here would be thousands of tiny packets a second.
+#[test]
+fn typing_on_a_still_screen_is_not_padded() {
+    let t0 = Instant::now();
+    let mut agent = agent(t0);
+    let mut wire = Wire::new(t0);
+    let (conn, mut client, _) = connect(&mut agent, t0, PHONE);
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
+    agent.set_bitrate(conn, 1_000, 1_000);
+    let mut frame = vec![0, 0, 0, 1, 0x41];
+    frame.extend(std::iter::repeat_n(7u8, 300));
+    let before = wire.sent_by_agent;
+    for i in 0..15u64 {
+        agent
+            .write_video(wire.now, conn, i * 200_000, &frame)
+            .unwrap();
+        wire.run(
+            &mut agent,
+            &mut [&mut client],
+            Duration::from_millis(200),
+            |_, _, _, _| {},
+        );
+    }
+    // 3 s of typing: 15 frames, a packet each, plus str0m's reports and its own fixed
+    // padding (50 kbit/s); padding up to 1 Mbit/s with 300-byte packets would be over
+    // 1,000 packets.
+    let sent = wire.sent_by_agent - before;
+    assert!(sent < 400, "{sent} datagrams in 3 s of typing");
 }

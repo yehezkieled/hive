@@ -66,6 +66,14 @@ pub struct Client {
     alive: bool,
 }
 
+/// How many video packets the client holds back while it waits for a lost one to be sent
+/// again, before it gives the frames after it up as broken. A browser keeps about this
+/// many `[UNSURE]`; str0m's own default of 30 is less than one key frame of the whole
+/// 3440 × 1440 screen, so one lost packet in a key frame would break the picture until
+/// the next key frame. The largest key frame (ladder.md section 5: 300 ms at Sharp's
+/// 20 Mbit/s) is about 650 packets.
+pub const REORDERING_PACKETS: usize = 1024;
+
 impl Client {
     /// A new client at `local`, and the offer it makes.
     pub fn new(now: Instant, local: SocketAddr) -> Result<(Client, String), String> {
@@ -75,6 +83,7 @@ impl Client {
             .enable_h264(true)
             .set_mtu(MTU_TARGET..=MAX_DATAGRAM)
             .set_extension(PLAYOUT_DELAY_EXT_ID, Extension::PlayoutDelay)
+            .set_reordering_size_video(REORDERING_PACKETS)
             .build(now);
         let candidate = Candidate::host(local, "udp").map_err(|e| e.to_string())?;
         rtc.add_local_candidate(candidate);

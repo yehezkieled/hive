@@ -1,5 +1,6 @@
 //! The test picture: twelve blocks that change colour when clicked, the last keys and
-//! characters received, and a bar that moves every frame so the picture is never still.
+//! characters received, and a bar that moves every frame while the picture is set to move.
+//! A still picture changes only on input.
 //!
 //! The state is small on purpose: a frame carries it, so the simulator's client can tell
 //! from a frame alone whether a click has reached the screen.
@@ -40,6 +41,7 @@ pub struct Pattern {
     state: State,
     keys: VecDeque<u8>,
     text: VecDeque<char>,
+    changed: bool,
 }
 
 impl Pattern {
@@ -50,6 +52,7 @@ impl Pattern {
             state: State::default(),
             keys: VecDeque::new(),
             text: VecDeque::new(),
+            changed: true,
         }
     }
 
@@ -90,6 +93,7 @@ impl Pattern {
     pub fn click(&mut self, x: u32, y: u32) -> Option<usize> {
         let block = self.block_at(x, y)?;
         self.state.blocks[block] = (self.state.blocks[block] + 1) % PALETTE.len() as u8;
+        self.changed = true;
         Some(block)
     }
 
@@ -99,6 +103,7 @@ impl Pattern {
             self.keys.pop_front();
         }
         self.keys.push_back(scancode);
+        self.changed = true;
     }
 
     /// Characters typed: the last 32 printable ASCII ones are shown.
@@ -108,6 +113,7 @@ impl Pattern {
                 self.text.pop_front();
             }
             self.text.push_back(c);
+            self.changed = true;
         }
     }
 
@@ -124,6 +130,17 @@ impl Pattern {
     /// The next frame: the bar moves.
     pub fn advance(&mut self) {
         self.state.frame += 1;
+        self.changed = true;
+    }
+
+    /// Whether the picture changed since the last [`Pattern::take_changed`].
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+
+    /// Whether the picture changed since the last call, and starts counting again.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::replace(&mut self.changed, false)
     }
 
     /// The picture as RGB, scaled to `w` × `h`.
