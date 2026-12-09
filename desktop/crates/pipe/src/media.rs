@@ -1,4 +1,5 @@
 //! Session helper and net helper (protocol.md section 10.4). Frames of at most 4 MiB.
+//! `VIDEO` and `RATES` go to the net helper, `FEEDBACK` comes back.
 //!
 //! Each helper has its own media pipe to the supervisor, made when the helper starts, and
 //! the supervisor relays between them ([`relay_video`], [`relay_feedback`]). So either
@@ -14,6 +15,8 @@ use crate::{Deframer, Frame, MEDIA_FRAME_MAX, PipeError, encode_frame};
 
 /// `VIDEO`, session helper to net helper.
 pub const VIDEO: u8 = 0x01;
+/// `RATES`, session helper to net helper.
+pub const RATES: u8 = 0x02;
 /// `FEEDBACK`, net helper to session helper.
 pub const FEEDBACK: u8 = 0x81;
 
@@ -30,6 +33,9 @@ pub struct Feedback {
     pub queued_ms: u16,
     /// A key frame was asked for.
     pub keyframe: bool,
+    /// The link pads the picture now, which it does only while the picture moves: a
+    /// probe for more can run only then (ladder.md section 4).
+    pub padding: bool,
 }
 
 impl Feedback {
@@ -41,6 +47,7 @@ impl Feedback {
             .u16(self.loss_permille)
             .u16(self.queued_ms)
             .u8(u8::from(self.keyframe))
+            .u8(u8::from(self.padding))
             .0;
         encode_frame(FEEDBACK, &body)
     }
@@ -61,6 +68,44 @@ impl Feedback {
                 1 => true,
                 _ => return Err(PipeError::Range("keyframe")),
             },
+            padding: match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(PipeError::Range("padding")),
+            },
+        };
+        r.end()?;
+        Ok(out)
+    }
+}
+
+/// `RATES`: what the ladder asks the link for (ladder.md section 4, "Asking the link for
+/// more"). The net helper hands both to `Agent::set_bitrate` for the connection it sends
+/// the picture to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rates {
+    /// What padding tops the sent rate up to while the picture moves, kbit/s.
+    pub padding_kbps: u32,
+    /// What the estimate probes towards, kbit/s.
+    pub desired_kbps: u32,
+}
+
+impl Rates {
+    /// The record's frame bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let body = Out::new().u32(self.padding_kbps).u32(self.desired_kbps).0;
+        encode_frame(RATES, &body)
+    }
+
+    /// Reads one.
+    pub fn decode(frame: &Frame) -> Result<Rates, PipeError> {
+        if frame.kind != RATES {
+            return Err(PipeError::UnknownType(frame.kind));
+        }
+        let mut r = In::new(&frame.body);
+        let out = Rates {
+            padding_kbps: r.u32()?,
+            desired_kbps: r.u32()?,
         };
         r.end()?;
         Ok(out)
@@ -119,15 +164,34 @@ fn frames(mut from: impl Read, max: usize, mut each: impl FnMut(Frame) -> Result
     }
 }
 
-/// Relays `VIDEO` from one session helper's pipe to the net helper in `to`, until that
-/// session helper's pipe ends. Only whole, well-formed records are passed on; anything
-/// else ends the relay for this session helper.
+/// Relays `VIDEO` and `RATES` from one session helper's pipe to the net helper in `to`,
+/// until that session helper's pipe ends. Only whole, well-formed records are passed on;
+/// anything else ends the relay for this session helper.
 pub fn relay_video(from: impl Read, to: &Slot) {
     frames(from, MEDIA_FRAME_MAX, |frame| {
-        decode_video(&frame)?;
-        put(to, &encode_frame(frame.kind, &frame.body));
+        match decode_from_session(&frame)? {
+            FromSession::Video(_) => put(to, &encode_frame(frame.kind, &frame.body)),
+            FromSession::Rates(r) => put(to, &r.encode()),
+        }
         Ok(())
     });
+}
+
+/// One record from the session helper, as the net helper reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromSession {
+    /// A frame of the picture.
+    Video(Video),
+    /// What the ladder asks the link for.
+    Rates(Rates),
+}
+
+/// Reads a `VIDEO` or `RATES` record (the net helper's side).
+pub fn decode_from_session(frame: &Frame) -> Result<FromSession, PipeError> {
+    match frame.kind {
+        RATES => Rates::decode(frame).map(FromSession::Rates),
+        _ => decode_video(frame).map(FromSession::Video),
+    }
 }
 
 /// Relays `FEEDBACK` from one net helper's pipe to the session helper in `to`, until that
@@ -204,9 +268,36 @@ mod tests {
             loss_permille: 3,
             queued_ms: 20,
             keyframe: true,
+            padding: true,
         };
         assert_eq!(Feedback::decode(&frame(&f.encode())).unwrap(), f);
         assert!(Feedback::decode(&frame(&encode_video(1, false, &[1]))).is_err());
+        let r = Rates {
+            padding_kbps: 1_100,
+            desired_kbps: 4_000,
+        };
+        assert_eq!(
+            decode_from_session(&frame(&r.encode())).unwrap(),
+            FromSession::Rates(r)
+        );
+        assert!(Rates::decode(&frame(&encode_frame(RATES, &[0; 9]))).is_err());
+    }
+
+    #[test]
+    fn the_relay_passes_rates_between_frames() {
+        let a = encode_video(1, true, &[0, 0, 0, 1, 0x65, 9]);
+        let r = Rates {
+            padding_kbps: 800,
+            desired_kbps: 1_200,
+        }
+        .encode();
+        let mut input = [a.clone(), r.clone(), a.clone()].concat();
+        // A RATES record one byte long ends the relay.
+        input.extend(encode_frame(RATES, &[1, 2, 3, 4, 5, 6, 7, 8, 9]));
+        input.extend(r.clone());
+        let sink = Sink::default();
+        relay_video(&input[..], &slot(sink.clone()));
+        assert_eq!(*sink.0.lock().unwrap(), [a.clone(), r, a].concat());
     }
 
     /// A writer the test can read back.
@@ -263,6 +354,7 @@ mod tests {
             loss_permille: 1,
             queued_ms: 0,
             keyframe: false,
+            padding: false,
         };
         let mut input = f.encode();
         let mut bad = f.encode();

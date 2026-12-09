@@ -170,24 +170,19 @@ rates, `padding` and `desired`; with `str0m` this is `rtc.bwe().set_bitrate(padd
 desired)` (`hive-desktop-rtc`, `Agent::set_bitrate`). Padding tops the sent rate up to
 `padding`; a raise of `desired` above the estimate makes `str0m` probe towards it.
 
-**The installed agent does not do this yet.** Only the test agent and the simulator
-call `Agent::set_bitrate`. On the PC the session helper works out `padding` and
-`desired` and only logs them: protocol v1 has no record that takes them to the net
-helper, which never calls `set_bitrate`, so there `str0m` pads nothing and probes for
-nothing, and the estimate can stay where it first settled. A pipe record for it is the
-next change.
+On the PC the session helper sends the two rates to the net helper in a `RATES` record
+each time they change ([protocol.md, section 10.4](protocol.md#104-pipes)), and the net
+helper calls `set_bitrate` for the connection it sends the picture to.
 
-**Known limit: probes burn out on a still picture.** The ladder is not told the picture
-is still, so its probes run while the transport pads nothing. The estimate cannot grow,
-each probe counts as failed, and the wait between probes grows to 160 s; after about
-2 minutes of a still screen, the next motion can wait that long for a probe and stay a
-rung low. It shows only where `set_bitrate` is called (the test agent and the simulator
-today). The pipe record change will fix it by telling the ladder the picture is still.
+The transport pads only while the picture moves (section 5, rule 1), and tells the
+ladder whether it pads now in every `FEEDBACK`. A probe starts and runs only while it
+does: on a still picture a probe would send nothing, so it stops without counting as
+failed, no wait grows from it, and the next motion is probed at once.
 
 - Normally `padding` is the encoder's bitrate and `desired` is `min(A, hi(rung))`, so
   `str0m`'s own probes, which burst above the estimate, run only when asked for.
 - A **probe** for the next rung up runs when the estimate is under what that rung needs
-  (`need = 1.2 * lo(next) / headroom`), the hold allows a step up, the link has lost
+  (`need = 1.2 * lo(next) / headroom`), the transport pads, the hold allows a step up, the link has lost
   less than 1% for `dwell` ticks, and the wait after the last probe is over. While it
   runs, `padding` is `need / 1.5 * 1.1` (`str0m` grows its estimate to at most 1.5 times
   what is acknowledged) and `desired` is `need`. It runs on after the estimate reaches

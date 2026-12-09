@@ -34,7 +34,7 @@ use hive_desktop_ladder::Rung;
 use hive_desktop_media::encode::EncodeError;
 use hive_desktop_media::{Capture, CaptureError, Config, Encoder, Feedback, Out, Picture, Pump};
 use hive_desktop_pipe::MEDIA_FRAME_MAX;
-use hive_desktop_pipe::media::encode_video;
+use hive_desktop_pipe::media::{Rates, encode_video};
 use hive_desktop_wire::msg::{CtlS2c, Desktop, Path};
 
 /// How long a connection waits for its first `FEEDBACK` before the picture starts on
@@ -49,6 +49,7 @@ pub const FIRST_FEEDBACK: Feedback = Feedback {
     loss_permille: 0,
     queue_ms: 0,
     keyframe: false,
+    padding: false,
 };
 /// A hardware encoder that fails this many frames in a row is given up for the software
 /// one.
@@ -209,6 +210,9 @@ pub enum Report {
 pub enum Action {
     /// Write these bytes, one `VIDEO` record, to the net helper.
     Video(Vec<u8>),
+    /// Write these bytes, one `RATES` record, to the net helper: what the ladder asks
+    /// the link for.
+    Rates(Vec<u8>),
     /// Hand this to the main thread; the number is the connection's epoch.
     Report(u64, Report),
     /// Write this line to the log.
@@ -672,10 +676,15 @@ impl Driver {
                 if self.bitrate != Some((minimum_kbps, desired_kbps)) {
                     self.bitrate = Some((minimum_kbps, desired_kbps));
                     // Not the encoder's bitrate: during a probe the padding is above it.
-                    // Logged only: protocol v1 has no record to take it to the net helper.
+                    self.actions.push_back(Action::Rates(
+                        Rates {
+                            padding_kbps: minimum_kbps,
+                            desired_kbps,
+                        }
+                        .encode(),
+                    ));
                     self.log(format!(
-                        "link to pad to {minimum_kbps} kbit/s and probe towards \
-                         {desired_kbps} (not sent: the net helper has no record for it)"
+                        "link to pad to {minimum_kbps} kbit/s and probe towards {desired_kbps}"
                     ));
                 }
                 None

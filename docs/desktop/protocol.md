@@ -1158,19 +1158,24 @@ The supervisor holds the helper to that, because the helper is not trusted:
 
 | Direction | Message | Body |
 |---|---|---|
-| To net helper | `VIDEO` | `u64` capture time in microseconds; `u8` 1 for a key frame; the encoded frame (Annex B) |
-| To session helper | `FEEDBACK` | `u32` estimated kbit/s; `u16` round trip in ms; `u16` loss per thousand; `u16` milliseconds of picture waiting to be sent; `u8` 1 if a key frame was asked for |
+| To net helper | `VIDEO` | Record type `0x01`. `u64` capture time in microseconds; `u8` 1 for a key frame; the encoded frame (Annex B) |
+| To net helper | `RATES` | Record type `0x02`. `u32` kbit/s padding tops the sent rate up to; `u32` kbit/s to probe towards ([ladder.md](ladder.md), section 4, "Asking the link for more"). Sent when either changes. |
+| To session helper | `FEEDBACK` | Record type `0x81`. `u32` estimated kbit/s; `u16` round trip in ms; `u16` loss per thousand; `u16` milliseconds of picture waiting to be sent; `u8` 1 if a key frame was asked for; `u8` 1 if the link pads the picture now (it does only while the picture moves) |
 
 These records do not go straight from one helper to the other. Each helper has its own
 media pipe to the supervisor (two anonymous pipes, one each way), made when that helper
 starts and inherited by it, with the handle values on its command line:
 `hive-desktop.exe session-helper --media <video> <feedback>` and
 `hive-desktop-net.exe --media <video> <feedback>`, both decimal, `<video>` the end that
-carries `VIDEO` and `<feedback>` the end that carries `FEEDBACK`. The supervisor relays
+carries `VIDEO` and `RATES`, and `<feedback>` the end that carries `FEEDBACK`. The supervisor relays
 between them:
 
-- `VIDEO` from the session helper is passed on whole, and only when it is well formed; a
-  record cut short by a crash is never passed on.
+- `VIDEO` and `RATES` from the session helper are passed on whole, and only when well
+  formed; a record cut short by a crash is never passed on, and anything else ends the
+  relay from that session helper.
+- The net helper hands `RATES` to its transport for the connection it sends the picture
+  to (`Agent::set_bitrate`). It only steers padding and probing, which stay inside the
+  ladder's bounds, and one for a connection that is gone is dropped.
 - `FEEDBACK` from the net helper is decoded and the supervisor writes its own copy, so the
   SYSTEM session helper never reads a byte the net helper wrote. A malformed one ends the
   relay from that net helper.

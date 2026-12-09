@@ -18,7 +18,7 @@ use hive_desktop_auth::soft::SoftPasskey;
 use hive_desktop_client::{Session, SessionEvent, SignOff};
 use hive_desktop_keys::IdentityKey;
 use hive_desktop_net::{Exit, Media};
-use hive_desktop_pipe::media::{FEEDBACK, Slot, encode_video, relay_feedback, relay_video};
+use hive_desktop_pipe::media::{FEEDBACK, Rates, Slot, encode_video, relay_feedback, relay_video};
 use hive_desktop_pipe::net::{FromNet, ToNet};
 use hive_desktop_pipe::session::{Tiles, ToSession};
 use hive_desktop_pipe::{CONTROL_FRAME_MAX, Deframer, MEDIA_FRAME_MAX};
@@ -224,6 +224,9 @@ struct Win {
     net_log: Arc<Mutex<Vec<String>>>,
     /// The net helper's `FEEDBACK` pipe is never read: every write to it blocks.
     feedback_stuck: bool,
+    /// What the session helper asks the link for (`RATES`), once its first `FEEDBACK`
+    /// is in, as the real one does.
+    rates: Option<Rates>,
 }
 
 /// A `FEEDBACK` pipe whose reader never reads: every write blocks for good.
@@ -259,6 +262,7 @@ impl Win {
             audits: Vec::new(),
             net_log: Arc::default(),
             feedback_stuck: false,
+            rates: None,
         }
     }
 
@@ -345,9 +349,17 @@ impl Host for Win {
         let feedback = Arc::new(AtomicUsize::new(0));
         {
             let stop = stop.clone();
+            let feedback = feedback.clone();
+            let mut rates = self.rates;
             thread::spawn(move || {
                 let mut n = 0u64;
                 while !stop.load(Ordering::Relaxed) {
+                    if feedback.load(Ordering::Relaxed) > 0
+                        && let Some(r) = rates.take()
+                        && video_w.write_all(&r.encode()).is_err()
+                    {
+                        return;
+                    }
                     let keyframe = n.is_multiple_of(30);
                     let mut frame = vec![0, 0, 0, 1, if keyframe { 0x65 } else { 0x41 }];
                     frame.extend_from_slice(MARK);
@@ -436,6 +448,8 @@ struct World {
     desk: Desk,
     peer_ups: Vec<Ipv4Addr>,
     link_up: bool,
+    /// When each datagram reached the client, and its size.
+    arrived: Vec<(Instant, usize)>,
 }
 
 impl World {
@@ -503,6 +517,7 @@ impl World {
             desk,
             peer_ups: Vec::new(),
             link_up: false,
+            arrived: Vec::new(),
         }
     }
 
@@ -590,6 +605,7 @@ impl World {
         while Instant::now() < end {
             self.pump();
             while let Ok((n, source)) = socket.recv_from(&mut buf) {
+                self.arrived.push((Instant::now(), n));
                 client.receive(Instant::now(), source, local, &buf[..n]);
             }
             client.handle_timeout(Instant::now());
@@ -669,6 +685,51 @@ fn a_signed_off_client_gets_the_picture_through_the_net_helper() {
         thread::sleep(Duration::from_millis(5));
     }
     assert!(w.win.net.is_none(), "the net helper was stopped");
+}
+
+/// kbit/s that reached the client over the last `span` before `end`.
+fn kbps_before(arrived: &[(Instant, usize)], end: Instant, span: Duration) -> f64 {
+    let bytes: usize = arrived
+        .iter()
+        .filter(|(t, _)| *t > end - span && *t <= end)
+        .map(|(_, n)| n)
+        .sum();
+    bytes as f64 * 8.0 / span.as_secs_f64() / 1000.0
+}
+
+/// The picture with and without `RATES`: kbit/s on the wire over the last 2 of 6 s.
+fn wire_kbps(rates: Option<Rates>) -> (f64, Vec<String>) {
+    let mut w = World::with(|win| win.rates = rates);
+    w.arm();
+    let (socket, mut client) = w.client(IPAD);
+    let events = w.run(&socket, &mut client, Duration::from_secs(6));
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Ready(_))));
+    let end = Instant::now();
+    let kbps = kbps_before(&w.arrived, end, Duration::from_secs(2));
+    let log = w.win.net_log.lock().unwrap().clone();
+    let now = w.now();
+    w.sup.stopping(now, &mut w.win);
+    w.win.stop_pictures();
+    (kbps, log)
+}
+
+#[test]
+fn rates_from_the_session_helper_reach_the_link() {
+    // The stand-in sends 1,200 bytes 30 times a second: about 290 kbit/s of picture.
+    let (plain, _) = wire_kbps(None);
+    let (padded, log) = wire_kbps(Some(Rates {
+        padding_kbps: 1_500,
+        desired_kbps: 3_000,
+    }));
+    assert!(
+        plain < 600.0,
+        "without RATES the link carries the picture only: {plain:.0} kbit/s"
+    );
+    assert!(
+        padded > 2.0 * plain && padded > 900.0,
+        "RATES through the supervisor's relay sets the link padding: {padded:.0} kbit/s \
+         against {plain:.0} without\nnet helper: {log:?}"
+    );
 }
 
 #[test]

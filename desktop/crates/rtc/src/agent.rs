@@ -176,6 +176,9 @@ pub struct Feedback {
     pub queue_ms: u16,
     /// A key frame was asked for since the last [`Agent::feedback`].
     pub keyframe: bool,
+    /// The link pads the picture now: it does only while the picture moves (see the
+    /// module notes), so a probe for more can run only then.
+    pub padding: bool,
 }
 
 /// Why a frame could not be sent.
@@ -604,6 +607,7 @@ impl Agent {
                     .min(u128::from(u16::MAX)) as u16
             })
             .unwrap_or(0);
+        f.padding = c.padding;
         c.feedback.keyframe = false;
         Some(f)
     }
