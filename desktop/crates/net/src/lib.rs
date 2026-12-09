@@ -272,6 +272,10 @@ pub fn run(
 
     let mut running: Option<Running> = None;
     let mut video_to: Option<u32> = None;
+    // What the session helper's ladder last asked the link for. One that comes before the
+    // connection is up is applied when it is: the session helper sends it again only when
+    // it changes.
+    let mut rates: Option<Rates> = None;
     let mut feedback: Option<SyncSender<Vec<u8>>> = None;
     if let Some(m) = media {
         let events_tx = events_tx.clone();
@@ -402,10 +406,18 @@ pub fn run(
                         ));
                     }
                 }
-                ToNet::PeerOk(conn) => video_to = Some(conn),
+                ToNet::PeerOk(conn) => {
+                    video_to = Some(conn);
+                    if let (Some(run), Some(r)) = (&mut running, rates) {
+                        run.agent.set_bitrate(conn, r.padding_kbps, r.desired_kbps);
+                    }
+                }
                 ToNet::PeerDrop(conn) => {
                     if video_to == Some(conn) {
                         video_to = None;
+                        // Those were for the picture on that connection; the next one's
+                        // ladder sends its own.
+                        rates = None;
                     }
                     if let Some(r) = &mut running {
                         r.agent.drop_peer(conn);
@@ -467,10 +479,7 @@ pub fn run(
                 }
             }
             Some(Ev::Rates(r)) => {
-                // What the session helper's ladder asks the link for. The session helper
-                // sends it only after FEEDBACK, so only once there is a connection to
-                // send the picture to; one for a connection that just went is dropped,
-                // and the next picture's ladder sends its own.
+                rates = Some(r);
                 if let (Some(run), Some(conn)) = (&mut running, video_to) {
                     run.agent.set_bitrate(conn, r.padding_kbps, r.desired_kbps);
                 }

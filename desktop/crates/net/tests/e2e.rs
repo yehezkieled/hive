@@ -227,6 +227,9 @@ struct Win {
     /// What the session helper asks the link for (`RATES`), once its first `FEEDBACK`
     /// is in, as the real one does.
     rates: Option<Rates>,
+    /// `rates` is written at once, before any `FEEDBACK`, which can be before the net
+    /// helper knows the connection is up.
+    rates_first: bool,
 }
 
 /// A `FEEDBACK` pipe whose reader never reads: every write blocks for good.
@@ -263,6 +266,7 @@ impl Win {
             net_log: Arc::default(),
             feedback_stuck: false,
             rates: None,
+            rates_first: false,
         }
     }
 
@@ -351,10 +355,11 @@ impl Host for Win {
             let stop = stop.clone();
             let feedback = feedback.clone();
             let mut rates = self.rates;
+            let rates_first = self.rates_first;
             thread::spawn(move || {
                 let mut n = 0u64;
                 while !stop.load(Ordering::Relaxed) {
-                    if feedback.load(Ordering::Relaxed) > 0
+                    if (rates_first || feedback.load(Ordering::Relaxed) > 0)
                         && let Some(r) = rates.take()
                         && video_w.write_all(&r.encode()).is_err()
                     {
@@ -698,8 +703,11 @@ fn kbps_before(arrived: &[(Instant, usize)], end: Instant, span: Duration) -> f6
 }
 
 /// The picture with and without `RATES`: kbit/s on the wire over the last 2 of 6 s.
-fn wire_kbps(rates: Option<Rates>) -> (f64, Vec<String>) {
-    let mut w = World::with(|win| win.rates = rates);
+fn wire_kbps(rates: Option<Rates>, rates_first: bool) -> (f64, Vec<String>) {
+    let mut w = World::with(|win| {
+        win.rates = rates;
+        win.rates_first = rates_first;
+    });
     w.arm();
     let (socket, mut client) = w.client(IPAD);
     let events = w.run(&socket, &mut client, Duration::from_secs(6));
@@ -716,11 +724,14 @@ fn wire_kbps(rates: Option<Rates>) -> (f64, Vec<String>) {
 #[test]
 fn rates_from_the_session_helper_reach_the_link() {
     // The stand-in sends 1,200 bytes 30 times a second: about 290 kbit/s of picture.
-    let (plain, _) = wire_kbps(None);
-    let (padded, log) = wire_kbps(Some(Rates {
+    let rates = Rates {
         padding_kbps: 1_500,
         desired_kbps: 3_000,
-    }));
+    };
+    let (plain, _) = wire_kbps(None, false);
+    let (padded, log) = wire_kbps(Some(rates), false);
+    // Sent before the net helper knows the connection is up, they are applied once it is.
+    let (early, early_log) = wire_kbps(Some(rates), true);
     assert!(
         plain < 600.0,
         "without RATES the link carries the picture only: {plain:.0} kbit/s"
@@ -729,6 +740,11 @@ fn rates_from_the_session_helper_reach_the_link() {
         padded > 2.0 * plain && padded > 900.0,
         "RATES through the supervisor's relay sets the link padding: {padded:.0} kbit/s \
          against {plain:.0} without\nnet helper: {log:?}"
+    );
+    assert!(
+        early > 2.0 * plain && early > 900.0,
+        "RATES sent before the connection is up still reach the link: {early:.0} kbit/s \
+         against {plain:.0} without\nnet helper: {early_log:?}"
     );
 }
 

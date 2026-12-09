@@ -636,6 +636,23 @@ fn a_summary_is_logged_every_ten_seconds_while_on() {
         .filter(|l| l.starts_with("picture: "))
         .count();
     assert_eq!(summaries, 2, "{:?}", seen.logs);
+    // What the link is asked for is in the summary, not a line for every change of it.
+    assert!(
+        seen.logs
+            .iter()
+            .filter(|l| l.starts_with("picture: "))
+            .all(|l| l.contains("probing towards")),
+        "{:?}",
+        seen.logs
+    );
+    assert!(
+        seen.logs
+            .iter()
+            .filter(|l| l.contains("towards"))
+            .all(|l| l.starts_with("picture: ")),
+        "{:?}",
+        seen.logs
+    );
 }
 
 #[test]
