@@ -115,6 +115,13 @@ impl Sinks {
                         broken = Some(format!("writing VIDEO: {e}"));
                     }
                 }
+                Action::Rates(bytes) => {
+                    if broken.is_none()
+                        && let Err(e) = (&self.video).write_all(&bytes)
+                    {
+                        broken = Some(format!("writing RATES: {e}"));
+                    }
+                }
                 Action::Report(epoch, report) => (self.report)(epoch, report),
                 Action::Log(line) => self.log.line(&line),
             }
@@ -394,6 +401,7 @@ fn read_feedback(mut pipe: File, commands: Sender<Command>) {
         loss_permille: 0,
         queued_ms: 0,
         keyframe: false,
+        padding: false,
     }
     .encode()
     .len()
@@ -417,6 +425,7 @@ fn read_feedback(mut pipe: File, commands: Sender<Command>) {
                             loss_permille: f.loss_permille,
                             queue_ms: f.queued_ms,
                             keyframe: f.keyframe,
+                            padding: f.padding,
                         };
                         if commands.send(Command::Feedback(feedback)).is_err() {
                             return;

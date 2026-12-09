@@ -88,6 +88,9 @@ pub struct Feedback {
     pub queue_ms: u16,
     /// A key frame was asked for.
     pub keyframe: bool,
+    /// The link pads the picture now, which it does only while the picture moves: the
+    /// ladder probes for more only then.
+    pub padding: bool,
 }
 
 /// The fault words a picture can raise (protocol.md section 12.3).
@@ -124,8 +127,7 @@ pub enum Out {
         data: Vec<u8>,
     },
     /// The bitrate in use and the bitrate to probe towards, for the transport (ladder.md
-    /// section 4, "Asking the link for more"). Protocol v1 has no record that takes this
-    /// to the net helper.
+    /// section 4, "Asking the link for more"), sent to the net helper as `RATES`.
     Bitrate {
         /// What padding tops the sent rate up to: the encoder's bitrate, or more while the
         /// ladder probes for the next rung, kbit/s.
@@ -435,6 +437,7 @@ impl<F> Picture<F> {
             view: (view.width, view.height),
             path: self.path,
             max_decode_pixels: self.config.max_decode_pixels,
+            padded: feedback.padding,
         };
         match c.ladder.tick(&input) {
             None => {

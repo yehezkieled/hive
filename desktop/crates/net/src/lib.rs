@@ -22,7 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hive_desktop_desklink::{LinkError, Prover, Report};
-use hive_desktop_pipe::media::{Feedback, decode_video};
+use hive_desktop_pipe::media::{Feedback, FromSession, Rates, decode_from_session};
 use hive_desktop_pipe::net::{FromNet, ToNet, translate};
 use hive_desktop_pipe::{CONTROL_FRAME_MAX, Deframer, MEDIA_FRAME_MAX};
 use hive_desktop_rtc::agent::AgentEvent;
@@ -75,6 +75,7 @@ enum Ev {
     Offer(String, Sender<Result<String, &'static str>>),
     Desk(Report),
     Video(hive_desktop_pipe::media::Video),
+    Rates(Rates),
     MediaGone,
 }
 
@@ -169,15 +170,22 @@ fn read_media(mut input: Box<dyn Read + Send>, events: Sender<Ev>) {
         };
         deframer.push(&buffer[..n]);
         loop {
-            match deframer.next_frame().map(|f| f.map(|f| decode_video(&f))) {
-                Ok(Some(Ok(video))) => {
-                    if events.send(Ev::Video(video)).is_err() {
+            match deframer
+                .next_frame()
+                .map(|f| f.map(|f| decode_from_session(&f)))
+            {
+                Ok(Some(Ok(record))) => {
+                    let event = match record {
+                        FromSession::Video(v) => Ev::Video(v),
+                        FromSession::Rates(r) => Ev::Rates(r),
+                    };
+                    if events.send(event).is_err() {
                         return;
                     }
                 }
                 Ok(None) => break,
-                // The supervisor sends whole VIDEO records only; anything else ends the
-                // picture for this run.
+                // The supervisor sends whole VIDEO and RATES records only; anything else
+                // ends the picture for this run.
                 Ok(Some(Err(_))) | Err(_) => {
                     return drop(events.send(Ev::MediaGone));
                 }
@@ -458,6 +466,15 @@ pub fn run(
                         .write_video(now, conn, video.capture_us, &video.annex_b);
                 }
             }
+            Some(Ev::Rates(r)) => {
+                // What the session helper's ladder asks the link for. The session helper
+                // sends it only after FEEDBACK, so only once there is a connection to
+                // send the picture to; one for a connection that just went is dropped,
+                // and the next picture's ladder sends its own.
+                if let (Some(run), Some(conn)) = (&mut running, video_to) {
+                    run.agent.set_bitrate(conn, r.padding_kbps, r.desired_kbps);
+                }
+            }
             Some(Ev::MediaGone) => {
                 log("the media pipe closed");
                 feedback = None;
@@ -531,6 +548,7 @@ pub fn run(
                     loss_permille: f.loss_permille,
                     queued_ms: f.queue_ms,
                     keyframe: f.keyframe || keyframe_asked,
+                    padding: f.padding,
                 };
                 // A record that finds the queue full is dropped: the next one supersedes
                 // it, and the loop never waits on the pipe.

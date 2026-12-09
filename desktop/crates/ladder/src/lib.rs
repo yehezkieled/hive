@@ -212,6 +212,10 @@ pub struct Input {
     pub path: Path,
     /// The largest picture, in pixels, the client can decode; `None` for no limit.
     pub max_decode_pixels: Option<u32>,
+    /// The transport pads the picture now. It pads only while the picture moves
+    /// (ladder.md section 5, rule 1), so a probe starts and runs only while this holds: on
+    /// a still picture a probe sends nothing and would only be spent.
+    pub padded: bool,
 }
 
 /// What one tick decides (ladder.md section 1).
@@ -406,6 +410,11 @@ impl Ladder {
             self.probing = None;
             self.probe_after_ms = now + self.probe_wait_ms;
         }
+        // The picture went still: nothing is padded, so the probe tested nothing. It stops
+        // without counting as failed, and may start again once the picture moves.
+        if !input.padded {
+            self.probing = None;
+        }
         let next = self.rung.better().filter(|r| *r >= ceiling);
         // Probes that failed for one rung say nothing about another: after a step either
         // way, the wait starts again, and is no longer than its first length from now.
@@ -427,6 +436,7 @@ impl Ladder {
         // up, a fall or loss, or its length.
         let may_start = self.probing.is_some()
             || (held
+                && input.padded
                 && now >= self.probe_after_ms
                 && self.clean_ticks >= clean_needed
                 && wanted.is_some_and(|need| f64::from(estimate) < need));

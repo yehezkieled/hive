@@ -228,7 +228,8 @@ seeds 1 to 3 and assert only what holds on all three; what does not yet is kept 
 Standard 30 instead of 60 before the link falls (Standard 30 at 5.3 s, held until the
 fall at 60 s; seeds 1 and 3 reach Standard 60 by 8.4 s).
 
-The simulator and the test agent probe the link for more (ladder.md section 4, "Asking
-the link for more"); **the installed agent does not yet**: its net helper never calls
-`Agent::set_bitrate`, because protocol v1 has no pipe record to carry the rates from the
-session helper. The numbers above are for the transport as the simulator drives it.
+The installed agent probes the link for more as the simulator and the test agent do
+(ladder.md section 4, "Asking the link for more"): the session helper sends the ladder's
+rates to the net helper in a `RATES` record, and the net helper hands them to
+`Agent::set_bitrate`. The net helper's `rates_from_the_session_helper_reach_the_link` test
+shows them padding the link through the supervisor's relay.
