@@ -19,7 +19,7 @@
   deploy/windows/README.md (the install rehearsal).
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\tests\Invoke-HiveDesktopRehearsal.ps1 -Bundle D:\a\_temp\HiveDesktop -NetTest D:\a\_temp\hive_desktop-test.exe
+  powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\tests\Invoke-HiveDesktopRehearsal.ps1 -Bundle D:\a\_temp\HiveDesktop -NetTest D:\a\_temp\hive-desktop-tests.exe
 #>
 [CmdletBinding()]
 param(

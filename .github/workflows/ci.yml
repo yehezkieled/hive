@@ -173,6 +173,7 @@ jobs:
           temp=$(cygpath -u "$RUNNER_TEMP")
           shim="$temp/shim"
           mkdir -p "$shim"
+          # shellcheck disable=SC2016
           printf '#!/usr/bin/env bash\n[ "$1" = xwin ] || { echo "stand-in cargo: expected xwin" >&2; exit 64; }\nshift\nexec "$REAL_CARGO" "$@"\n' > "$shim/cargo"
           printf '#!/usr/bin/env bash\nexec python "$@"\n' > "$shim/python3"
           chmod +x "$shim/cargo" "$shim/python3"
