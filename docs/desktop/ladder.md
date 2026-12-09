@@ -177,7 +177,10 @@ helper calls `set_bitrate` for the connection it sends the picture to.
 The transport pads only while the picture moves (section 5, rule 1), and tells the
 ladder whether it pads now in every `FEEDBACK`. A probe starts and runs only while it
 does: on a still picture a probe would send nothing, so it stops without counting as
-failed, no wait grows from it, and the next motion is probed at once.
+failed, no wait grows from it, and the next motion is probed at once. "Moves" here is
+the transport's own measure, which looks back over 1 s, so it can pad a picture that has
+just stopped: for up to 1 s after a burst of frames shorter than 1 s (see below). It
+reports padding in `FEEDBACK` then too, so the ladder may start a probe in that window.
 
 - Normally `padding` is the encoder's bitrate and `desired` is `min(A, hi(rung))`, so
   `str0m`'s own probes, which burst above the estimate, run only when asked for.
@@ -195,8 +198,12 @@ failed, no wait grows from it, and the next motion is probed at once.
   either way, cuts the wait to at most 20 s from then, since failed probes for one rung
   say nothing about another.
 - While the picture is still, the transport pads nothing up to `padding`. It pads again
-  only after frames have come for 1 s without a gap of 1 s and carried at least
-  100 kbit/s over the last second. `str0m` pads by sending the last video packet again,
+  from 1 s after a run of frames began (a run ends at a gap of 1 s), while the last frame
+  is under 1 s old and the frames of the last second carry at least 100 kbit/s. It does
+  not need frames to still be coming: a burst shorter than 1 s is padded from 1 s after
+  it began until its frames are over 1 s old, so for at most the burst's own length,
+  after the picture has stopped. A burst of one frame is never padded.
+  `str0m` pads by sending the last video packet again,
   and after the small frames a tap, typing in a shell or a blinking caret make, that is a
   flood of tiny packets; such frames, however often, are not motion.
 - While the picture is still, the estimate the ladder reads is no lower than it was while
@@ -211,15 +218,17 @@ failed, no wait grows from it, and the next motion is probed at once.
   and that fall says nothing about the link.
 - The risk this takes: the held estimate does not age. If the link gets slower during a
   long still spell and loses less than 5%, the picture comes back at the old rate and
-  only a queue over 250 ms or loss brings the rung down. Short bursts do not correct it
+  only a queue over 250 ms or loss brings the rung down. Short bursts may not correct it
   either: the held estimate is set only while padding is on, so once a sustained motion
   has set it, if the link slows and the picture then moves in bursts shorter than 1 s
-  with gaps of 1 s or more (a window opening, a page flick), padding never turns on, the
-  stale higher estimate is still what the ladder reads and what `str0m`'s estimator is
-  started from again at each burst, and the rung steps down only by the 250 ms queue rule
-  or 5% loss for 2 s; the slower link is learned only when a motion lasts over 1 s. The
-  simulator's links do not change during still spells or between bursts, so no test
-  covers it.
+  with gaps of 1 s or more (a window opening, a page flick), the link is padded only for
+  up to the burst's own length, starting 1 s after the burst began, and a one-frame burst
+  is never padded. That may be too short for the estimate to fall to the slower link's
+  rate (not measured `[UNSURE]`), so the stale higher estimate can stay what the ladder
+  reads and what `str0m`'s estimator is started from again at each burst and each time
+  padding turns on, and the rung then steps down only by the 250 ms queue rule or 5% loss
+  for 2 s. The simulator's links do not change during still spells or between bursts, so
+  no test covers it.
 
 **Changing the encoder.** Bitrate and frame rate change without restarting the encoder
 (NVIDIA's `NvEncReconfigureEncoder`, per the plan). The bitrate is raised only when the
