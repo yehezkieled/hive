@@ -95,14 +95,15 @@ fn profile_b_taps_under_350_ms() {
     });
 }
 
-/// ladder.md's bar for B. Not met on every run: seeds 1 and 2 hold in every run, but seed 3
-/// freezes once for 1.07 s in about 3 runs of 50; the longest gap is otherwise 300 to 500
-/// ms. There, one burst of loss takes both a resend and its copy 20 ms later; the client
-/// gives up on the packet about 600 ms after it was lost, and the key frame it then asks
-/// for takes another round trip and its own sending time. Before resends were copied, seeds
-/// 2 and 3 froze in most runs, for 1.07 to 1.37 s.
+/// ladder.md's bar for B. Not met: seeds 1 and 2 hold in every run, but seed 3 still
+/// freezes once for 1.07 s in about 1 run of 10 (8 of 76 measured runs, 5 of 26 in one
+/// batch); that freeze is not fixed. The longest gap is otherwise 300 to 500 ms. There, one
+/// burst of loss takes both a resend and its copy 20 ms later; the client gives up on the
+/// packet about 600 ms after it was lost, and the key frame it then asks for takes another
+/// round trip and its own sending time. Before resends were copied, seeds 2 and 3 froze in
+/// most runs, for 1.07 to 1.37 s.
 #[test]
-#[ignore = "misses in a few runs of one seed: one freeze of 1.07 s, see the comment"]
+#[ignore = "not met: seed 3 still freezes once for 1.07 s in about 1 run of 10, see the comment"]
 fn profile_b_has_no_freeze_over_1_s() {
     let profile = Profile::b();
     bars("B", &profile, |out| {

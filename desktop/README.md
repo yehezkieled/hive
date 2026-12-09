@@ -213,7 +213,7 @@ frame, warm-up. Results on this host:
 | Profile | Rung after warm-up | Tap-to-screen p50 / p95 | Bars |
 |---|---|---|---|
 | A. Jakarta fibre, direct, 115 ms | 2, or 1 on some seeds | 170 / 260 to 290 ms | Rung met; **tap p95 under 250 ms not met** |
-| B. Hotel wifi, relayed, 180 ms | 3 | 265 / 455 to 490 ms | Rung met; **tap p95 under 350 ms not met**; no freeze over 1 s except one of 1.07 s in about 3 runs of 50 on one seed |
+| B. Hotel wifi, relayed, 180 ms | 3 | 265 / 455 to 490 ms | Rung met; **tap p95 under 350 ms not met**; **no freeze over 1 s not met**: one seed still freezes once for 1.07 s in about 1 run of 10 (8 of 76 measured); that freeze is not fixed |
 | C. Mobile data, relayed, 220 ms, 2% loss, 1.5 Mbit/s | 4 | 360 to 400 / 800 to 950 ms (not a bar) | Back within 3 s of each blackout; no freeze over 1 s outside them on the three bar seeds only (about 2 runs in 30 miss on other seeds) |
 
 The unmet bars are ignored tests, kept so they can be run, with the numbers measured.
