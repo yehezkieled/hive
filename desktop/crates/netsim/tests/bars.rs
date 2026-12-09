@@ -61,13 +61,13 @@ fn profile_a_holds_rung_2() {
     bars("A", &profile, |out| vec![check_rung(out, 2)]);
 }
 
-/// ladder.md's bar for A. Not met: p95 is 270 to 290 ms over three seeds (p50 about 170 ms).
+/// ladder.md's bar for A. Not met: p95 is 260 to 290 ms over three seeds (p50 about 170 ms).
 /// The tail is the way down: at rung 2 and 60 frames a second the picture is about 1,000
 /// packets a second, so 0.1% loss loses about one a second, and every frame after it waits
 /// about a round trip for the NACK and its resend; about one tap in seven lands in such a
 /// wait. The press travels up in about 60 ms throughout.
 #[test]
-#[ignore = "misses: p95 270 to 290 ms against 250 ms, see the comment"]
+#[ignore = "misses: p95 260 to 290 ms against 250 ms, see the comment"]
 fn profile_a_taps_under_250_ms() {
     let profile = Profile::a();
     bars("A", &profile, |out| {
@@ -81,13 +81,13 @@ fn profile_b_holds_rung_3() {
     bars("B", &profile, |out| vec![check_rung(out, 3)]);
 }
 
-/// ladder.md's proposed bar for B. Not met: p95 is 460 to 490 ms over three seeds (p50
+/// ladder.md's proposed bar for B. Not met: p95 is 455 to 490 ms over three seeds (p50
 /// about 265 ms). Both ways add to the tail: a lost press waits for the data channel to resend it
 /// (up to about 900 ms with a resend lost too), and a lost video packet holds every frame
 /// after it for a NACK and its resend at a 180 ms round trip. Nothing in protocol v1 or
 /// the ladder shortens either.
 #[test]
-#[ignore = "misses: p95 460 to 490 ms against 350 ms, see the comment"]
+#[ignore = "misses: p95 455 to 490 ms against 350 ms, see the comment"]
 fn profile_b_taps_under_350_ms() {
     let profile = Profile::b();
     bars("B", &profile, |out| {
@@ -95,11 +95,14 @@ fn profile_b_taps_under_350_ms() {
     });
 }
 
-/// ladder.md's bar for B. Not met on every seed: each seed in some runs freezes once for
-/// 1.0 to 1.4 s. A loss the NACKs cannot repair is given up after about 600 ms, and the key
-/// frame asked for then takes another round trip and its own sending time.
+/// ladder.md's bar for B. Not met on every run: seeds 1 and 2 hold in every run, but seed 3
+/// freezes once for 1.07 s in about 3 runs of 50; the longest gap is otherwise 300 to 500
+/// ms. There, one burst of loss takes both a resend and its copy 20 ms later; the client
+/// gives up on the packet about 600 ms after it was lost, and the key frame it then asks
+/// for takes another round trip and its own sending time. Before resends were copied, seeds
+/// 2 and 3 froze in most runs, for 1.07 to 1.37 s.
 #[test]
-#[ignore = "misses on some seeds: one freeze of 1.0 to 1.4 s, see the comment"]
+#[ignore = "misses in a few runs of one seed: one freeze of 1.07 s, see the comment"]
 fn profile_b_has_no_freeze_over_1_s() {
     let profile = Profile::b();
     bars("B", &profile, |out| {
@@ -123,12 +126,12 @@ fn profile_c_recovers_from_blackouts() {
     });
 }
 
-/// ladder.md's bar for C. Not met on every seed: in some runs a seed freezes once for 1.1
-/// to 1.7 s outside the blackouts. At about 150 packets a second, the client's NACK window
-/// of 100 packets gives up on a lost packet after about 640 ms; the key frame then asked
-/// for takes about 700 ms more at a 220 ms round trip and 1.5 Mbit/s.
+/// ladder.md's bar for C. Held on all three seeds in about 100 runs since resends are
+/// copied (the longest gap 600 to 800 ms); before, some runs froze once for 1.1 to 1.7 s.
+/// On other seeds it can still miss when every NACK for a packet is lost on the way up,
+/// about 2 runs in 30: the agent never hears of the loss, the client gives up on it about
+/// 1 s after it was lost, and the key frame it then asks for takes about 600 ms more.
 #[test]
-#[ignore = "misses on some seeds: one freeze of 1.1 to 1.7 s, see the comment"]
 fn profile_c_has_no_freeze_over_1_s_outside_the_blackouts() {
     let profile = Profile::c();
     bars("C", &profile, |out| {

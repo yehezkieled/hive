@@ -212,9 +212,9 @@ frame, warm-up. Results on this host:
 
 | Profile | Rung after warm-up | Tap-to-screen p50 / p95 | Bars |
 |---|---|---|---|
-| A. Jakarta fibre, direct, 115 ms | 2, or 1 on some seeds | 170 / 270 to 290 ms | Rung met; **tap p95 under 250 ms not met** |
-| B. Hotel wifi, relayed, 180 ms | 3 | 265 / 460 to 490 ms | Rung met; **tap p95 under 350 ms not met**; one freeze of 1.0 to 1.4 s on some runs |
-| C. Mobile data, relayed, 220 ms, 2% loss, 1.5 Mbit/s | 4 | 390 to 400 / 900 to 950 ms (not a bar) | Back within 3 s of each blackout; one freeze of 1.1 to 1.7 s outside them on some runs |
+| A. Jakarta fibre, direct, 115 ms | 2, or 1 on some seeds | 170 / 260 to 290 ms | Rung met; **tap p95 under 250 ms not met** |
+| B. Hotel wifi, relayed, 180 ms | 3 | 265 / 455 to 490 ms | Rung met; **tap p95 under 350 ms not met**; no freeze over 1 s except one of 1.07 s in about 3 runs of 50 on one seed |
+| C. Mobile data, relayed, 220 ms, 2% loss, 1.5 Mbit/s | 4 | 360 to 400 / 800 to 950 ms (not a bar) | Back within 3 s of each blackout; no freeze over 1 s outside them |
 
 The unmet bars are ignored tests, kept so they can be run, with the numbers measured.
 The bars are not lowered to make them pass. The tails come from loss recovery at a long
@@ -222,7 +222,10 @@ round trip:
 
 - A press lost on the way waits for the data channel to send it again.
 - A video packet lost on the way waits for a NACK and the resend, and frames after it
-  wait behind it. A loss the NACKs cannot repair costs a key frame.
+  wait behind it. `str0m` answers a NACK for the same packet at most once a round trip,
+  so the agent sends each resend twice, 20 ms apart (`crates/rtc/src/agent.rs`); without
+  that, a lost resend was never replaced and cost a key frame, a freeze of 1.07 to 1.7 s
+  on B and C. A loss that the resend and its copy both miss still costs a key frame.
 
 Nothing in protocol v1 or the ladder shortens that. The desk hides part of it: the
 pointer is drawn in the browser, not in the picture.
