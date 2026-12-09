@@ -577,7 +577,7 @@ _WHITE_SPACE = frozenset(
 
 
 def _card_shaped(digits: list[int]) -> bool:
-    return 13 <= len(digits) <= 19 and luhn_ok(digits)
+    return 13 <= len(digits) <= 19 and any(digits) and luhn_ok(digits)
 
 
 def has_card_number(text: str) -> bool:
@@ -587,11 +587,13 @@ def has_card_number(text: str) -> bool:
     **separator** is one hyphen by itself, or any unbroken stretch of white space and full
     stops. A **run** is groups joined by one separator each; anything else ends the run.
     The text has a card number when some stretch of whole, neighbouring groups of one run has
-    13 to 19 digits in all and passes the Luhn check. So ``4242 4242 4242 4242 12/29`` is
-    caught although an expiry follows the number.
+    13 to 19 digits in all, passes the Luhn check, is not all zeros, and has four or more
+    digits in every group but its last. So ``4242 4242 4242 4242 12/29`` is caught although an
+    expiry follows the number.
 
-    No first digit and no sign before the number excuses it: a plus sign in front of a
-    card-length stretch that passes the Luhn check is still a hit.
+    No first digit and no sign before the number excuses it. The last two conditions are the
+    captain's choice of the narrower rule: a row of prices or of small numbers is not a card
+    number, and neither is a card number written in groups shorter than four digits.
 
     The rule errs towards "yes": a false alarm costs a new grant, a miss does not come back.
     """
@@ -609,6 +611,8 @@ def has_card_number(text: str) -> bool:
                     break
                 if _card_shaped(stretch):
                     hit = True
+                if len(group) < 4:
+                    break  # a short group may only be the last of a stretch
         groups.clear()
 
     for ch in text:

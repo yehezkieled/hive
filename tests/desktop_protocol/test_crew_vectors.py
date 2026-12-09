@@ -457,8 +457,16 @@ def test_card_number_rule(vectors: dict) -> None:
     assert not crew.has_card_number("422222222222")  # 12 is too short to be one
     assert crew.luhn_ok([int(c) for c in "7242424242424245"])
     assert crew.has_card_number("7242 4242 4242 4245")  # no first digit excuses it
-    assert crew.has_card_number("62 812-3456-7899")
-    assert crew.has_card_number("+62 812-3456-7899")  # nor does a plus sign
+    assert crew.has_card_number("+7242 4242 4242 4245")  # nor does a plus sign
+    # The narrower rule: not all zeros, and four or more digits in every group but the last.
+    assert crew.luhn_ok([int(c) for c in "6281234567899"])
+    assert not crew.has_card_number("62 812-3456-7899")  # short groups before the last
+    assert crew.has_card_number("6281-2345-6789-9")  # the same digits in card-like groups
+    assert crew.luhn_ok([0] * 16)
+    assert not crew.has_card_number("0000000000000000")
+    assert crew.has_card_number("0000 0000 0000 0000 4242 4242 4242 4242")  # zeros beside one
+    assert crew.has_card_number("7 4242 4242 4242 4242")  # a short group in front is skipped
+    assert not crew.has_card_number("4242 4242 42 42 4242")  # a short group in the middle
     assert crew.has_card_number("4242\t4242\u00a04242 . \n4242")  # mixed white space and stops
     assert crew.has_card_number("4242\u30004242\u20094242\u202f4242")  # other spaces
     assert not crew.has_card_number("4242--4242--4242--4242")  # one hyphen joins, two do not
@@ -468,16 +476,16 @@ def test_card_number_rule(vectors: dict) -> None:
 
 
 def test_card_rule_false_alarm_rates() -> None:
-    """The rates financial-guard.md states (section 5, R9, open decision 2) still hold."""
+    """The rates financial-guard.md states (section 5, R9) still hold."""
     rng = random.Random(39)
 
     def row(count: int, low: int, high: int) -> str:
         return " ".join(str(rng.randint(low, high)) for _ in range(count))
 
     shapes = {
-        "six prices": (84, lambda: " ".join(f"{rng.uniform(0, 1000):.2f}" for _ in range(6))),
+        "six prices": (0, lambda: " ".join(f"{rng.uniform(0, 1000):.2f}" for _ in range(6))),
         "eight numbers of up to five digits": (54, lambda: row(8, 0, 99999)),
-        "six numbers of up to four digits": (33, lambda: row(6, 0, 9999)),
+        "six numbers of up to four digits": (21, lambda: row(6, 0, 9999)),
         "six four-digit numbers": (27, lambda: row(6, 1000, 9999)),
         "four six-digit numbers": (19, lambda: row(4, 100000, 999999)),
         "one random 16-digit number": (10, lambda: f"{rng.randrange(10**16):016d}"),
@@ -493,9 +501,6 @@ def test_card_rule_false_alarm_rates() -> None:
     for name, (stated, make) in shapes.items():
         rate = 100 * sum(crew.has_card_number(make()) for _ in range(rows)) / rows
         assert abs(rate - stated) <= 3, (name, rate)
-    for certain in (
-        "0.00 0.00 0.00 0.00 0.00",
-        "1024 2048 4096 8192 16384",
-        "v1.2.3 10.0.19045.3803",
-    ):
-        assert crew.has_card_number(certain), certain
+    assert crew.has_card_number("1024 2048 4096 8192 16384")  # a certain hit, not chance
+    for spared in ("0.00 0.00 0.00 0.00 0.00", "v1.2.3 10.0.19045.3803"):
+        assert not crew.has_card_number(spared), spared
