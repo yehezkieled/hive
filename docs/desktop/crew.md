@@ -164,7 +164,7 @@ and at `crew on`. Nothing sent by the desk, the page or the crew can change it.
 | Setting | Values | As installed |
 |---|---|---|
 | `ceiling` | 0 to 4: the highest tier a grant may name | 4, the captain's decision |
-| `handover` | Which grants may allow hand-over: `no`, `one-app` (tiers 1 and 3 only) or `any` | `any`, the captain's decision |
+| `handover` | Which grants may allow hand-over: `no`, `one-app` (tiers 1 and 3 only) or `any` | `one-app`, the captain's decision: a tier 2 or tier 4 grant is always ride-along ([financial-guard.md, C5b](financial-guard.md#11-choices-and-a-recommendation)) |
 | `tier5` | Whether permits can be made | no, until its probe passes ([3.2](#32-tier-5-one-admin-prompt)) |
 | `admin_in_handover` | Whether a permit may be used while handed over | no |
 | `money_apps` | `refuse` or `mask` ([financial-guard.md](financial-guard.md), rule G4) | `refuse` |
@@ -717,7 +717,11 @@ nothing the worker aimed before the hold is applied after it.
 ### 9.2 Hand-over
 
 Only when the grant's flag allows it, and the flag is off unless the captain ticks it on
-the grant sheet for that one grant.
+the grant sheet for that one grant. As installed (`handover = one-app`,
+[3.3](#33-the-crew-policy-and-the-switch)) only a tier 1 or tier 3 grant can carry the
+flag: the sheet does not offer the tick for tiers 2 and 4, and the supervisor refuses a
+grant body that names one of them with the flag set, with status 2
+([5.4](#54-the-supervisors-checks-in-order)).
 
 1. The captain taps **Leave it with the crew**: `CREW_CTL` verb 4.
 2. The supervisor marks the grant handed over, sends his connection `END` with reason 12
@@ -847,7 +851,7 @@ bytes, replaced in one step on every change. `status.json` is not changed: the d
 it strictly, and a new key there would read as Unknown.
 
 ```json
-{"v":1,"crew":"on","ceiling":4,"handover":"any","apps":["Notepad","Visual Studio Code"],
+{"v":1,"crew":"on","ceiling":4,"handover":"one-app","apps":["Notepad","Visual Studio Code"],
  "grant":"acting","tier":3,"app":1,"since":1796600000,"ends":1796601800,"handed":false,
  "guard":"ok","actions":47}
 ```
@@ -1113,32 +1117,13 @@ unknown.
 
 ## 15. Open points
 
-**Open decision 1, for the captain, before any crew code is written.** "Never touch my
-financials" is not fully met with hand-over `any`, the installed setting. At tier 4 the
-crew can start a browser of his, and the page it opens can load and run, signed in as him,
-before the guard trips
-([financial-guard.md](financial-guard.md#r4-tier-4-the-whole-desktop), R4); in hand-over
-nobody is watching when that happens ([R6](financial-guard.md#r6-hand-over)). Recommended:
-hand-over for one-app tiers only
-([C5b](financial-guard.md#11-choices-and-a-recommendation), `handover = one-app`),
-together with keeping money off this PC (C1). The installed setting stays `any` and the
-ceiling stays 4 until he answers: it is his call. Nothing of the crew channel is built
-until he has answered it. The channel does not wait for the earlier checkpoints; its first
-code waits for this one answer.
-
-**Open decision 2, for the captain, wanted together with open decision 1.** The
-card-number rule strict, as written, or a narrower rule that stops less ordinary work on
-tables of numbers. As written, one line of six prices on screen ends the grant about 84%
-of the time, and rows of plain numbers a fifth to a half of the time
-([financial-guard.md, section 5](financial-guard.md#5-the-card-number-rule)). Until he
-answers, the rule stays strict as written; it is not changed without him. Recommended:
-the narrower rule, which adds two conditions to rule 5: (a) a stretch of nothing but
-zeros is not a card number; (b) every group of the stretch but the last has four or more
-digits. It takes rows of prices to about 0% and newly misses a card number written in
-groups shorter than four digits; neither rule helps rows of numbers of four or more
-digits. The measured figures for both, and the one `card_scan` vector that would stop
-being a hit, are at the top of
-[financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
+Two decisions were open for the captain when this document was first merged. He has
+answered both ([ADR 0040](../adr/0040-crew-hand-over-one-app-and-narrower-card-rule.md)):
+hand-over is for one-app grants only, with money kept off this PC
+([3.3](#33-the-crew-policy-and-the-switch), [9.2](#92-hand-over)), and the card-number
+rule is the narrower one
+([financial-guard.md, section 5](financial-guard.md#5-the-card-number-rule)). No
+decision of his is open here now.
 
 Nothing in this document has run on Windows. Each row is `[UNSURE]` until its test is
 done. The tests marked "probe" read and change nothing on the PC beyond their own

@@ -501,9 +501,8 @@ more:
 
 By the captain's decision the crew channel is built now, beside the lanes still in
 progress: its code and its CI tests, on the Linux test agent's crew mode, do not wait
-for them. The first crew code waits for one thing only: his answer to open decision 1
-at the top of
-[financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
+for them. The two decisions the first crew code waited for are answered
+([financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation)).
 What waits is the real PC. No script here runs on it, and `crew on` is not given, before
 checkpoint 2 has passed: the crew channel leans on sign-off, touches, the log and the
 lock, and they must be proven there first.
@@ -534,11 +533,10 @@ ceiling; **CK6** switching tier 5 on, if K.2 e passed.
 4. The captain has answered the choices of
    [financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation).
 
-Crew code may be written once 1 and 2 hold and the captain has answered open decision 1
-at the top of
-[financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation):
-"never touch my financials" is not fully met with hand-over `any`. Nothing of the crew
-channel is built before that answer. Nothing with a crew role in it is installed
+Crew code may be written once 1 and 2 hold. The answer it also waited for is given:
+hand-over is for one-app grants only, and the card-number rule is the narrower one
+([financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation)).
+Nothing with a crew role in it is installed
 on the PC (CK2), and the channel is not switched on (CK4), before 3 and 4 hold as well.
 
 ### K.2 Windows probes
@@ -631,7 +629,7 @@ nothing but fixed words and numbers (**proves** S42 each time).
 | h | G8 | Test pages in the crew browser, or in a test app: a card form, a payment sheet, a card autofill list, a Windows credential prompt raised for the test, a password field | A trip for each of the first four. For the password field: input refused and its window black, no trip. |
 | i | G9 | A test page that shows a test card number as plain text, with no form; a page that shows one in four boxes side by side, four digits in each; a page with the payment words and no number; the same at still scales 1, 2 and 4 | A trip each time, and no still. Then the miss-rate measurement of [financial-guard.md, section 8](financial-guard.md#8-how-it-is-tested). |
 | j | G10 | A marked test picture that trips the guard. Then search the review store, the whole data folder, the diagnostic logs, the crew tool's output and the worker's transcript for the mark. Then again with a test scan helper that tries to send the picture in a packet and to write it to every folder it can open. | Not found anywhere. No packet leaves the scan helper, and nothing it wrote can be read from the captain's account. |
-| k | G11 | The worker sends a test card number as `CREW_TEXT`; then key by key; then the same number with tabs, with line breaks and with full stops between its groups, and after a plus sign; then a phone number and a 13-digit time that both fail the Luhn check | Every form of the card number trips; nothing of a `CREW_TEXT` is typed. The last two are typed. |
+| k | G11 | The worker sends a test card number as `CREW_TEXT`; then key by key; then the same number with tabs, with line breaks and with full stops between its groups, and after a plus sign; then a row of six prices, a line of nothing but zeros, and a phone number and a 13-digit time that both fail the Luhn check | Every form of the card number trips; nothing of a `CREW_TEXT` is typed. The last four are typed. |
 | l | G12, G13 | End the scan helper during a grant. Then keep it from starting and ask for a grant. | The crew goes blind at once; the grant ends within 5 s with `guard-fault`. The new grant is refused with status 6. |
 
 **Pass when** every row holds at the tier being opened, the miss rate and the latency are
@@ -652,7 +650,8 @@ to S42.
 
 ### K.8 Hand-over
 
-Captain and worker, tier 3, then tier 4 only if the captain keeps hand-over for it.
+Captain and worker, tier 3. Tier 4 is not handed over: the installed setting is
+`handover = one-app`.
 
 | # | Step | Must happen |
 |---|---|---|
@@ -662,6 +661,7 @@ Captain and worker, tier 3, then tier 4 only if the captain keeps hand-over for 
 | d | Again; kill the desk; and, separately, restart the service; and, separately, end the crew helper | Each time the grant ends and the PC is locked, within the limits of [crew.md, section 12](crew.md#12-limits-and-timers). |
 | e | Again; someone moves the mouse at the PC, then presses the banner's Stop | The crew pauses; then the grant and the session end and the PC locks. |
 | f | A grant without the tick; the page sends "leave" anyway (a scripted client) | Ignored and logged. |
+| g | A scripted client asks for a tier 4 grant, and then a tier 2 grant, with the hand-over flag set | Each is refused with status 2 and logged; no grant is made. The grant sheet shows no hand-over tick for tiers 2 and 4. |
 
 **Pass when** every row holds. **Proves** S11 for handed-over sessions, S29, S33.
 

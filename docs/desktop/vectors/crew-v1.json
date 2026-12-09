@@ -573,8 +573,18 @@
       "card": true
     },
     {
-      "name": "after a plus sign, as a phone number is written",
-      "text": "+62 812-3456-7899",
+      "name": "a plus sign in front does not excuse it",
+      "text": "+4242 4242 4242 4242",
+      "card": true
+    },
+    {
+      "name": "a short group before the number is left out of it",
+      "text": "12 4242 4242 4242 4242",
+      "card": true
+    },
+    {
+      "name": "a short last group, as a 13-digit number is written",
+      "text": "4222 2222 2222 2",
       "card": true
     },
     {
@@ -615,6 +625,36 @@
     {
       "name": "sixteen digits that fail the Luhn check",
       "text": "4242 4242 4242 4241",
+      "card": false
+    },
+    {
+      "name": "nothing but zeros",
+      "text": "0000 0000 0000 0000",
+      "card": false
+    },
+    {
+      "name": "a row of prices that are all zero",
+      "text": "0.00 0.00 0.00 0.00 0.00",
+      "card": false
+    },
+    {
+      "name": "groups of two and three digits, as a phone number",
+      "text": "+62 812-3456-7899",
+      "card": false
+    },
+    {
+      "name": "a card number in pairs of digits",
+      "text": "42 42 42 42 42 42 42 42",
+      "card": false
+    },
+    {
+      "name": "a card number digit by digit",
+      "text": "4 2 4 2 4 2 4 2 4 2 4 2 4 2 4 2",
+      "card": false
+    },
+    {
+      "name": "a version beside a build number",
+      "text": "v1.2.3 10.0.19045.3803",
       "card": false
     },
     {

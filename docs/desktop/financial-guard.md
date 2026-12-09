@@ -369,51 +369,69 @@ has vectors (`card_scan` in [`vectors/crew-v1.json`](vectors/crew-v1.json)).
    other character, two hyphens in a row, and a hyphen next to white space or a full
    stop.
 5. The text holds a card number when some stretch of whole, neighbouring groups of one
-   run has **13 to 19 digits** in all and passes the **Luhn check**.
+   run meets all four of these:
+   - it has **13 to 19 digits** in all;
+   - it passes the **Luhn check**;
+   - **not every digit of it is zero**;
+   - **every group of it but the last has four or more digits**. The last group may be
+     of any length, and a stretch of one group meets this by itself.
 
 Whole groups, so that an expiry or a security code after the number does not hide it:
-`4242 4242 4242 4242 12/29` is a hit.
+`4242 4242 4242 4242 12/29` is a hit. A short group in front is left out of the stretch
+in the same way: `12 4242 4242 4242 4242` is a hit.
 
-Nothing excuses a stretch that fits rule 5. There is no test of the first digit, so a
-card network that begins its numbers with any digit is covered. There is no exemption
-for phone numbers: an earlier draft skipped a run that followed a plus sign, and once a
-card-length stretch after a plus sign had to be caught as well, nothing useful was left
-of it, so it is removed. `+62 812-3456-7899` is a hit.
+The last two conditions are the **narrower rule**, the captain's answer of 2026-12-09
+([ADR 0040](../adr/0040-crew-hand-over-one-app-and-narrower-card-rule.md)). Card numbers
+are written unbroken or in groups of four or more digits with a shorter group at most at
+the end (`4242 4242 4242 4242`, `3782 822463 10005`, `6205 5000 0000 0000 004`,
+`4222 2222 2222 2`), so the conditions cost none of those forms. They spare a row of
+prices and a row of small numbers, which the rule without them stopped most of the time.
 
-The rule errs towards yes, and false alarms are part of it. They are common on ordinary
-numbers. One in ten random numbers of the right length passes the Luhn check, so a long
-order number, a tracking number, a 13-digit phone number or a time in milliseconds trips
-about one time in ten. Because white space and full stops join groups, a line of numbers
-(a table row, a row of prices) is one run with many stretches of whole groups in it, and
-any one of them that fits rule 5 is a hit; for pictures, G9 joins everything on one line
-of the screen first.
+Nothing else excuses a stretch that fits rule 5. There is no test of the first digit, so
+a card network that begins its numbers with any digit is covered. There is no exemption
+for a plus sign in front: `+4242 4242 4242 4242` is a hit.
+
+The rule still errs towards yes, and false alarms are part of it. One in ten random
+numbers of the right length passes the Luhn check, so a long order number, a tracking
+number or a time in milliseconds trips about one time in ten. Because white space and
+full stops join groups, a line of numbers of four or more digits each (a row of years,
+of sizes, of amounts without a decimal point) is one run with several stretches in it,
+and any one of them that fits rule 5 is a hit; for pictures, G9 joins everything on one
+line of the screen first.
 
 **How often it trips on ordinary numbers.** Measured with the reference function over
 20,000 random rows of each shape, numbers parted by one space. The test
 `test_card_rule_false_alarm_rates` in `tests/desktop_protocol/test_crew_vectors.py` fails
 if the rule's measured rates move more than 3 points from these figures. It does not
-read this document, so a figure edited here is not caught by it.
+read this document, so a figure edited here is not caught by it. The middle column is
+the rule as first written, without the last two conditions, measured the same way on the
+same shapes before the captain's answer.
 
-| One line holding | Trips |
-|---|---|
-| Six prices, such as `12.50 340.99` | about 84% |
-| Eight numbers of up to five digits | about 54% |
-| Six numbers of up to four digits | about 33% |
-| Six four-digit numbers (years, sizes) | about 27% |
-| Four six-digit numbers | about 19% |
-| One random 16-digit number | about 10% |
-| A date and a time, such as `2026-12-09 14:03:22` | 0% |
+| One line holding | Without the two conditions | The rule |
+|---|---|---|
+| Six prices, such as `12.50 340.99` | about 84% | about 0% |
+| Ten two-digit numbers, or five three-digit numbers | not measured | 0% |
+| Eight numbers of up to five digits | about 54% | about 54% |
+| Six numbers of up to four digits | about 33% | about 21% |
+| Six four-digit numbers (years, sizes) | about 27% | about 27% |
+| Four six-digit numbers | about 19% | about 19% |
+| One random 16-digit number | about 10% | about 10% |
+| A date and a time, such as `2026-12-09 14:03:22` | 0% | 0% |
 
-Some lines are certain hits, not chance: `0.00 0.00 0.00 0.00 0.00` (a stretch of nothing
-but zeros passes the Luhn check), `1024 2048 4096 8192 16384` and
-`v1.2.3 10.0.19045.3803`.
+No longer hits: `0.00 0.00 0.00 0.00 0.00` (nothing but zeros) and
+`v1.2.3 10.0.19045.3803` (short groups before the last). Still a certain hit, not
+chance: `1024 2048 4096 8192 16384`.
 
-What this means: a grant on a spreadsheet, or any still with a table, a file listing with
-sizes or a log on screen, will usually end at the first still (G9, reason 7), and in
-hand-over the PC then locks. The same holds for G11 when the crew types numbers key by
-key with Tab or a space between them. Nothing leaks; the cost is stopped work and a new
-grant. A miss does not come back. Whether the rule stays this strict is the captain's
-[open decision 2](#11-choices-and-a-recommendation).
+**What it still blocks, beyond card numbers.** Any line with four or more numbers of
+four or more digits side by side: about a fifth to a half of such lines end the grant.
+So a still of a spreadsheet of years or whole amounts, a file listing with sizes in
+bytes, or a log with long counters will still often end the grant at the first still
+(G9, reason 7); under the installed hand-over setting that is a ride-along grant at
+tier 2 or 4, and a one-app grant that is handed over then locks the PC. The same holds
+for G11 when the crew types such numbers key by key with Tab or a space between them.
+Nothing leaks; the cost is stopped work and a new grant. A miss does not come back. This
+part cannot be narrowed away without letting through a card number drawn in four boxes,
+which is what joining groups across white space is for.
 
 **What the rule still misses.** Stated plainly, and repeated in R2:
 
@@ -422,6 +440,11 @@ grant. A miss does not come back. Whether the rule stays this strict is the capt
 - **Other marks between the groups.** A slash, a comma, an underscore, a colon, a
   letter, two hyphens in a row, or a hyphen with a space beside it ends the run:
   `4242/4242/4242/4242` and `4242 - 4242 - 4242 - 4242` are no hits.
+- **Groups shorter than four digits.** By the narrower rule, a card number written in
+  pairs of digits, digit by digit with spaces, or in any grouping with a group of one to
+  three digits before its last group is not found: `42 42 42 42 42 42 42 42` and
+  `+62 812-3456-7899` (thirteen digits that pass the Luhn check, grouped as a phone
+  number) are no hits. This is the miss the captain accepted with the narrower rule.
 - **Other digits.** Digits of other scripts, and numbers written out as words.
 - **A wrong or missing digit.** A number the scan helper misreads by one digit fails
   the Luhn check, or is too short, and is no hit.
@@ -570,7 +593,8 @@ Only C1 and C4 reduce R1.
 - **The card-number rule.** Even when every digit is read right, the rule of
   [section 5](#5-the-card-number-rule) does not find: a card number with other digits
   glued to it; one whose groups are parted by anything but white space, full stops or a
-  single hyphen (a slash, a comma, a hyphen with spaces round it); one in digits of
+  single hyphen (a slash, a comma, a hyphen with spaces round it); one written in groups
+  shorter than four digits, such as pairs or digit by digit; one in digits of
   another script or in words; one that the scan helper reports in two parts that are not
   on the same line, or that is set from top to bottom. One digit read wrong makes the
   Luhn check fail, and the number is not found.
@@ -632,11 +656,15 @@ In hand-over the PC is unlocked for up to the grant's minutes with nobody watchi
   channel or around it (R1). Without hand-over the PC would be locked.
 - A person in the room has his unlocked PC for that time
   ([threat-model.md, 9.2](threat-model.md#92-attackers)).
-- Tier 4 with hand-over is the widest the channel gets: R4 with nobody there.
+- Tier 4 with hand-over would be the widest the channel gets: R4 with nobody there. By
+  the captain's answer it is not available: `handover = one-app` is the installed
+  setting, so only a tier 1 or tier 3 grant can be handed over, and a whole-desktop
+  grant always has him watching (C5b).
 
-Bounded by: the flag is off unless he ticks it for that grant; the caps are 60 and 30
-minutes and compiled in; a trip in hand-over locks the PC; permits are void in
-hand-over.
+Bounded by: hand-over exists for one-app grants only; the flag is off unless he ticks it
+for that grant; the cap is 60 minutes and compiled in; a trip in hand-over locks the PC;
+permits are void in hand-over. Setting `handover` to `any` at the PC brings back the
+first point above and is against his answer.
 
 ### R7. Tier 5: once "Yes" is pressed
 
@@ -659,22 +687,21 @@ the guard until it is added at the PC. The baseline goes stale without updates.
 
 ### R9. False alarms, and stopping on purpose
 
-The rules err towards yes, and the card-number rule trips on ordinary numbers often.
+The rules err towards yes. With the narrower card-number rule a row of prices or of
+small numbers no longer trips, but a line of numbers of four or more digits still does.
 Measured with the reference function over 20,000 random rows of each shape
-([section 5](#5-the-card-number-rule) has the table): one line holding six prices such
-as `12.50 340.99` trips about 84% of the time; eight numbers of up to five digits about
-54%; six numbers of up to four digits about 33%; six four-digit numbers (years, sizes)
-about 27%; four six-digit numbers about 19%; one random 16-digit number, such as a
-tracking number, about 10%; a date and a time such as `2026-12-09 14:03:22` 0%. Certain
-hits, not chance: `0.00 0.00 0.00 0.00 0.00`, `1024 2048 4096 8192 16384` and
-`v1.2.3 10.0.19045.3803`.
+([section 5](#5-the-card-number-rule) has the table): one line holding six four-digit
+numbers (years, sizes) trips about 27% of the time; eight numbers of up to five digits
+about 54%; six numbers of up to four digits about 21%; four six-digit numbers about 19%;
+one random 16-digit number, such as a tracking number, about 10%; six prices such as
+`12.50 340.99` about 0%; a date and a time 0%. A certain hit, not chance:
+`1024 2048 4096 8192 16384`.
 
-So a grant on a spreadsheet, or any still with a table, a file listing with sizes or a
-log on screen, will usually end at the first still (G9, reason 7), and in hand-over the
-PC then locks. The same holds for G11 when the crew types numbers key by key with Tab or
-a space between them. A page that mentions checkout can stop work as well. Nothing
-leaks; the cost is stopped work. A narrower rule is the captain's
-[open decision 2](#11-choices-and-a-recommendation).
+So a still of a spreadsheet of years or whole amounts, a file listing with sizes or a
+log with long counters will still often end the grant (G9, reason 7), and a handed-over
+one-app grant then locks the PC. The same holds for G11 when the crew types such numbers
+key by key with Tab or a space between them. A page that mentions checkout can stop work
+as well. Nothing leaks; the cost is stopped work.
 
 Anything running as him can also make the guard trip on purpose by opening a browser.
 Both only stop the crew.
@@ -728,63 +755,42 @@ every untrusted helper's records are. The rest is for the security lane's review
 | Tier 2, look at the desktop | R1. A money surface from an unlisted program or an unseen window (R2); everything that is not money (R11). |
 | Tier 4, work on the desktop | All of the above, and R3 and R4: his browser can be started before the trip stops the crew. |
 | Tier 5 | R7: no rule holds past the "Yes". |
-| Hand-over, at any tier | The same misses with nobody watching, and the PC unlocked (R6). |
+| Hand-over, tiers 1 and 3 only as installed | The one-app misses with nobody watching, and the PC unlocked (R6). |
 
 ## 11. Choices, and a recommendation
 
-**Open decision 1, for the captain, before any crew code is written.** "Never touch my
-financials" is not fully met with hand-over `any`, the installed setting. At tier 4 the
-crew can start a browser of his, and the page it opens can load and run, signed in as
-him, before the guard trips (R4); in hand-over nobody is watching when that happens
-(R6). Recommended: hand-over for one-app tiers only (C5b, `handover = one-app`), together
-with keeping money off this PC (C1). The installed setting stays `any` and the ceiling
-stays 4 until he answers: it is his call. Nothing of the crew channel is built until he
-has answered it. The channel does not wait for the earlier checkpoints; its first code
-waits for this one answer.
+**The captain's answers, 2026-12-09**
+([ADR 0040](../adr/0040-crew-hand-over-one-app-and-narrower-card-rule.md)). Two
+decisions were open when this document was first merged. Both are answered, and nothing
+here waits for him now.
 
-**Open decision 2, for the captain, wanted together with open decision 1.** The
-card-number rule strict, as written, or a narrower rule that stops less ordinary work on
-tables of numbers. As written it ends a grant on most rows of prices and on many rows of
-plain numbers ([section 5](#5-the-card-number-rule), R9). Until he answers, the rule
-stays strict as written; it is not changed without him.
-
-Recommended: the narrower rule, which adds two conditions to rule 5: (a) a stretch of
-nothing but zeros is not a card number; (b) every group of the stretch but the last has
-four or more digits. It is a proposal and is not in the reference or the vectors.
-Measured the same way with that variant:
-
-| One line holding | Strict, as written | Narrower |
-|---|---|---|
-| Six prices | about 84% | about 0% |
-| Eight numbers of up to five digits | about 54% | about 53% |
-| Six numbers of up to four digits | about 33% | about 21% |
-| Six four-digit numbers | about 27% | about 27% |
-| Four six-digit numbers | about 19% | about 19% |
-
-`0.00 0.00 0.00 0.00 0.00` and `v1.2.3 10.0.19045.3803` stop tripping;
-`1024 2048 4096 8192 16384` still trips. Every hit among the `card_scan` vectors stays a
-hit but one: `+62 812-3456-7899`, the stretch written as a phone number, whose first
-groups have two and three digits. That is what the narrower rule newly misses: a card
-number written in groups shorter than four digits, such as pairs of digits, or digit by
-digit with spaces. Neither rule helps rows of numbers of four or more digits, which trip
-about a fifth to a half of the time under both. That is the price of joining groups
-across white space, which is what catches a card number drawn in boxes.
+1. **Hand-over is for one-app grants only (C5b), and money is kept off this PC (C1).**
+   "Never touch my financials" was not fully met with hand-over at any tier: at tier 4
+   the crew can start a browser of his, and the page it opens can load and run, signed
+   in as him, before the guard trips (R4), and in hand-over nobody would be watching
+   (R6). So `handover = one-app` is the installed setting, and a tier 2 or tier 4 grant
+   is always ride-along. C1 is his to keep and nothing on the PC can enforce it; the K.6
+   scripts and CK4 are run with it in place. R4 itself remains for a watched tier 4
+   grant, bounded by C3a.
+2. **The narrower card-number rule.** It is rule 5 of
+   [section 5](#5-the-card-number-rule), which has what it spares, what it still blocks
+   and what it newly misses.
 
 | # | Choice | Reduces | Costs |
 |---|---|---|---|
-| C1 | **Keep money off this PC.** Remove saved cards from every browser and store on it; stay signed out of bank and payment sites there, or bank on the phone only; keep the password manager locked while a grant is live. | R1, R2, R4, R5: what is not on the PC cannot be reached by any road | His convenience on this PC |
+| C1 | **Keep money off this PC. Chosen.** Remove saved cards from every browser and store on it; stay signed out of bank and payment sites there, or bank on the phone only; keep the password manager locked while a grant is live. | R1, R2, R4, R5: what is not on the PC cannot be reached by any road | His convenience on this PC |
 | C2a | **No crew browser on Windows.** The crew uses its own browser in WSL. Installed setting. | R2, R4, R5 | The crew cannot test a page in a Windows browser |
 | C2b | A dedicated crew browser: a product he does not use himself, in allowlist mode | Less than C2a | Two probes must pass first; an allowlist to keep |
 | C2c | His own browser product with a separate profile for the crew | Little: his profile is one click away in the same program, and a machine policy strict enough for the crew would bind his profile too | Not recommended |
 | C3a | **Refuse whole-desktop tiers while a money app, his browser included, is open.** Installed setting. In effect the cap drops to tier 3 whenever his browser is open. | R2, R3, R4 | He closes his browser before a tier 2 or 4 grant |
 | C3b | Mask instead: grant anyway, blank the money windows | Less; leans on timing | Not recommended |
 | C4 | **A separate Windows account for the crew**, with its own desktop session and none of his files, profiles or saved secrets, and a matching separate user in WSL | R1, the only choice that does, and most of R4 and R6 | Large. `[UNSURE]` how a second signed-in session can run beside his on this edition of Windows. It changes how the whole fleet runs, not only this channel. A later decision with its own design. |
-| C5a | Hand-over allowed at any tier, off unless ticked for the grant. Installed setting: his decision. | - | R6 as stated |
-| C5b | **Hand-over for one-app tiers only** (`handover = one-app`); tier 4 is always ride-along | The worst of R6 | A tier 4 task needs him watching |
+| C5a | Hand-over allowed at any tier, off unless ticked for the grant | - | R6 with tier 4 in it. Not chosen. |
+| C5b | **Hand-over for one-app tiers only** (`handover = one-app`); tier 4 is always ride-along. Chosen; installed setting. | The worst of R6 | A tier 4 task needs him watching |
 | C6 | **Tier 5 stays switched off until its probe passes**, with a fixed admin list of single-purpose programs, void in hand-over. Installed setting. | R7 | Tier 5 is not usable on day one |
 | C7 | **Raise the ceiling at the PC stage by stage**: 1, then 3, then 4, each after its checkpoint and the K.6 scripts have passed on the real PC | Every risk, by not running a tier before its guard is proven | Nothing: the stages already run in this order |
 
-**Recommended now: C1, C2a, C3a, C5b, C6 and C7.** Together: his money is not on the PC
+**In force: C1, C2a, C3a, C5b, C6 and C7.** Together: his money is not on the PC
 to be reached; the crew has no browser of his; the whole desktop is granted only with
 his browser closed; tier 4 always has him watching; tier 5 waits for proof; and no tier
 is switched on before its scripts pass.
@@ -795,8 +801,8 @@ largest risk here. It is too large to slip into this build.
 Whatever is chosen: his own signed-in browser is never available to the crew, at any
 tier, through this channel.
 
-C5b and C1 need his answer. Everything else in the recommendation is already how this
-document is written.
+C5b and C1 are his answer of 2026-12-09. Everything else in that list was already how
+this document is written.
 
 ## 12. Sources checked
 

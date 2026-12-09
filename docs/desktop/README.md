@@ -75,7 +75,7 @@ Given with his go-ahead on the build plan, 7 Dec 2026.
 | - | A standing go for unraised prototype runs in his session | protocol.md 13; checkpoints.md, rule 1 |
 | - | Probes C1 and C2 approved | checkpoints.md 0.2, 0.3 |
 | - | "It must be able to make changes on the desktop": full control, not view only | protocol.md 8.3, 8.4, 10.6 |
-| - | The crew channel, in his words: "just go all in BUT never touch my financials like credit cards and debit". So: the channel is built, and built now; up to tier 4; tier 5 only by a permit at the PC; hand-over available, ride-along the default for each grant; review pictures and typed text kept 7 days on the PC; and it never touches his financials. The first crew code waits for his answer to open decision 1, at the top of [financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation). | crew.md 3, 9.2, 11.2; financial-guard.md; checkpoints.md, checkpoint K; ADR 0039 |
+| - | The crew channel, in his words: "just go all in BUT never touch my financials like credit cards and debit". So: the channel is built, and built now; up to tier 4; tier 5 only by a permit at the PC; hand-over available, ride-along the default for each grant; review pictures and typed text kept 7 days on the PC; and it never touches his financials. His two later answers, 2026-12-09: hand-over is for one-app grants only, with money kept off this PC, and the card-number rule is the narrower one ([financial-guard.md, section 11](financial-guard.md#11-choices-and-a-recommendation)). | crew.md 3, 9.2, 11.2; financial-guard.md; checkpoints.md, checkpoint K; ADR 0039, ADR 0040 |
 
 ## Where this differs from the build plan
 
