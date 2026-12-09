@@ -36,8 +36,10 @@ async function advance(ms) {
 }
 
 // ---- the page ---------------------------------------------------------------------------------
+const made = [], drawn = [];
 class El {
   constructor(tag, attrs = {}) {
+    made.push(this);
     this.tagName = tag.toUpperCase();
     this.attrs = attrs;
     this.textContent = '';
@@ -62,7 +64,7 @@ class El {
   focus() {}
   setPointerCapture() {}
   getBoundingClientRect() { return { left: 0, top: 0, width: 1920, height: 1440 }; }
-  getContext() { return { clearRect() {}, drawImage() {}, putImageData() {} }; }
+  getContext() { return { clearRect() {}, drawImage() {}, putImageData() {}, fillText(t) { drawn.push(String(t)); }, strokeText(t) { drawn.push(String(t)); } }; }
 }
 globalThis.ImageData = class {};
 const els = {
@@ -236,35 +238,48 @@ const page = () => ({
     process.stdout.write(JSON.stringify(out));
     process.exit(0);
   }
-  if (scenario === 'local-echo') {
+  if (scenario === 'a-tap-shows-at-once-and-nothing-typed-shows') {
     // The PC's cursor shape and its use, then a tap with touch as a mouse, then keys.
     for (const [counter, name] of [[1, 'CURSOR_SHAPE'], [2, 'CURSOR_USE']]) {
       first.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), counter, frame(name))).buffer });
       await settle();
     }
-    const tapEl = byId('dsk-tap'), echoEl = byId('dsk-echo'), cur = byId('dsk-cursor');
-    const look = () => ({ cursor: cur.hidden ? null : cur.style.transform, ring: tapEl.hidden ? null : [tapEl.style.left, tapEl.style.top], echo: echoEl.hidden ? null : echoEl.textContent });
+    const tapEl = byId('dsk-tap'), cur = byId('dsk-cursor');
+    const look = () => ({ cursor: cur.hidden ? null : cur.style.transform, ring: tapEl.hidden ? null : [tapEl.style.left, tapEl.style.top] });
     finger('pointerdown', 1, 500, 400);
     finger('pointerup', 1, 500, 400);
     await settle();
     out.tapped = look();
     await advance(500);
     out.later = look();
-    const key = (code, k, more = {}) => doc.fire('keydown', { code, key: k, ...more });
-    key('KeyH', 'h'); key('KeyI', 'i'); key('Backspace', 'Backspace'); key('KeyO', 'o');
-    key('KeyC', 'c', { ctrlKey: true });
-    byId('dsk-type').fire('beforeinput', { inputType: 'insertText', data: 'yo' });
-    await settle();
-    out.typed = look().echo;
-    await advance(1600);
-    out.caughtUp = look().echo;
+    // Typed with a keyboard and with the on-screen keyboard, on the desktop then the lock screen.
+    const secrets = ['zqx', 'jXqZzQ', 'xjq', 'QzJxqZ'];
+    const texts = () => made.flatMap((el) => [el.textContent, el.value, ...Object.values(el.attrs)]).concat(drawn).filter((t) => t != null).map(String);
+    const shown = new Set(texts());
+    const painted = () => {
+      const fresh = texts().filter((t) => !shown.has(t));
+      return secrets.filter((s) => Array.from(s).some((ch) => fresh.some((t) => t.includes(ch))));
+    };
+    const type = async (keys, text) => {
+      for (const ch of keys) {
+        const code = 'Key' + ch.toUpperCase();
+        doc.fire('keydown', { code, key: ch });
+        doc.fire('keyup', { code, key: ch });
+      }
+      byId('dsk-type').fire('beforeinput', { inputType: 'insertText', data: text });
+      await settle();
+    };
+    const before = first.ch.ctl.sent.length;
+    await type(secrets[0], secrets[1]);
+    out.paintedOnDesktop = painted();
+    await advance(200);
     await screen(first, 3, 7, 1);
-    byId('dsk-type').fire('beforeinput', { inputType: 'insertText', data: 'pw' });
-    await settle();
-    out.locked = look().echo;
-    key('Enter', 'Enter');
-    await settle();
-    out.entered = look().echo;
+    await type(secrets[2], secrets[3]);
+    out.paintedOnLock = painted();
+    await advance(2000);
+    out.paintedLater = painted();
+    out.typedFrames = first.ch.ctl.sent.length - before;
+    out.echoElement = 'dsk-echo' in els;
     process.stdout.write(JSON.stringify(out));
     process.exit(0);
   }

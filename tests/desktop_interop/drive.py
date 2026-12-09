@@ -52,10 +52,8 @@ PIXELS = """(() => { const v = document.getElementById('dsk-video');
   let n = 0; for (let i = 0; i < s.length; i += 4) n += s[i] > 128 ? 1 : 0;
   return {block: [p[0], p[1], p[2]], strip: n}; })()"""
 
-# What the page shows of the typed keys, and the tap ring, before the picture catches up.
-ECHO = """(() => { const e = document.getElementById('dsk-echo');
-  return e.hidden ? null : e.textContent; })()"""
-# Where the ring's centre is and where the cursor's corner is, both on the page.
+# The tap ring, before the picture catches up: where the ring's centre is and where the
+# cursor's corner is, both on the page.
 RING = """(() => { const e = document.getElementById('dsk-tap'); if (e.hidden) return null;
   const r = e.getBoundingClientRect();
   const c = document.getElementById('dsk-cursor').getBoundingClientRect();
@@ -252,8 +250,6 @@ async def main() -> int:
         for key in (("h", "KeyH", 72, "h"), ("i", "KeyI", 73, "i")):
             await c.key(*key)
             await asyncio.sleep(0.1)
-        echo = await c.js(ECHO)
-        await c.shot("03-typed")
         await c.key("Enter", "Enter", 13, "\r")
         await asyncio.sleep(1.5)
         after = await c.js(PIXELS % (fx, fy))
@@ -270,7 +266,6 @@ async def main() -> int:
             before=before["strip"],
             after=after["strip"],
         )
-        step("typed keys show on the page at once", echo == "hi", echo=echo)
 
         # A tap with a finger (touch as a mouse) rings where it landed and puts the cursor
         # there, before the picture shows it.

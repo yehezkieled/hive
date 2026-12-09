@@ -204,16 +204,17 @@ The **link test** button measures for 30 s and sends the result to the agent's l
 The agent writes the client's figures next to its own (path, rung reached, bitrate
 sent), so the first evening in Indonesia leaves numbers to tune from.
 
-**Hiding the round trip.** Over a 200 ms round trip the picture shows a tap or a key a
-quarter of a second late or more, so the client shows them at once from what it sent,
-and reads nothing of it back from the PC:
+**Hiding the round trip.** Over a 200 ms round trip the picture shows a tap a quarter of
+a second late or more, so the client shows it at once from what it sent, and reads
+nothing of it back from the PC:
 
 - the pointer shape where a tap, a hold or a drag put the PC's cursor
   ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client));
-- a ring where a finger tapped;
-- the typed characters at the foot of the picture, for 1.5 s after the last one, as dots
-  while `SCREEN.desktop` is 1 or 2 (the lock screen or an admin prompt). Backspace takes
-  one back, Enter and Escape clear them, and shortcuts show nothing.
+- a ring where a finger tapped.
+
+The client shows nothing of what is typed. It cannot know which field has the PC's
+focus, so it would show in clear a password the PC hides, such as one typed for `sudo`.
+The picture is the only place typed characters appear.
 
 ## 7. The simulator and the bars
 
