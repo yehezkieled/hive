@@ -87,7 +87,7 @@ impl SecurityDescriptor {
 
     /// Replaces the access list of the open file `file` with this descriptor's, protected
     /// so that it takes nothing from the folder. The handle must have been opened with
-    /// `WRITE_DAC`.
+    /// `WRITE_DAC` and `READ_CONTROL`: Windows reads the list it replaces.
     pub fn protect(&self, file: &impl AsRawHandle) -> io::Result<()> {
         let mut present = 0;
         let mut defaulted = 0;
