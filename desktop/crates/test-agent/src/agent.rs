@@ -993,6 +993,7 @@ impl TestAgent {
             view: self.settings.desktop,
             path: self.settings.path,
             max_decode_pixels: self.settings.max_decode_pixels,
+            padded: feedback.padding,
         };
         let Some(Conn {
             phase: Phase::Live(live),

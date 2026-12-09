@@ -195,6 +195,12 @@ impl Default for Tuning {
     }
 }
 
+/// A probe pads to at most this much over the current estimate: on the simulator's direct
+/// profile, padding straight to what the next rung needs (1.34 times the estimate) went
+/// over a 13 Mbit/s link, lost 230 packets in a second and froze the picture for about a
+/// second; padding that climbs with the estimate does not.
+const PROBE_OVER_ESTIMATE: f64 = 1.1;
+
 /// What one tick reads (ladder.md section 3).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Input {
@@ -212,6 +218,10 @@ pub struct Input {
     pub path: Path,
     /// The largest picture, in pixels, the client can decode; `None` for no limit.
     pub max_decode_pixels: Option<u32>,
+    /// The transport pads the picture now. It pads only while the picture moves
+    /// (ladder.md section 5, rule 1), so a probe starts and runs only while this holds: on
+    /// a still picture a probe sends nothing and would only be spent.
+    pub padded: bool,
 }
 
 /// What one tick decides (ladder.md section 1).
@@ -378,7 +388,9 @@ impl Ladder {
     /// more than what is sent, and the picture sends only the headroom's share of it, so
     /// without padding the estimate would stay where it first settled. While the next rung
     /// is out of reach and the link has not fallen or lost packets lately, padding sends
-    /// enough for the estimate to reach it. A fall or loss while probing means the link is
+    /// enough for the estimate to reach it, but never more than 10% over the estimate: it
+    /// climbs as the estimate does, so a probe never pushes far past what the link has
+    /// shown it carries. A fall or loss while probing means the link is
     /// full, and a probe that runs its length without reaching the rung means the link has
     /// no more: either way the probe stops and waits, longer each time.
     fn padding(
@@ -406,6 +418,11 @@ impl Ladder {
             self.probing = None;
             self.probe_after_ms = now + self.probe_wait_ms;
         }
+        // The picture went still: nothing is padded, so the probe tested nothing. It stops
+        // without counting as failed, and may start again once the picture moves.
+        if !input.padded {
+            self.probing = None;
+        }
         let next = self.rung.better().filter(|r| *r >= ceiling);
         // Probes that failed for one rung say nothing about another: after a step either
         // way, the wait starts again, and is no longer than its first length from now.
@@ -427,6 +444,7 @@ impl Ladder {
         // up, a fall or loss, or its length.
         let may_start = self.probing.is_some()
             || (held
+                && input.padded
                 && now >= self.probe_after_ms
                 && self.clean_ticks >= clean_needed
                 && wanted.is_some_and(|need| f64::from(estimate) < need));
@@ -437,7 +455,10 @@ impl Ladder {
         };
         match wanted.filter(|_| self.probing.is_some()) {
             Some(need) => (
-                ((need / t.estimate_growth * 1.1).floor() as u32).max(encoder_kbps),
+                ((need / t.estimate_growth * 1.1)
+                    .min(f64::from(estimate) * PROBE_OVER_ESTIMATE)
+                    .floor() as u32)
+                    .max(encoder_kbps),
                 need.ceil() as u32,
             ),
             None => (encoder_kbps, target_kbps),

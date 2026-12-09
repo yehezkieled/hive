@@ -1,7 +1,7 @@
 //! The session helper's picture on Windows: desktop duplication of the input desktop,
-//! NVENC or the software encoder, `VIDEO` to the net helper and `FEEDBACK` from it
-//! (protocol.md sections 9 and 10.4). What to do when is `crate::picture`'s; this only
-//! carries it out.
+//! NVENC or the software encoder, `VIDEO` and `RATES` to the net helper and `FEEDBACK`
+//! from it (protocol.md sections 9 and 10.4). What to do when is `crate::picture`'s; this
+//! only carries it out.
 //!
 //! Three threads:
 //!
@@ -113,6 +113,13 @@ impl Sinks {
                         && let Err(e) = (&self.video).write_all(&bytes)
                     {
                         broken = Some(format!("writing VIDEO: {e}"));
+                    }
+                }
+                Action::Rates(bytes) => {
+                    if broken.is_none()
+                        && let Err(e) = (&self.video).write_all(&bytes)
+                    {
+                        broken = Some(format!("writing RATES: {e}"));
                     }
                 }
                 Action::Report(epoch, report) => (self.report)(epoch, report),
@@ -394,6 +401,7 @@ fn read_feedback(mut pipe: File, commands: Sender<Command>) {
         loss_permille: 0,
         queued_ms: 0,
         keyframe: false,
+        padding: false,
     }
     .encode()
     .len()
@@ -417,6 +425,7 @@ fn read_feedback(mut pipe: File, commands: Sender<Command>) {
                             loss_permille: f.loss_permille,
                             queue_ms: f.queued_ms,
                             keyframe: f.keyframe,
+                            padding: f.padding,
                         };
                         if commands.send(Command::Feedback(feedback)).is_err() {
                             return;

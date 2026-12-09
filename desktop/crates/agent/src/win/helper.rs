@@ -329,14 +329,14 @@ pub struct ChildMedia {
 
 /// The supervisor's ends of a helper's media pipe, which the relay uses.
 pub struct Media {
-    /// The end that carries `VIDEO`.
+    /// The end that carries `VIDEO` and `RATES`.
     pub video: File,
     /// The end that carries `FEEDBACK`.
     pub feedback: File,
 }
 
-/// A media pipe for the session helper (it writes `VIDEO`, reads `FEEDBACK`) or the net
-/// helper (it reads `VIDEO`, writes `FEEDBACK`).
+/// A media pipe for the session helper (it writes `VIDEO` and `RATES`, reads `FEEDBACK`)
+/// or the net helper (it reads `VIDEO` and `RATES`, writes `FEEDBACK`).
 pub fn media_pipe(for_net: bool) -> io::Result<(ChildMedia, Media)> {
     let (child_video, video) = pipe(for_net)?;
     let (child_feedback, feedback) = pipe(!for_net)?;

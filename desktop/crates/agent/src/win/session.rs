@@ -79,8 +79,8 @@ enum In {
 }
 
 /// Runs the session helper until the supervisor ends it or goes away. `media` holds the
-/// inherited handles of its media pipe (protocol.md 10.4): `VIDEO` is written to the
-/// first, `FEEDBACK` read from the second.
+/// inherited handles of its media pipe (protocol.md 10.4): `VIDEO` and `RATES` are
+/// written to the first, `FEEDBACK` read from the second.
 pub fn run(media: Option<(u64, u64)>) -> i32 {
     // 10.2: a role refuses to run when started any other way than by its starter.
     if !running_as_system() {

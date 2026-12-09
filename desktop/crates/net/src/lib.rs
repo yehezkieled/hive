@@ -7,7 +7,8 @@
 //! with the supervisor as its prover, turns every data-channel message into one typed
 //! record ([`hive_desktop_pipe::net::translate`]), and moves the picture from the session
 //! helper (relayed by the supervisor, section 10.4) onto the connection the supervisor
-//! names, with `FEEDBACK` back.
+//! names, with `FEEDBACK` back. The session helper's `RATES` steer that connection's
+//! padding and probing.
 //!
 //! [`run`] is the whole program over any byte streams: the Windows `main` gives it its
 //! inherited pipes, the tests give it in-memory ones. Everything here is portable and
@@ -22,7 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hive_desktop_desklink::{LinkError, Prover, Report};
-use hive_desktop_pipe::media::{Feedback, decode_video};
+use hive_desktop_pipe::media::{Feedback, FromSession, Rates, decode_from_session};
 use hive_desktop_pipe::net::{FromNet, ToNet, translate};
 use hive_desktop_pipe::{CONTROL_FRAME_MAX, Deframer, MEDIA_FRAME_MAX};
 use hive_desktop_rtc::agent::AgentEvent;
@@ -38,9 +39,9 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// The longest the loop sleeps when nothing is due.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
 
-/// The ends of one media pipe: `VIDEO` comes in, `FEEDBACK` goes out.
+/// The ends of one media pipe: `VIDEO` and `RATES` come in, `FEEDBACK` goes out.
 pub struct Media {
-    /// Read `VIDEO` records from here.
+    /// Read `VIDEO` and `RATES` records from here.
     pub video: Box<dyn Read + Send>,
     /// Write `FEEDBACK` records here.
     pub feedback: Box<dyn Write + Send>,
@@ -75,6 +76,7 @@ enum Ev {
     Offer(String, Sender<Result<String, &'static str>>),
     Desk(Report),
     Video(hive_desktop_pipe::media::Video),
+    Rates(Rates),
     MediaGone,
 }
 
@@ -169,15 +171,22 @@ fn read_media(mut input: Box<dyn Read + Send>, events: Sender<Ev>) {
         };
         deframer.push(&buffer[..n]);
         loop {
-            match deframer.next_frame().map(|f| f.map(|f| decode_video(&f))) {
-                Ok(Some(Ok(video))) => {
-                    if events.send(Ev::Video(video)).is_err() {
+            match deframer
+                .next_frame()
+                .map(|f| f.map(|f| decode_from_session(&f)))
+            {
+                Ok(Some(Ok(record))) => {
+                    let event = match record {
+                        FromSession::Video(v) => Ev::Video(v),
+                        FromSession::Rates(r) => Ev::Rates(r),
+                    };
+                    if events.send(event).is_err() {
                         return;
                     }
                 }
                 Ok(None) => break,
-                // The supervisor sends whole VIDEO records only; anything else ends the
-                // picture for this run.
+                // The supervisor sends whole VIDEO and RATES records only; anything else
+                // ends the picture for this run.
                 Ok(Some(Err(_))) | Err(_) => {
                     return drop(events.send(Ev::MediaGone));
                 }
@@ -264,6 +273,10 @@ pub fn run(
 
     let mut running: Option<Running> = None;
     let mut video_to: Option<u32> = None;
+    // What the session helper's ladder last asked the link for. One that comes before the
+    // connection is up is applied when it is: the session helper sends it again only when
+    // it changes.
+    let mut rates: Option<Rates> = None;
     let mut feedback: Option<SyncSender<Vec<u8>>> = None;
     if let Some(m) = media {
         let events_tx = events_tx.clone();
@@ -394,10 +407,18 @@ pub fn run(
                         ));
                     }
                 }
-                ToNet::PeerOk(conn) => video_to = Some(conn),
+                ToNet::PeerOk(conn) => {
+                    video_to = Some(conn);
+                    if let (Some(run), Some(r)) = (&mut running, rates) {
+                        run.agent.set_bitrate(conn, r.padding_kbps, r.desired_kbps);
+                    }
+                }
                 ToNet::PeerDrop(conn) => {
                     if video_to == Some(conn) {
                         video_to = None;
+                        // Those were for the picture on that connection; the next one's
+                        // ladder sends its own.
+                        rates = None;
                     }
                     if let Some(r) = &mut running {
                         r.agent.drop_peer(conn);
@@ -458,6 +479,12 @@ pub fn run(
                         .write_video(now, conn, video.capture_us, &video.annex_b);
                 }
             }
+            Some(Ev::Rates(r)) => {
+                rates = Some(r);
+                if let (Some(run), Some(conn)) = (&mut running, video_to) {
+                    run.agent.set_bitrate(conn, r.padding_kbps, r.desired_kbps);
+                }
+            }
             Some(Ev::MediaGone) => {
                 log("the media pipe closed");
                 feedback = None;
@@ -502,6 +529,7 @@ pub fn run(
                 AgentEvent::PeerDown { conn } => {
                     if video_to == Some(conn) {
                         video_to = None;
+                        rates = None;
                     }
                     FromNet::PeerDown { conn }
                 }
@@ -531,6 +559,7 @@ pub fn run(
                     loss_permille: f.loss_permille,
                     queued_ms: f.queue_ms,
                     keyframe: f.keyframe || keyframe_asked,
+                    padding: f.padding,
                 };
                 // A record that finds the queue full is dropped: the next one supersedes
                 // it, and the loop never waits on the pipe.

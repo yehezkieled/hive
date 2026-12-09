@@ -20,6 +20,7 @@ fn input(now_ms: u64, estimate_kbps: u32) -> Input {
         view: WHOLE,
         path: Path::Direct,
         max_decode_pixels: None,
+        padded: true,
     }
 }
 
@@ -554,8 +555,10 @@ fn an_estimate_that_settled_low_is_probed_for_the_next_rung() {
         probing[0]
     );
     assert_eq!(p.desired_kbps, need.ceil() as u32, "probe towards Standard");
-    // Enough is sent for the estimate to grow to the need (at most 1.5 times what is sent).
-    assert!(f64::from(p.padding_kbps) * tuning.estimate_growth >= need);
+    // Padding climbs with the estimate rather than jumping to the need: at most 10% over
+    // the estimate, so a probe never pushes far past what the link has shown it carries.
+    assert!(f64::from(p.padding_kbps) <= 1.1 * f64::from(stuck) + 1.0);
+    assert!(p.padding_kbps > p.encoder_kbps);
     // A probe that does not reach the rung stops after its 15 s (probe_ms) and waits.
     let len = probing.len() as u64 * TICK;
     assert!(len <= tuning.probe_ms + TICK, "probed for {len} ms");
@@ -600,6 +603,39 @@ fn an_estimate_that_settled_low_is_probed_for_the_next_rung() {
     assert!(
         gaps[1] >= 40_000,
         "the second wait is at least 40 s: {gaps:?}"
+    );
+}
+
+/// A still picture is not padded, so a probe there would test nothing: none starts or
+/// runs while the transport does not pad, no wait grows from it, and the picture that
+/// moves again is probed at once.
+#[test]
+fn a_still_picture_spends_no_probe() {
+    let tuning = Tuning::default();
+    let stuck = 3_300;
+    let at = |t, padded| Input {
+        padded,
+        ..input(t, stuck)
+    };
+    let mut ladder = Ladder::new(tuning.clone());
+    // Moving for 5 s: a probe starts.
+    let d = run(&mut ladder, 10, |t| at(t, true));
+    assert!(d.iter().any(|x| x.padding_kbps > x.encoder_kbps));
+    // Then four minutes of reading a still screen: the probe stops, and none starts.
+    let d: Vec<Decision> = (10..490u64)
+        .map(|k| ladder.tick(&at(k * TICK, false)).unwrap())
+        .collect();
+    assert!(
+        d.iter().all(|x| x.padding_kbps == x.encoder_kbps),
+        "no probe on a still picture"
+    );
+    // The next scroll is probed within a tick: no wait grew while it was still.
+    let d: Vec<Decision> = (490..494u64)
+        .map(|k| ladder.tick(&at(k * TICK, true)).unwrap())
+        .collect();
+    assert!(
+        d.iter().any(|x| x.padding_kbps > x.encoder_kbps),
+        "the picture that moves again is probed at once: {d:?}"
     );
 }
 

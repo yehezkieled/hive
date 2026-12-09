@@ -68,6 +68,7 @@ fn feedback(kbps: u32) -> Feedback {
         loss_permille: 0,
         queue_ms: 0,
         keyframe: false,
+        padding: true,
     }
 }
 
@@ -76,6 +77,8 @@ fn feedback(kbps: u32) -> Feedback {
 struct Seen {
     /// (capture time, key frame) of every VIDEO record.
     video: Vec<(u64, bool)>,
+    /// Every RATES record, in order.
+    rates: Vec<media::Rates>,
     reports: Vec<(u64, Report)>,
     logs: Vec<String>,
 }
@@ -98,6 +101,13 @@ impl Seen {
                     };
                     assert!(frame.body.len() > 9, "an empty frame");
                     self.video.push((us, key));
+                }
+                Action::Rates(bytes) => {
+                    let mut d = Deframer::new(MEDIA_FRAME_MAX);
+                    d.push(&bytes);
+                    let frame = d.next_frame().unwrap().unwrap();
+                    assert!(d.next_frame().unwrap().is_none(), "one record per action");
+                    self.rates.push(media::Rates::decode(&frame).unwrap());
                 }
                 Action::Report(epoch, report) => self.reports.push((epoch, report)),
                 Action::Log(line) => self.logs.push(line),
@@ -218,6 +228,32 @@ fn the_picture_starts_on_feedback_with_screen_figures_the_pointer_and_a_key_fram
     );
     assert!(seen.logged("first FEEDBACK"));
     assert!(!seen.logged("no FEEDBACK"));
+}
+
+#[test]
+fn what_the_ladder_asks_of_the_link_goes_to_the_net_helper_when_it_changes() {
+    let clock = Clock::new(Instant::now());
+    let (mut driver, mut engine, mut seen) = started(&clock, "fake");
+    assert!(seen.rates.is_empty(), "nothing before the first FEEDBACK");
+    driver.command(
+        clock.now(),
+        Command::Feedback(feedback(8_000)),
+        Some(&mut engine),
+    );
+    run(
+        &mut driver,
+        &mut engine,
+        &clock,
+        Duration::from_secs(3),
+        &mut seen,
+    );
+    let first = *seen.rates.first().expect("a RATES record after FEEDBACK");
+    assert!(first.padding_kbps > 0 && first.desired_kbps >= first.padding_kbps);
+    assert!(
+        seen.rates.windows(2).all(|w| w[0] != w[1]),
+        "sent only when it changes: {:?}",
+        seen.rates
+    );
 }
 
 #[test]
@@ -600,6 +636,23 @@ fn a_summary_is_logged_every_ten_seconds_while_on() {
         .filter(|l| l.starts_with("picture: "))
         .count();
     assert_eq!(summaries, 2, "{:?}", seen.logs);
+    // What the link is asked for is in the summary, not a line for every change of it.
+    assert!(
+        seen.logs
+            .iter()
+            .filter(|l| l.starts_with("picture: "))
+            .all(|l| l.contains("probing towards")),
+        "{:?}",
+        seen.logs
+    );
+    assert!(
+        seen.logs
+            .iter()
+            .filter(|l| l.contains("towards"))
+            .all(|l| l.starts_with("picture: ")),
+        "{:?}",
+        seen.logs
+    );
 }
 
 #[test]

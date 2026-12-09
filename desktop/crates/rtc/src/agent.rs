@@ -176,6 +176,9 @@ pub struct Feedback {
     pub queue_ms: u16,
     /// A key frame was asked for since the last [`Agent::feedback`].
     pub keyframe: bool,
+    /// The link pads the picture now: it does only while the picture moves (see the
+    /// module notes), so a probe for more can run only then.
+    pub padding: bool,
 }
 
 /// Why a frame could not be sent.
@@ -579,7 +582,8 @@ impl Agent {
     /// for more"). While the picture moves, str0m pads up to
     /// `minimum` when the picture sends less, and probes towards `desired`. While it is
     /// still (no frame for [`STILL_AFTER`]) nothing is padded up to `minimum`; the padding
-    /// comes back with the next frame.
+    /// comes back only once frames have come for [`STILL_AFTER`] without a break and
+    /// carried at least [`MOVING_FLOOR_KBPS`] (see the module notes).
     pub fn set_bitrate(&mut self, conn: ConnId, minimum_kbps: u32, desired_kbps: u32) {
         let Some(now) = self.now else { return };
         if let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) {
@@ -604,6 +608,7 @@ impl Agent {
                     .min(u128::from(u16::MAX)) as u16
             })
             .unwrap_or(0);
+        f.padding = c.padding;
         c.feedback.keyframe = false;
         Some(f)
     }
