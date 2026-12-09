@@ -146,6 +146,42 @@ mod tests {
     }
 
     #[test]
+    fn a_real_pipe_nobody_reads_ends_in_full_not_in_a_wait() {
+        // The fault itself, on an operating-system pipe: the reader holds its end open and
+        // reads nothing, so the pipe fills and a write to it waits for as long as it likes.
+        let (mut reader, pipe) = io::pipe().unwrap();
+        let (tell, full) = channel();
+        let mut writer = QueuedWriter::new(pipe, 4, move || {
+            let _ = tell.send(());
+        });
+        let record = [0x5a_u8; 64 * 1024];
+        let started = Instant::now();
+        let mut queued = 0usize;
+        while writer.send(&record) == Sent::Queued {
+            queued += 1;
+            assert!(queued < 10_000, "the pipe never filled");
+            // Give the writer its turn, as the event loop's own pace does.
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(queued >= 4, "{queued} queued");
+        assert_eq!(full.try_recv(), Ok(()));
+
+        // The records that were taken are whole and in order once the reader reads again.
+        let mut first = vec![0u8; record.len()];
+        io::Read::read_exact(&mut reader, &mut first).unwrap();
+        assert_eq!(first, record);
+
+        // With the reader gone the stalled write fails, and the sender is told so.
+        drop(reader);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while writer.send(&record) != Sent::Closed {
+            assert!(Instant::now() < deadline, "never closed");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
     fn records_arrive_whole_and_in_order() {
         let (mut writer, gate, out) = gated(8);
         for i in 0..5u8 {
