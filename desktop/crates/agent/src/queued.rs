@@ -2,8 +2,8 @@
 //! thread of their own that does the writing. The supervisor writes to the net helper
 //! (Low integrity, untrusted) this way, so a helper that stops reading cannot stall the
 //! service's one event loop, and with it the timers, the Tailscale recheck, the lock at
-//! the end and `off` (threat-model 4.7). A full queue means the reader has stopped; the
-//! caller ends it rather than wait.
+//! the end and `off` (threat-model 4.7). A full queue means the reader has stopped: the
+//! writer says so once, itself, and the owner ends the reader rather than wait for it.
 
 use std::io::Write;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -24,11 +24,19 @@ pub enum Sent {
 /// pipe.
 pub struct QueuedWriter {
     queue: SyncSender<Vec<u8>>,
+    /// Told the first time the queue is full, and only then.
+    on_full: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl QueuedWriter {
     /// A writer to `out` that holds at most `capacity` records beyond what the pipe holds.
-    pub fn new(mut out: impl Write + Send + 'static, capacity: usize) -> QueuedWriter {
+    /// `on_full` runs once, on the sender's thread, the first time a record finds the
+    /// queue full: the reader has stopped, whether or not its pipe ever closes.
+    pub fn new(
+        mut out: impl Write + Send + 'static,
+        capacity: usize,
+        on_full: impl FnOnce() + Send + 'static,
+    ) -> QueuedWriter {
         let (queue, records) = mpsc::sync_channel::<Vec<u8>>(capacity);
         thread::spawn(move || {
             for bytes in records {
@@ -37,14 +45,22 @@ impl QueuedWriter {
                 }
             }
         });
-        QueuedWriter { queue }
+        QueuedWriter {
+            queue,
+            on_full: Some(Box::new(on_full)),
+        }
     }
 
     /// Queues one record without waiting.
-    pub fn send(&self, bytes: &[u8]) -> Sent {
+    pub fn send(&mut self, bytes: &[u8]) -> Sent {
         match self.queue.try_send(bytes.to_vec()) {
             Ok(()) => Sent::Queued,
-            Err(TrySendError::Full(_)) => Sent::Full,
+            Err(TrySendError::Full(_)) => {
+                if let Some(on_full) = self.on_full.take() {
+                    on_full();
+                }
+                Sent::Full
+            }
             Err(TrySendError::Disconnected(_)) => Sent::Closed,
         }
     }
@@ -78,18 +94,26 @@ mod tests {
     }
 
     fn gated(capacity: usize) -> (QueuedWriter, Sender<()>, Receiver<Vec<u8>>) {
+        let (writer, gate, out, _full) = gated_telling(capacity);
+        (writer, gate, out)
+    }
+
+    /// As [`gated`], with each `on_full` call arriving on the last channel.
+    fn gated_telling(
+        capacity: usize,
+    ) -> (QueuedWriter, Sender<()>, Receiver<Vec<u8>>, Receiver<()>) {
         let (gate, open) = channel();
         let (written, out) = channel();
-        (
-            QueuedWriter::new(Gated { open, written }, capacity),
-            gate,
-            out,
-        )
+        let (tell, full) = channel();
+        let writer = QueuedWriter::new(Gated { open, written }, capacity, move || {
+            let _ = tell.send(());
+        });
+        (writer, gate, out, full)
     }
 
     #[test]
     fn a_reader_that_stops_never_blocks_the_sender() {
-        let (writer, _gate, _out) = gated(4);
+        let (mut writer, _gate, _out) = gated(4);
         let started = Instant::now();
         let mut sent = Vec::new();
         for i in 0..10u8 {
@@ -104,8 +128,26 @@ mod tests {
     }
 
     #[test]
+    fn a_full_queue_is_told_once_while_the_pipe_stays_open() {
+        // The reader holds its pipe open and reads nothing: no write fails and nothing
+        // closes, so only the queue itself can say that it has stopped.
+        let (mut writer, _gate, _out, full) = gated_telling(2);
+        let mut sent = Vec::new();
+        while sent.last() != Some(&Sent::Full) {
+            assert!(full.try_recv().is_err(), "told before the queue was full");
+            sent.push(writer.send(b"record"));
+            assert!(sent.len() <= 4, "the queue never filled: {sent:?}");
+        }
+        assert_eq!(full.try_recv(), Ok(()));
+        // More refused records say nothing more: one stalled reader is one fault.
+        assert_eq!(writer.send(b"record"), Sent::Full);
+        assert_eq!(writer.send(b"record"), Sent::Full);
+        assert!(full.try_recv().is_err());
+    }
+
+    #[test]
     fn records_arrive_whole_and_in_order() {
-        let (writer, gate, out) = gated(8);
+        let (mut writer, gate, out) = gated(8);
         for i in 0..5u8 {
             assert_eq!(writer.send(&[i, i, i]), Sent::Queued);
         }
@@ -120,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_failed_pipe_reports_closed() {
-        let (writer, gate, _out) = gated(1);
+        let (mut writer, gate, _out) = gated(1);
         drop(gate);
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -134,7 +176,7 @@ mod tests {
 
     #[test]
     fn dropping_the_writer_flushes_what_is_queued() {
-        let (writer, gate, out) = gated(4);
+        let (mut writer, gate, out) = gated(4);
         assert_eq!(writer.send(b"a"), Sent::Queued);
         assert_eq!(writer.send(b"b"), Sent::Queued);
         drop(writer);

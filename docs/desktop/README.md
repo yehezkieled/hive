@@ -32,6 +32,7 @@ behind it is
 | [ladder.md](ladder.md) | The rungs, when to step down and up, repair, the simulator's profiles and bars | The rules, yes; every number is a starting point |
 | [checkpoints.md](checkpoints.md) | The script for each stage's checkpoint, and the captain's steps they need | Yes: a stage is done when its scripts pass |
 | [install.md](install.md) | The captain's steps: install, switch on, enrol the iPad, test from a hotspot, update, check the door, turn off, remove | No: it follows protocol.md 10 |
+| [f1-key-test.md](f1-key-test.md) | A one-minute unraised test for the PC, before the first install: whether a Low-integrity process can make the net helper's DTLS certificate, with the probe's source and the fix if it cannot | No: a runbook |
 | [vectors/v1.json](vectors/v1.json) | Test vectors for every byte-exact part of the protocol | Yes. Generated; do not edit by hand. |
 | `tests/desktop_protocol/reference.py` | A small Python reference of those parts, written to be compared with protocol.md section by section | It produces the vectors |
 | [crew.md](crew.md) | The crew channel: tiers 0 to 5, grants, every new message, the crew link, living beside the captain's session, hand-over, audit, the 7-day review store, stopping it | Yes |

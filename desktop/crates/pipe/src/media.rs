@@ -77,18 +77,51 @@ pub fn encode_video(capture_us: u64, keyframe: bool, annex_b: &[u8]) -> Vec<u8> 
     encode_frame(VIDEO, &body)
 }
 
-/// Where the relay writes: the pipe to the helper running now, `None` while none runs.
-/// The Windows layer puts a new helper's pipe here when it starts it.
-pub type Slot = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
+/// Where the relay writes: the pipe to the helper running now, none while none runs. The
+/// Windows layer puts a new helper's pipe here when it starts it.
+///
+/// A write in progress never holds the slot: [`Slot::set`] and [`Slot::clear`] return at
+/// once even while a relay waits on a helper that has stopped reading.
+#[derive(Clone, Default)]
+pub struct Slot(Arc<Mutex<Option<Held>>>);
 
-/// Writes one record to the helper in `slot`. A write that fails clears the slot: that
-/// helper is gone, and its successor brings its own pipe.
+/// One helper's pipe, shared with a relay for as long as it writes to it.
+type Held = Arc<Mutex<Box<dyn Write + Send>>>;
+
+impl Slot {
+    /// Puts a newly started helper's pipe in the slot, in place of any before it.
+    pub fn set(&self, out: impl Write + Send + 'static) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = Some(Arc::new(Mutex::new(Box::new(out))));
+        }
+    }
+
+    /// Drops the pipe to a helper that is gone.
+    pub fn clear(&self) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = None;
+        }
+    }
+
+    /// The pipe in the slot now.
+    fn held(&self) -> Option<Held> {
+        self.0.lock().ok()?.clone()
+    }
+}
+
+/// Writes one record to the helper in `slot`. A write that fails clears the slot of that
+/// helper's pipe: it is gone, and its successor brings its own.
 fn put(slot: &Slot, bytes: &[u8]) {
-    let Ok(mut held) = slot.lock() else {
+    let Some(pipe) = slot.held() else {
         return;
     };
-    if let Some(out) = held.as_mut()
-        && out.write_all(bytes).and_then(|()| out.flush()).is_err()
+    let written = match pipe.lock() {
+        Ok(mut out) => out.write_all(bytes).and_then(|()| out.flush()).is_ok(),
+        Err(_) => false,
+    };
+    if !written
+        && let Ok(mut held) = slot.0.lock()
+        && held.as_ref().is_some_and(|now| Arc::ptr_eq(now, &pipe))
     {
         *held = None;
     }
@@ -235,7 +268,9 @@ mod tests {
     }
 
     fn slot(w: impl Write + Send + 'static) -> Slot {
-        Arc::new(Mutex::new(Some(Box::new(w))))
+        let slot = Slot::default();
+        slot.set(w);
+        slot
     }
 
     #[test]
@@ -278,9 +313,62 @@ mod tests {
     fn a_helper_that_is_gone_is_dropped_from_its_slot() {
         let to = slot(Broken);
         relay_video(&encode_video(1, true, &[1])[..], &to);
-        assert!(to.lock().unwrap().is_none());
+        assert!(to.held().is_none());
         // With no helper in the slot, records are dropped.
         relay_video(&encode_video(2, true, &[1])[..], &to);
-        assert!(to.lock().unwrap().is_none());
+        assert!(to.held().is_none());
+    }
+
+    /// A pipe whose reader never reads: a write to it waits until the test lets it go.
+    struct Stalled {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Write for Stalled {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            let _ = self.entered.send(());
+            let _ = self.release.recv();
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_helper_that_stops_reading_never_holds_the_slot() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let (entered, in_write) = channel();
+        let (let_go, release) = channel();
+        let to = slot(Stalled { entered, release });
+        let relay = {
+            let to = to.clone();
+            std::thread::spawn(move || relay_video(&encode_video(1, true, &[1])[..], &to))
+        };
+        in_write.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // The relay is inside its write. Clearing the slot and giving it the next helper's
+        // pipe both return; run on a thread so that a wait fails the test, not hangs it.
+        let next = Sink::default();
+        let (done, finished) = channel();
+        {
+            let (to, next) = (to.clone(), next.clone());
+            std::thread::spawn(move || {
+                to.clear();
+                to.set(next);
+                let _ = done.send(());
+            });
+        }
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // The stalled write then fails, and that does not drop the new helper's pipe.
+        let_go.send(()).unwrap();
+        relay.join().unwrap();
+        let record = encode_video(2, false, &[2]);
+        relay_video(&record[..], &to);
+        assert_eq!(*next.0.lock().unwrap(), record);
     }
 }

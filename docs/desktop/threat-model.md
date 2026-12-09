@@ -189,8 +189,12 @@ change the filters; it also drops other source addresses itself.
   Tailscale Whois. **Cannot** start a session: the supervisor does that after its own
   checks. **Cannot** touch the screen, input, enrolled list, identity key or OS filters:
   it runs at low rights without those handles. **Cannot** stall the supervisor by not
-  reading: the supervisor writes to it from a bounded queue on a thread of its own and
-  ends it when the queue fills, as a helper fault.
+  reading: the supervisor writes to it from a bounded queue on a thread of its own and,
+  when the queue fills, ends it and counts a helper fault itself, without waiting for
+  its pipes to close; the relay writes the picture to it on a thread of its own, and the
+  supervisor drops that pipe without waiting for a write in progress. **Cannot** leave a
+  process behind to hold its pipes open: it runs in a job object that holds one process
+  and ends with it ([protocol.md, section 10.8](protocol.md#108-the-net-helpers-rights)).
 - **Left:** a false picture could try to trick the captain into a tap. So the client draws
   "admin prompt", "locked" and "input closed" from sealed messages, never from the picture
   ([protocol.md, section 8.5](protocol.md#85-ctl-channel-agent-to-client)), and input on a
