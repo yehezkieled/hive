@@ -556,6 +556,127 @@ fn silence_ends_the_session() {
     );
 }
 
+/// The rung of the last `SCREEN` among `events`.
+fn last_rung<'a>(events: impl IntoIterator<Item = &'a SessionEvent>) -> Option<u8> {
+    events
+        .into_iter()
+        .filter_map(|e| match e {
+            SessionEvent::Ctl(CtlS2c::Screen(s)) => Some(s.rung),
+            _ => None,
+        })
+        .last()
+}
+
+/// The link drops for `gap` (nothing gets through either way, as when a phone loses its
+/// network), then the same device connects again from a new port and signs off. Returns
+/// what the new connection saw in its first 3 s.
+fn drop_and_come_back(mut w: World, gap: Duration) -> (World, Vec<SessionEvent>) {
+    let mut dark = Profile::clean();
+    dark.blackout = Some(hive_desktop_netsim::Blackout {
+        first: Duration::ZERO,
+        every: Duration::from_secs(10_000),
+        length: Duration::from_secs(5_000),
+    });
+    let World {
+        net,
+        pinned,
+        events,
+        ..
+    } = w;
+    let start = net.now();
+    w = World {
+        net: Net::new(net.a, net.b, &dark, 5, start),
+        pinned,
+        events,
+    };
+    w.run(gap);
+    let now = w.net.now();
+    let (mut again, offer) = Session::new(
+        now,
+        addr("100.64.0.2:50003"),
+        w.pinned,
+        ORIGIN,
+        Intent::Open,
+        passkey(),
+    )
+    .unwrap();
+    let answer = w.net.a.offer(now, &offer).unwrap();
+    again.accept_answer(&answer, AnswerScope::Tailnet).unwrap();
+    let World { net, pinned, .. } = w;
+    let mut net = Net::new(net.a, again, &Profile::clean(), 6, now);
+    let mut seen = Vec::new();
+    for _ in 0..3000 {
+        net.step(Duration::from_millis(1));
+        while let Some(e) = net.b.poll_event() {
+            seen.push(e);
+        }
+    }
+    let w = World {
+        net,
+        pinned,
+        events: Vec::new(),
+    };
+    (w, seen)
+}
+
+/// protocol.md section 4.5: within the 60 s the session carries on, with the same id and
+/// end time, and ladder.md section 4 starts the picture one rung below the one it had.
+#[test]
+fn coming_back_after_40_s_without_a_link_keeps_the_session_one_rung_lower() {
+    let mut w = world(settings(), Intent::Open, passkey(), PHONE);
+    w.run(Duration::from_secs(10));
+    let Some(SessionEvent::Ready(first)) = w.find(|e| matches!(e, SessionEvent::Ready(_))).cloned()
+    else {
+        panic!()
+    };
+    let had = last_rung(w.events.iter().map(|(_, e)| e)).expect("a SCREEN");
+    let (mut w, seen) = drop_and_come_back(w, Duration::from_secs(40));
+    let Some(SessionEvent::Ready(back)) = seen.iter().find(|e| matches!(e, SessionEvent::Ready(_)))
+    else {
+        panic!("{seen:?} {:?}", w.log())
+    };
+    assert!(back.came_back);
+    assert_eq!(back.session_id, first.session_id);
+    assert_eq!(back.ends_ms, first.ends_ms);
+    let first_screen = seen
+        .iter()
+        .find_map(|e| match e {
+            SessionEvent::Ctl(CtlS2c::Screen(s)) => Some(s.rung),
+            _ => None,
+        })
+        .expect("a SCREEN");
+    assert_eq!(first_screen, (had + 1).min(4), "had rung {had}");
+    assert!(
+        seen.iter().any(|e| matches!(e, SessionEvent::Frame(_))),
+        "the picture comes back"
+    );
+}
+
+/// protocol.md section 4.5: after the 60 s the session has ended, and opening again is a
+/// new session.
+#[test]
+fn coming_back_after_70_s_without_a_link_is_a_new_session() {
+    let mut w = world(settings(), Intent::Open, passkey(), PHONE);
+    w.run(Duration::from_secs(2));
+    let Some(SessionEvent::Ready(first)) = w.find(|e| matches!(e, SessionEvent::Ready(_))).cloned()
+    else {
+        panic!()
+    };
+    let (mut w, seen) = drop_and_come_back(w, Duration::from_secs(70));
+    let log = w.log();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("end reason=") && l.contains("silence")),
+        "{log:?}"
+    );
+    let Some(SessionEvent::Ready(back)) = seen.iter().find(|e| matches!(e, SessionEvent::Ready(_)))
+    else {
+        panic!("{seen:?} {log:?}")
+    };
+    assert!(!back.came_back);
+    assert_ne!(back.session_id, first.session_id);
+}
+
 #[test]
 fn coming_back_keeps_the_session() {
     let mut w = world(settings(), Intent::Open, passkey(), PHONE);

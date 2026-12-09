@@ -61,6 +61,7 @@
   var shapes = {}, shapeId = -1, cursorOn = false;
   var apps = null, mode = 'mouse', zoom = 1, panX = 0, panY = 0;
   var latched = {}, held = {}, mouseDown = 0, comingBack = 0, touchWait = false;
+  var COME_BACK = 45000; // ms after the drop to keep trying to come back
   try { var saved = JSON.parse(sessionStorage.getItem('hive-desktop-apps') || 'null'); if (Array.isArray(saved)) apps = saved; } catch (e) { /* none kept */ }
 
   function note(t, keep) {
@@ -311,7 +312,13 @@
     };
     pc.onconnectionstatechange = function () {
       if (S !== s) return;
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') lost(s);
+      var st = pc.connectionState;
+      if (st === 'failed' || st === 'closed') return lost(s);
+      // A lost network shows here as 'disconnected' a few seconds after it goes, and as
+      // 'failed' only well after (17 s in Chrome in tests/desktop_interop). A blip is left
+      // for ICE to mend; the come-back after a 'failed' is timed from the 'disconnected'.
+      if (st === 'connected') s.dropAt = 0;
+      else if (st === 'disconnected' && !s.dropAt) s.dropAt = Date.now();
     };
     return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
       var sdp = pc.localDescription.sdp;
@@ -609,11 +616,15 @@
     if (S !== s || s.closed) return;
     s.closed = true;
     if (!session || !pass) return toGate(s.endText || 'The connection to the PC was lost. Nothing was opened.');
-    if (!comingBack) comingBack = Date.now();
+    if (!comingBack) comingBack = s.dropAt || Date.now();
     again();
   }
+  // The agent ends the session 60 s after the last auth message it got. A keepalive goes
+  // every 5 s and 'disconnected' is reported a few seconds after the network goes, so the
+  // drop is seen up to about 10 s after that message: trying for COME_BACK (45 s) after
+  // the drop leaves the last try time to sign off.
   function again() {
-    if (Date.now() - comingBack > 50000) return toGate('The connection was lost for too long. The PC locks itself; tap a tile to open it again.');
+    if (Date.now() - comingBack > COME_BACK) return toGate('The connection was lost for too long. The PC locks itself; tap a tile to open it again.');
     teardown();
     overlay('Connection lost. Coming back…');
     show('back', 'The desktop stays open for 60 s while this reconnects.');
