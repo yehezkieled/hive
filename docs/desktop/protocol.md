@@ -1152,7 +1152,7 @@ The supervisor holds the helper to that, because the helper is not trusted:
 |---|---|---|
 | To net helper | `VIDEO` | Record type `0x01`. `u64` capture time in microseconds; `u8` 1 for a key frame; the encoded frame (Annex B) |
 | To net helper | `RATES` | Record type `0x02`. `u32` kbit/s padding tops the sent rate up to; `u32` kbit/s to probe towards ([ladder.md](ladder.md), section 4, "Asking the link for more"). Sent when either changes. |
-| To session helper | `FEEDBACK` | Record type `0x81`. `u32` estimated kbit/s; `u16` round trip in ms; `u16` loss per thousand; `u16` milliseconds of picture waiting to be sent; `u8` 1 if a key frame was asked for; `u8` 1 if the link pads the picture now (it does only while the picture moves) |
+| To session helper | `FEEDBACK` | Record type `0x81`. `u32` estimated kbit/s; `u16` round trip in ms; `u16` loss per thousand; `u16` milliseconds of picture waiting to be sent; `u8` 1 if a key frame was asked for; `u8` 1 if the link pads the picture now (it does only while the picture moves, or for up to 1 s after a burst of frames shorter than 1 s; [ladder.md](ladder.md), section 4) |
 
 These records do not go straight from one helper to the other. Each helper has its own
 media pipe to the supervisor (two anonymous pipes, one each way), made when that helper
