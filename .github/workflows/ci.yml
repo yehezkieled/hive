@@ -127,3 +127,75 @@ jobs:
           -p hive-desktop-pipe -p hive-desktop-audit -p hive-desktop-auth-console
           -p hive-desktop-net
           --all-features
+
+  # The install rehearsal (deploy/windows/README.md): the whole cycle of HiveDesktop.ps1
+  # on a throwaway Windows machine, so the captain's install at the PC is not its first
+  # run. The two programs are built natively here (no cargo-xwin on Windows) by
+  # make-desktop-bundle.sh itself, through a stand-in `cargo` that drops `xwin`; the
+  # settings are a throwaway copy with a fake origin. No tailnet, no enrolment, no secret.
+  desktop-windows-install:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        working-directory: desktop
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: install-rehearsal
+
+      # The shipped settings, less any tile whose program this runner lacks (the installer
+      # reports a missing tile program as a problem, as it should on the PC).
+      - name: Throwaway settings
+        shell: powershell
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP 'HiveDesktop'
+          New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+          $s = Get-Content -Raw deploy\windows\desktop-settings.json | ConvertFrom-Json
+          foreach ($t in @('admin_shell', 'wsl', 'firstmate')) {
+            $p = $s.PSObject.Properties[$t]
+            if ($p -and $null -ne $p.Value -and -not (Test-Path -LiteralPath $p.Value.program)) {
+              Write-Host "dropped the $t tile: $($p.Value.program) is not on this runner"
+              $s.PSObject.Properties.Remove($t)
+            }
+          }
+          $s.apps = @($s.apps | Where-Object { Test-Path -LiteralPath $_.program })
+          [System.IO.File]::WriteAllText("$bundle\desktop-settings.json", ($s | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding $false))
+          Get-Content "$bundle\desktop-settings.json"
+
+      - name: Bundle
+        shell: bash
+        run: |
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          shim="$temp/shim"
+          mkdir -p "$shim"
+          printf '#!/usr/bin/env bash\n[ "$1" = xwin ] || { echo "stand-in cargo: expected xwin" >&2; exit 64; }\nshift\nexec "$REAL_CARGO" "$@"\n' > "$shim/cargo"
+          printf '#!/usr/bin/env bash\nexec python "$@"\n' > "$shim/python3"
+          chmod +x "$shim/cargo" "$shim/python3"
+          REAL_CARGO="$(command -v cargo)" PATH="$shim:$PATH" \
+            deploy/windows/make-desktop-bundle.sh "$temp/HiveDesktop" https://rehearsal.example.invalid:8446
+
+      # The agent's unit tests, built as the bundle was, for the ignored test that starts
+      # the installed net helper with the service's own start_net.
+      - name: Net helper test program
+        shell: powershell
+        working-directory: desktop
+        run: |
+          $json = cargo test --release --locked --no-run -p hive-desktop-agent --target x86_64-pc-windows-msvc --message-format=json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $exe = @($json | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable -and $_.target.name -eq 'hive-desktop' })
+          if ($exe.Count -ne 1) { throw "expected one test program, found $($exe.Count)" }
+          Copy-Item -LiteralPath $exe[0].executable -Destination (Join-Path $env:RUNNER_TEMP 'hive-desktop-tests.exe')
+          & $exe[0].executable --list --ignored
+
+      - name: Rehearse install, verify, the net helper and uninstall
+        shell: powershell
+        run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass
+          -File deploy\windows\tests\Invoke-HiveDesktopRehearsal.ps1
+          -Bundle "$env:RUNNER_TEMP\HiveDesktop"
+          -NetTest "$env:RUNNER_TEMP\hive-desktop-tests.exe"
