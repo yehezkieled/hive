@@ -320,7 +320,8 @@ the net helper runs it keeps the link up: after a drop it tries again every 2 s.
 unknown `t`, an extra key or a message over 32 KiB closes the link.
 
 The **pairing key** is 32 random bytes made by the installer, in a file the supervisor
-and the captain's account can read. It tells the desk "this is the agent" and nothing
+and the captain's account can read, written as 64 hex digits like the identity key
+([section 10.3](#103-files)). It tells the desk "this is the agent" and nothing
 more. Anything running as the captain can read it, so the client never relies on it: the
 agent proves itself to the client at sign-off with a key nobody but SYSTEM and
 administrators can read ([section 6.4](#64-steps)).
@@ -1032,6 +1033,13 @@ is its own program ([10.8](#108-the-net-helpers-rights)).
 The identity key and the pairing key files each hold the key's 32 bytes as 64 hex
 digits; white space around them (a line end) is allowed. The agent and the desk read the
 pairing key file the same way.
+
+The files in those folders are `config\settings.json`, `devices\devices.json`, the `off`
+marker `devices\off`, `secret\identity.key`, `pairing\pairing.key`,
+`public\status.json` and `public\identity.pub`. The installer makes both keys and
+`identity.pub`, and keeps them when it is run again. Text files are UTF-8 with no byte
+order mark. The installer and its step list are in
+[`deploy/windows/`](../../deploy/windows/README.md) and [install.md](install.md).
 
 The audit log is readable by the captain's account so the desk, which runs as him, can
 show its last lines; it never holds a keystroke, clipboard text or anything from the

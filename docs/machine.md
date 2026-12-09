@@ -57,6 +57,15 @@ allowing, has no port or a port list or range holding 3389, and is not tied to a
 program, app package or service; the local and the policy store are both read. Read
 unelevated from the registry; nothing on Windows is changed.
 
+Below that, one **Desktop agent** line (also not a link in the chain), read with an
+unraised `sc.exe query HiveDesktop` and the agent's `public/status.json`. It shows when
+the Desktop tab is switched on or the agent is installed: **Ready** (closed until a tile
+opens it), **Opening**, **Setting up a device**, **In use** (with when the session ends),
+**Closing**, **Turned off** (only `hive-desktop.exe on`, raised at the PC, turns it on),
+**Fault** with the reason in plain words, **Stopped** (its service is not running) or
+**Not installed**, plus the agent's version. Installing, updating and checking it:
+[desktop/install.md](desktop/install.md).
+
 ## Upcoming risks
 
 Sorted nearest first.

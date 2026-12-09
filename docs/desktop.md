@@ -85,7 +85,7 @@ loses focus or is hidden are released at once.
 
 | The page says | Cause | What to do |
 |---|---|---|
-| The PC’s desktop agent is not installed / is not running. | `sc.exe query HiveDesktop` says so. | Install or start the agent at the PC. |
+| The PC’s desktop agent is not installed / is not running. | `sc.exe query HiveDesktop` says so; the Machine page's Desktop agent line shows the same. | Install or start the agent at the PC: [desktop/install.md](desktop/install.md). |
 | The desktop is turned off at the PC. Only the PC can turn it on again … | Someone used the hard-off. | `hive-desktop.exe on` in an administrator console at the PC. |
 | The desk cannot read the PC agent’s identity key … | `public/identity.pub` is missing or malformed. | Check the agent's data folder (`HIVE_GATEWAY_DESKTOP_ROOT`). |
 | The desk could not read the PC’s desktop agent … | `status.json` or `sc.exe` did not answer. | A tile checks again when tapped. |

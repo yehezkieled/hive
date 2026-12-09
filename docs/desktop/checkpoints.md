@@ -436,9 +436,12 @@ Script 2.7 again on the release build, plus: stop Tailscale on Windows during a 
 
 ### 5.3 Uninstall leaves nothing
 
-Captain runs the uninstaller, raised. Worker then checks: `sc.exe query HiveDesktop`
-says the service does not exist; the program and data folders are gone; the firewall
-rule is gone; the Health row says "not installed". Then C5 again to put it back.
+Captain runs the uninstaller, raised:
+`powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\Hive\Desktop\HiveDesktop.ps1" uninstall`.
+It ends with "Removed: nothing of the Hive Desktop is left on this PC." Worker then
+checks: `sc.exe query HiveDesktop` says the service does not exist; the program and data
+folders are gone; no firewall rule names either program; the Health row says "not installed". Then C5
+again to put it back ([install.md](install.md)).
 
 ### 5.4 The desk around it
 
