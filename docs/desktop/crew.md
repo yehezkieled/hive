@@ -718,7 +718,7 @@ nothing the worker aimed before the hold is applied after it.
 
 Only when the grant's flag allows it, and the flag is off unless the captain ticks it on
 the grant sheet for that one grant. As installed (`handover = one-app`,
-[3.3](#33-the-crew-policy-and-the-switch)) only a tier 1 or tier 3 grant can carry the
+[3.3](#33-the-pcs-crew-policy)) only a tier 1 or tier 3 grant can carry the
 flag: the sheet does not offer the tick for tiers 2 and 4, and the supervisor refuses a
 grant body that names one of them with the flag set, with status 2
 ([5.4](#54-the-supervisors-checks-in-order)).
@@ -1120,7 +1120,7 @@ unknown.
 Two decisions were open for the captain when this document was first merged. He has
 answered both ([ADR 0040](../adr/0040-crew-hand-over-one-app-and-narrower-card-rule.md)):
 hand-over is for one-app grants only, with money kept off this PC
-([3.3](#33-the-crew-policy-and-the-switch), [9.2](#92-hand-over)), and the card-number
+([3.3](#33-the-pcs-crew-policy), [9.2](#92-hand-over)), and the card-number
 rule is the narrower one
 ([financial-guard.md, section 5](financial-guard.md#5-the-card-number-rule)). No
 decision of his is open here now.
