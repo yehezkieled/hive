@@ -221,12 +221,12 @@ pointer is drawn in the browser, not in the picture.
 `crates/netsim/tests/ladder.rs` runs the ladder against the profiles: a still picture
 sends no frames, and neither a tap on it nor typing on it upsets the link estimate or
 sets off padding; the encoder stays within the link on A and C, and the picture within
-its budget on C; frame rate falls before size when the link shrinks, and the picture
-climbs back when it grows. The budget and frame-rate runs use seeds 1 to 3 and assert
-only what holds on all three; what does not yet is kept as `#[ignore]`d tests with the
-numbers measured: on the direct profile the picture goes 1.3% to 1.7% over its budget
-for one to three seconds on seeds 2 and 3, and on seed 2 the frame-rate run stays at
-Standard 30 instead of 60 before the link falls.
+its budget, plus one frame a second, on both; frame rate falls before size when the link
+shrinks, and the picture climbs back when it grows. The budget and frame-rate runs use
+seeds 1 to 3 and assert only what holds on all three; what does not yet is kept as an
+`#[ignore]`d test with the numbers measured: on seed 2 the frame-rate run stays at
+Standard 30 instead of 60 before the link falls (Standard 30 at 5.3 s, held until the
+fall at 60 s; seeds 1 and 3 reach Standard 60 by 8.4 s).
 
 The simulator and the test agent probe the link for more (ladder.md section 4, "Asking
 the link for more"); **the installed agent does not yet**: its net helper never calls

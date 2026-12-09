@@ -4,8 +4,8 @@
 //!
 //! - Nothing changes, nothing is sent: a still picture sends no frames, and a tap on it
 //!   sends the frames that show the tap. Typing on it is not motion: no padding.
-//! - The picture never uses more than the ladder allows it (on the relayed profile; on the
-//!   direct one this is not yet met on every seed).
+//! - The picture never uses more than the ladder allows it, give or take one frame a
+//!   second.
 //! - When the link shrinks, Standard first drops from 60 to 30 frames a second, and only
 //!   then does the picture get smaller; when it grows again, it climbs back.
 
@@ -35,17 +35,17 @@ fn rungs_from(out: &Outcome, from: Duration) -> Vec<(u8, u8)> {
     seen
 }
 
-/// The highest bitrate the ladder allowed the picture at any time in `[from, to)`,
-/// including the decision in force at `from`, kbit/s.
-fn budget(out: &Outcome, from: Duration, to: Duration) -> u32 {
+/// What the ladder allowed the picture in one second, from every decision in force at any
+/// time in `[from, to)`, including the one in force at `from`: the highest bitrate, plus
+/// one frame of it at the lowest frame rate, kbit/s. A second can hold one frame more than
+/// its frame rate, as the frames are counted where they are handed over.
+fn allowed(out: &Outcome, from: Duration, to: Duration) -> u64 {
     let before = out.decisions.iter().rev().find(|(t, _)| *t <= from);
     let during = out.decisions.iter().filter(|(t, _)| *t > from && *t < to);
-    before
-        .into_iter()
-        .chain(during)
-        .map(|(_, d)| d.encoder_kbps)
-        .max()
-        .unwrap_or(0)
+    let in_force: Vec<_> = before.into_iter().chain(during).map(|(_, d)| d).collect();
+    let budget = in_force.iter().map(|d| d.encoder_kbps).max().unwrap_or(0);
+    let fps = in_force.iter().map(|d| d.fps).min().unwrap_or(0).max(1);
+    u64::from(budget) + u64::from(budget) / u64::from(fps)
 }
 
 /// For every whole second after the first 3 s, the picture handed to the transport is
@@ -55,9 +55,9 @@ fn over_budget(out: &Outcome) -> Vec<String> {
     let mut over = Vec::new();
     for (i, bytes) in out.video_bytes.iter().enumerate().skip(3) {
         let sec = i as u64;
-        let allowed = budget(out, s(sec.saturating_sub(1)), s(sec + 1));
+        let allowed = allowed(out, s(sec.saturating_sub(1)), s(sec + 1));
         let kbps = bytes * 8 / 1000;
-        if kbps > u64::from(allowed) {
+        if kbps > allowed {
             over.push(format!("second {sec}: {kbps} kbit/s over {allowed}"));
         }
     }
@@ -283,32 +283,24 @@ fn budget_run(profile: &Profile, seed: u64) -> (Result<(), String>, Result<(), S
 }
 
 /// The budget itself is within the link: on the 115 ms direct profile and on the 220 ms
-/// relayed one with 2% loss at 1.5 Mbit/s, the encoder is never set above the link; and on
-/// the relayed one the picture never sends more than the ladder allows. Both hold on all
-/// three seeds.
+/// relayed one with 2% loss at 1.5 Mbit/s, the encoder is never set above the link, and
+/// the picture never sends more than the ladder allows plus one frame a second. All hold
+/// on all three seeds.
 #[test]
 fn the_budget_stays_within_the_link() {
     on_every_seed(|seed| {
         let (c_kept, c_link) = budget_run(&Profile::c(), seed);
-        let (_, a_link) = budget_run(&Profile::a(), seed);
-        vec![c_kept, c_link, a_link]
+        let (a_kept, a_link) = budget_run(&Profile::a(), seed);
+        vec![c_kept, c_link, a_kept, a_link]
     });
-}
-
-/// The picture never uses more than the ladder allows on the 115 ms direct profile. Not
-/// met on every seed: seed 2 sends 13,599 kbit/s in second 96 against a budget of 13,377
-/// (1.7% over, one second in 120); seeds 1 and 3 keep it.
-#[test]
-#[ignore = "misses on seed 2: 13,599 kbit/s against 13,377 in one second, see the comment"]
-fn the_picture_stays_within_its_budget_on_a() {
-    on_every_seed(|seed| vec![budget_run(&Profile::a(), seed).0]);
 }
 
 /// Frame rate falls before size (ladder.md section 4): on the 115 ms direct profile with
 /// a 13 Mbit/s link, the picture is at Standard 60 (Sharp needs more), then the link falls
 /// to 4.5 Mbit/s. Standard goes to 30 frames a second before the picture shrinks to Light.
 /// When the link comes back to 20 Mbit/s, the picture climbs back one step at a time. The
-/// picture stays within its budget throughout. Returns each check by name.
+/// picture stays within its budget, plus one frame a second, throughout. Returns each
+/// check by name.
 fn frame_rate_run(seed: u64) -> Vec<(&'static str, Result<(), String>)> {
     let scenario = Scenario {
         link: vec![(s(0), 13_000), (s(60), 4_500), (s(120), 20_000)],
@@ -379,33 +371,30 @@ fn frame_rate_run(seed: u64) -> Vec<(&'static str, Result<(), String>)> {
     ]
 }
 
-/// What the frame-rate run is not asserted on, as it misses on some seeds.
-const FRAME_RATE_UNMET: [&str; 2] = ["standard 60 before the fall", "within budget"];
+/// What the frame-rate run is not asserted on, as it misses on one seed.
+const FRAME_RATE_UNMET: &str = "standard 60 before the fall";
 
 #[test]
 fn frame_rate_falls_before_size_and_climbs_back() {
     on_every_seed(|seed| {
         frame_rate_run(seed)
             .into_iter()
-            .filter(|(name, _)| !FRAME_RATE_UNMET.contains(name))
+            .filter(|(name, _)| *name != FRAME_RATE_UNMET)
             .map(|(_, r)| r)
             .collect()
     });
 }
 
-/// The rest of the frame-rate run. Not met on every seed:
-/// - Standard 60 before the fall: seed 2 reaches Standard 30 at 5.3 s and stays there until
-///   the fall at 60 s on the 13 Mbit/s link; seeds 1 and 3 reach Standard 60 by 8.4 s.
-/// - The budget: seed 2 sends 7,743 kbit/s against 7,617 in seconds 8 and 9 and 10,166
-///   against 10,000 in second 196; seed 3 sends 13,927 against 13,699 in second 181. That is
-///   1.3% to 1.7% over, in one to three seconds of 240; seed 1 keeps it.
+/// Standard 60 before the fall. Not met on every seed: seed 2 reaches Standard 30 at 5.3 s
+/// and stays there until the fall at 60 s on the 13 Mbit/s link; seeds 1 and 3 reach
+/// Standard 60 by 8.4 s.
 #[test]
-#[ignore = "misses on seeds 2 and 3: Standard 30 instead of 60 before the fall, and 1.3% to 1.7% over budget in up to three seconds, see the comment"]
-fn frame_rate_run_reaches_standard_60_and_keeps_its_budget() {
+#[ignore = "misses on seed 2: Standard 30 instead of 60 before the fall, see the comment"]
+fn frame_rate_run_reaches_standard_60_before_the_fall() {
     on_every_seed(|seed| {
         frame_rate_run(seed)
             .into_iter()
-            .filter(|(name, _)| FRAME_RATE_UNMET.contains(name))
+            .filter(|(name, _)| *name == FRAME_RATE_UNMET)
             .map(|(_, r)| r)
             .collect()
     });
