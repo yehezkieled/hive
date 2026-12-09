@@ -198,3 +198,14 @@ def test_nothing_typed_is_ever_painted_on_the_page() -> None:
     assert out["paintedOnLock"] == []
     assert out["paintedLater"] == []
     assert out["echoElement"] is False
+
+
+def test_a_paste_is_typed_once_and_the_box_closes_empty() -> None:
+    """A Send that left the box open with its text looked like nothing happened: a second
+    tap typed the text on the PC again."""
+    out = play("a-paste-is-typed-and-the-box-closes")
+    assert out["opened"] is True
+    assert out["typedFrames"] == 1
+    assert out["box"] == {"hidden": True, "text": ""}
+    assert out["note"] == "Typed 6 characters on the PC."
+    assert out["painted"] is False

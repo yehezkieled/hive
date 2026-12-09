@@ -1023,8 +1023,10 @@
   });
   typeEl.addEventListener('input', function () { typeEl.value = ''; });
   function sendText(text) {
-    if (!mayInput()) return;
-    P.textPieces(text).forEach(function (part) { ctl(P.enc.text(gen, part)); });
+    if (!mayInput()) return false;
+    var parts = P.textPieces(text);
+    parts.forEach(function (part) { ctl(P.enc.text(gen, part)); });
+    return parts.length > 0;
   }
 
   keysEl.addEventListener('mousedown', function (e) { if (e.target.closest('button')) e.preventDefault(); });

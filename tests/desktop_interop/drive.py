@@ -1,7 +1,7 @@
 """Drives the desk's Desktop page in Chrome against the Rust test agent, over the Chrome
 DevTools Protocol with trusted input: two taps, offer and answer through the desk, ICE to
 the ICE-lite agent, sign-off (a virtual-authenticator passkey, or DEV_ASSERT on a dev-none
-desk), the picture, a click and three keys shown on the page at once, a tap ringed where it
+desk), the picture, a click and three keys, a tap ringed where it
 landed, the 30 s link test reaching the agent's log, Extend (a fresh passkey touch), a
 network drop until the browser calls the connection failed that comes back to the same
 session, and Close.
@@ -247,10 +247,9 @@ async def main() -> int:
         before = await c.js(PIXELS % (fx, fy))
         await c.click(ox + vw * scale * fx, oy + vh * scale * fy)
         await asyncio.sleep(0.4)
-        for key in (("h", "KeyH", 72, "h"), ("i", "KeyI", 73, "i")):
+        for key in (("h", "KeyH", 72, "h"), ("i", "KeyI", 73, "i"), ("Enter", "Enter", 13, "\r")):
             await c.key(*key)
             await asyncio.sleep(0.1)
-        await c.key("Enter", "Enter", 13, "\r")
         await asyncio.sleep(1.5)
         after = await c.js(PIXELS % (fx, fy))
         await c.shot("03-after-input")
