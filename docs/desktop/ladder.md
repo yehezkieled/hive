@@ -69,6 +69,7 @@ Once every **tick** of 500 ms:
 | `E`: what the link is estimated to carry, in kbit/s | The WebRTC stack's bandwidth estimate (`str0m`: `enable_bwe`, the `EgressBitrateEstimate` event), through the net helper's `FEEDBACK` |
 | Round trip and loss | The same message. Used for the meter and for repair ([section 5](#5-rules-that-hold-at-every-rung)), not for choosing the rung. Loss also decides when the ladder may probe for more ([section 4](#4-choosing-the-rung), "Asking the link for more"). |
 | How much is waiting to be sent, as milliseconds of picture | The net helper's send queue |
+| Whether the link pads the picture now | The net helper's `FEEDBACK`. Decides only whether a probe may start and run ([section 4](#4-choosing-the-rung), "Asking the link for more"). |
 | The view's size | The session helper itself |
 | The path: direct, shared relay, peer relay, unknown | The supervisor, from Tailscale |
 | The largest picture the client can decode | A setting, from the stage 0 iPad probe |

@@ -35,7 +35,7 @@ pub enum Command {
     /// `session-helper [--media <video> <feedback>]`: started by the supervisor only,
     /// with the handle values of its media pipe (section 10.4).
     SessionHelper {
-        /// The end it writes `VIDEO` to and the end it reads `FEEDBACK` from.
+        /// The end it writes `VIDEO` and `RATES` to and the end it reads `FEEDBACK` from.
         media: Option<(u64, u64)>,
     },
 }
