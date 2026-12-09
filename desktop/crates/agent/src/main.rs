@@ -20,6 +20,8 @@ mod elevate;
 mod paths;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod picture;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod queued;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win;

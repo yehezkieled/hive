@@ -27,18 +27,29 @@ use windows_sys::Win32::Security::{
     SID_AND_ATTRIBUTES, SecurityIdentification, SetTokenInformation, TOKEN_ALL_ACCESS,
     TOKEN_MANDATORY_LABEL, TokenIntegrityLevel, TokenPrimary, TokenSessionId, WinLowLabelSid,
 };
+use windows_sys::Win32::System::JobObjects::{
+    CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
+};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_CREATION_FLAGS,
+    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::sys::{last_error, owned, wide};
+use crate::queued::{QueuedWriter, Sent};
+
+/// How many records the net helper may leave unread, beyond what its pipe holds, before
+/// the supervisor ends it. It reads its standard input on a thread of its own, so an
+/// honest helper keeps this near empty; one that stops reading is ended, not waited for.
+const NET_QUEUE: usize = 256;
 
 /// What to start.
 pub struct Spawn<'a> {
@@ -65,6 +76,8 @@ pub struct Extra<'a> {
     /// The desktop it is put on, or `None` to name none (for a program without window
     /// code, which then never opens one).
     pub desktop: Option<&'a str>,
+    /// The job it starts in, or none. It is in the job from its first instruction.
+    pub job: Option<HANDLE>,
 }
 
 /// Starts a process on the interactive window station's default desktop.
@@ -75,6 +88,7 @@ pub fn create_process(spawn: Spawn<'_>) -> io::Result<OwnedHandle> {
             stderr: None,
             inherit: Vec::new(),
             desktop: Some(r"winsta0\default"),
+            job: None,
         },
     )
 }
@@ -90,16 +104,17 @@ pub fn create_process_with(spawn: Spawn<'_>, extra: Extra<'_>) -> io::Result<Own
     }
     handles.extend(&extra.inherit);
 
-    // The attribute list naming the only handles the process inherits.
+    // The attribute list naming the only handles the process inherits, and its job.
+    let attributes = 1 + u32::from(extra.job.is_some());
     let mut list_size = 0usize;
     // SAFETY: a null list with a size pointer asks only for the size needed; the call is
     // documented to fail with ERROR_INSUFFICIENT_BUFFER here.
-    unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut list_size) };
+    unsafe { InitializeProcThreadAttributeList(null_mut(), attributes, 0, &mut list_size) };
     let mut list_buffer = vec![0usize; list_size.div_ceil(size_of::<usize>())];
     let list = list_buffer.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
     // SAFETY: the buffer is at least `list_size` bytes, pointer-aligned, and outlives the
     // list, which is deleted below before the buffer is dropped.
-    if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut list_size) } == 0 {
+    if unsafe { InitializeProcThreadAttributeList(list, attributes, 0, &mut list_size) } == 0 {
         return Err(last_error());
     }
     struct List(LPPROC_THREAD_ATTRIBUTE_LIST);
@@ -121,6 +136,26 @@ pub fn create_process_with(spawn: Spawn<'_>, extra: Extra<'_>) -> io::Result<Own
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
                 handles.as_ptr() as *const c_void,
                 size_of_val(handles.as_slice()),
+                null_mut(),
+                std::ptr::null(),
+            )
+        };
+        if ok == 0 {
+            return Err(last_error());
+        }
+    }
+
+    let jobs: Vec<HANDLE> = extra.job.into_iter().collect();
+    if !jobs.is_empty() {
+        // SAFETY: `jobs` outlives the process creation below, which is where Windows reads
+        // it; its size is given exactly; the job handle is open and the caller's.
+        let ok = unsafe {
+            UpdateProcThreadAttribute(
+                list.0,
+                0,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                jobs.as_ptr() as *const c_void,
+                size_of_val(jobs.as_slice()),
                 null_mut(),
                 std::ptr::null(),
             )
@@ -249,15 +284,41 @@ pub struct Child {
     /// Which start of the helper this is; records and exits from older starts are ignored.
     pub generation: u64,
     process: OwnedHandle,
-    input: Option<File>,
+    input: Option<Input>,
+    /// The net helper's job (10.8), which ends whatever is in it when this handle closes.
+    _job: Option<OwnedHandle>,
+}
+
+/// The pipe to a helper.
+enum Input {
+    /// Written in place: the session helper, which runs as SYSTEM like the service.
+    Direct(File),
+    /// Written by a thread of its own: the net helper, which is not trusted (10.8).
+    Queued(QueuedWriter),
 }
 
 impl Child {
-    /// Writes one record's bytes. False when the helper is gone.
+    /// Writes one record's bytes, or for the net helper queues them. False when the
+    /// helper is gone. A net helper that has stopped reading is ended here, and its queue
+    /// has by then said so ([`start_net`]'s `on_stalled`).
     pub fn send(&mut self, bytes: &[u8]) -> bool {
-        self.input
-            .as_mut()
-            .is_some_and(|i| i.write_all(bytes).and_then(|()| i.flush()).is_ok())
+        match &mut self.input {
+            None => false,
+            Some(Input::Direct(input)) => {
+                input.write_all(bytes).and_then(|()| input.flush()).is_ok()
+            }
+            Some(Input::Queued(input)) => match input.send(bytes) {
+                Sent::Queued => true,
+                Sent::Closed => false,
+                Sent::Full => {
+                    self.input = None;
+                    // SAFETY: the process handle is open and has TERMINATE access, as
+                    // CreateProcessAsUserW returns it.
+                    unsafe { TerminateProcess(self.process.as_raw_handle(), 1) };
+                    false
+                }
+            },
+        }
     }
 
     /// Closes the pipe to the helper (it sees the supervisor gone), waits up to `ms` for
@@ -396,6 +457,7 @@ pub fn start_role(
             stderr: None,
             inherit: media.handles(),
             desktop: Some(r"winsta0\default"),
+            job: None,
         },
     )?;
     // The helper holds its own copies now.
@@ -404,7 +466,8 @@ pub fn start_role(
     Ok(Child {
         generation,
         process,
-        input: Some(File::from(parent_in)),
+        input: Some(Input::Direct(File::from(parent_in))),
+        _job: None,
     })
 }
 
@@ -490,21 +553,52 @@ fn net_token() -> Result<OwnedHandle, String> {
     Ok(cut)
 }
 
+/// A job for the net helper (10.8): it may hold one process, so the helper can start no
+/// other, and closing the job's last handle ends whatever is in it. So when the helper is
+/// ended, or the service dies, nothing of it is left holding its pipes open.
+fn net_job() -> io::Result<OwnedHandle> {
+    // SAFETY: null attributes and a null name give an unnamed job that is not inherited,
+    // with the default access rule (this process's token: LocalSystem).
+    let job = owned(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })?;
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    // SAFETY: the job is open and ours; `limits` is the structure this information class
+    // takes, and its size is given exactly.
+    let ok = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            &limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const c_void,
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error());
+    }
+    Ok(job)
+}
+
 /// Starts the net helper, `hive-desktop-net.exe --media <video> <feedback>`, from the
-/// program's own folder with its low-rights token (10.8), in session 0 with no console and
-/// no desktop. Its standard error goes to `on_log` a line at a time. Records and its exit
-/// go to `on_frame` and `on_exit` as in [`start_role`]. A failure says which step failed
-/// and the Windows error, never more.
+/// program's own folder with its low-rights token (10.8), in a job of its own, in session
+/// 0 with no console and no desktop. Its standard error goes to `on_log` a line at a time.
+/// Records and its exit go to `on_frame` and `on_exit` as in [`start_role`]. `on_stalled`
+/// runs once, on the thread that sends to it, if it stops reading its records: it is ended
+/// then, whether or not its pipes ever close. A failure says which step failed and the
+/// Windows error, never more.
 pub fn start_net(
     generation: u64,
     media: ChildMedia,
     on_frame: impl FnMut(Frame) -> bool + Send + 'static,
     on_exit: impl FnOnce() + Send + 'static,
+    on_stalled: impl FnOnce() + Send + 'static,
     on_log: impl FnOnce(File) + Send + 'static,
 ) -> Result<Child, String> {
     installed().map_err(|e| format!("checking the install folder: {e}"))?;
     let program = crate::paths::NET_PROGRAM;
     let token = net_token()?;
+    let job = net_job().map_err(|e| format!("making its job: {e}"))?;
     let pipes = || -> io::Result<_> { Ok((pipe(true)?, pipe(false)?, pipe(false)?)) };
     let ((child_in, parent_in), (child_out, parent_out), (child_err, parent_err)) =
         pipes().map_err(|e| format!("making its pipes: {e}"))?;
@@ -522,6 +616,7 @@ pub fn start_net(
             stderr: Some(child_err.as_raw_handle()),
             inherit: media.handles(),
             desktop: None,
+            job: Some(job.as_raw_handle()),
         },
     )
     .map_err(|e| format!("starting the net helper: {e}"))?;
@@ -532,6 +627,11 @@ pub fn start_net(
     Ok(Child {
         generation,
         process,
-        input: Some(File::from(parent_in)),
+        input: Some(Input::Queued(QueuedWriter::new(
+            File::from(parent_in),
+            NET_QUEUE,
+            on_stalled,
+        ))),
+        _job: Some(job),
     })
 }

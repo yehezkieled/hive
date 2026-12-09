@@ -251,8 +251,8 @@ impl Win {
     fn new(inbound: Sender<Inbound>) -> Win {
         Win {
             inbound,
-            video_to_net: Arc::default(),
-            feedback_to_session: Arc::default(),
+            video_to_net: Slot::default(),
+            feedback_to_session: Slot::default(),
             net: None,
             pictures: None,
             status: Status {
@@ -284,7 +284,7 @@ impl Host for Win {
         // Its media pipe: VIDEO in from the relay, FEEDBACK out to it.
         let (video_r, video_w) = std::io::pipe().unwrap();
         let (feedback_r, feedback_w) = std::io::pipe().unwrap();
-        *self.video_to_net.lock().unwrap() = Some(Box::new(video_w));
+        self.video_to_net.set(video_w);
         let to_session = self.feedback_to_session.clone();
         thread::spawn(move || relay_feedback(feedback_r, &to_session));
         let feedback: Box<dyn Write + Send> = if self.feedback_stuck {
@@ -345,7 +345,7 @@ impl Host for Win {
         // pipe, relayed to whichever net helper runs.
         let (video_r, mut video_w) = std::io::pipe().unwrap();
         let (mut feedback_r, feedback_w) = std::io::pipe().unwrap();
-        *self.feedback_to_session.lock().unwrap() = Some(Box::new(feedback_w));
+        self.feedback_to_session.set(feedback_w);
         let to_net = self.video_to_net.clone();
         thread::spawn(move || relay_video(video_r, &to_net));
 

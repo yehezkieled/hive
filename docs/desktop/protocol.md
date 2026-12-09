@@ -1334,6 +1334,23 @@ standard input and output, and a pipe for its standard error, which the supervis
 writes to `diag.log` as untrusted text (printable ASCII only, one line at most 200
 characters, at most 30 lines a minute). Its media pipe ([10.4](#104-pipes)) is two more
 inherited handles, named on its command line.
+It starts inside a job object of its own that holds one process at most and ends
+whatever is in it when the supervisor closes it (`JOB_OBJECT_LIMIT_ACTIVE_PROCESS` of 1
+with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, given at creation with
+`PROC_THREAD_ATTRIBUTE_JOB_LIST`). So it can start no process to hold its pipe ends open
+after it, and when it is ended, or the service dies, its ends of every pipe close.
+The supervisor's event loop never waits on the net helper. It writes to its standard
+input from a queue of 256 records on a thread of its own; a net helper that lets the
+queue fill has stopped reading. That is a helper fault, which the supervisor raises
+itself when the queue fills, not when the helper's pipes close: the helper is ended and
+handled as one that stopped by itself
+([4.6](#46-when-a-helper-stops-or-the-screen-changes-hands)), which counts against the
+three restarts in 60 s, once for that helper however its end is then also reported. The
+relay's writes of `VIDEO` to its media pipe are on the relay's own thread, and dropping
+or replacing that pipe never waits for a write in progress.
+`[UNSURE]` that the job attribute is accepted for a process started with
+`CreateProcessAsUserW` and this token on this build: the first install shows it, and a
+failure is the `helper` fault with the error code in `diag.log`.
 `[UNSURE]` that `LogonUserW` gives LocalSystem a `LOCAL SERVICE` token on this build:
 checkpoint 2 shows it, and a failure is the `helper` fault with the error code in
 `diag.log`. If it fails, the fallback is open point 11's: the net helper as its own
