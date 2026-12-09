@@ -36,8 +36,10 @@ async function advance(ms) {
 }
 
 // ---- the page ---------------------------------------------------------------------------------
+const made = [], drawn = [];
 class El {
   constructor(tag, attrs = {}) {
+    made.push(this);
     this.tagName = tag.toUpperCase();
     this.attrs = attrs;
     this.textContent = '';
@@ -62,8 +64,9 @@ class El {
   focus() {}
   setPointerCapture() {}
   getBoundingClientRect() { return { left: 0, top: 0, width: 1920, height: 1440 }; }
-  getContext() { return { clearRect() {}, drawImage() {}, putImageData() {} }; }
+  getContext() { return { clearRect() {}, drawImage() {}, putImageData() {}, fillText(t) { drawn.push(String(t)); }, strokeText(t) { drawn.push(String(t)); } }; }
 }
+globalThis.ImageData = class {};
 const els = {
   dsk: new El('div', {
     'data-on': '1', 'data-dev': '1', 'data-csrf': 'csrf', 'data-identity': V.keys.agent_identity.public,
@@ -134,9 +137,10 @@ async function ready(pc) {
   pc.ch.auth.onmessage({ data: (await P.seal(await agentKey('auth s2c'), 0, frame('READY'))).buffer });
   await settle();
 }
-async function screen(pc, counter = 0, gen = 7) {
+async function screen(pc, counter = 0, gen = 7, desktop = 0) {
   const b = frame('SCREEN');
   b[2] = gen;
+  b[3] = desktop;
   pc.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), counter, b)).buffer });
   await settle();
 }
@@ -231,6 +235,70 @@ const page = () => ({
     win.fire('blur');
     await advance(100);
     out.afterRelease = await moves();
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
+  if (scenario === 'a-tap-shows-at-once-and-nothing-typed-shows') {
+    // The PC's cursor shape and its use, then a tap with touch as a mouse, then keys.
+    for (const [counter, name] of [[1, 'CURSOR_SHAPE'], [2, 'CURSOR_USE']]) {
+      first.ch.ctl.onmessage({ data: (await P.seal(await agentKey('ctl s2c'), counter, frame(name))).buffer });
+      await settle();
+    }
+    const tapEl = byId('dsk-tap'), cur = byId('dsk-cursor');
+    const look = () => ({ cursor: cur.hidden ? null : cur.style.transform, ring: tapEl.hidden ? null : [tapEl.style.left, tapEl.style.top] });
+    finger('pointerdown', 1, 500, 400);
+    finger('pointerup', 1, 500, 400);
+    await settle();
+    out.tapped = look();
+    await advance(500);
+    out.later = look();
+    // Typed with a keyboard and with the on-screen keyboard, on the desktop then the lock screen.
+    const secrets = ['zqx', 'jXqZzQ', 'xjq', 'QzJxqZ'];
+    const texts = () => made.flatMap((el) => [el.textContent, el.value, ...Object.values(el.attrs)]).concat(drawn).filter((t) => t != null).map(String);
+    const shown = new Set(texts());
+    const painted = () => {
+      const fresh = texts().filter((t) => !shown.has(t));
+      return secrets.filter((s) => Array.from(s).some((ch) => fresh.some((t) => t.includes(ch))));
+    };
+    const type = async (keys, text) => {
+      for (const ch of keys) {
+        const code = 'Key' + ch.toUpperCase();
+        doc.fire('keydown', { code, key: ch });
+        doc.fire('keyup', { code, key: ch });
+      }
+      byId('dsk-type').fire('beforeinput', { inputType: 'insertText', data: text });
+      await settle();
+    };
+    const before = first.ch.ctl.sent.length;
+    await type(secrets[0], secrets[1]);
+    out.paintedOnDesktop = painted();
+    await advance(200);
+    await screen(first, 3, 7, 1);
+    await type(secrets[2], secrets[3]);
+    out.paintedOnLock = painted();
+    await advance(2000);
+    out.paintedLater = painted();
+    out.typedFrames = first.ch.ctl.sent.length - before;
+    out.echoElement = 'dsk-echo' in els;
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
+  if (scenario === 'a-paste-is-typed-and-the-box-closes') {
+    const box = byId('dsk-paste'), text = byId('dsk-paste-text'), secret = 'zqXjQZ';
+    const open = new El('button', { id: 'dsk-paste-open' });
+    open.id = 'dsk-paste-open';
+    byId('dsk-keys').fire('click', { target: { closest: () => open } });
+    await settle();
+    out.opened = !box.hidden;
+    text.value = secret;
+    const before = first.ch.ctl.sent.length;
+    byId('dsk-paste-send').fire('click');
+    await settle();
+    out.typedFrames = first.ch.ctl.sent.length - before;
+    out.box = { hidden: box.hidden, text: text.value };
+    out.note = byId('dsk-note').textContent;
+    out.painted = made.flatMap((el) => [el.textContent, el.value, ...Object.values(el.attrs)]).concat(drawn)
+      .some((t) => t != null && String(t).includes(secret));
     process.stdout.write(JSON.stringify(out));
     process.exit(0);
   }

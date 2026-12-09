@@ -190,6 +190,12 @@ background:#000;touch-action:none;user-select:none;-webkit-user-select:none;-web
 .dstage video{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
 .dcur{position:absolute;left:0;top:0;pointer-events:none;image-rendering:pixelated}
 .dcur[hidden]{display:none}
+.dtap{position:absolute;left:0;top:0;margin:-22px 0 0 -22px;width:44px;height:44px;border:2px solid #fff;border-radius:50%;
+box-shadow:0 0 0 1px rgba(0,0,0,.55);pointer-events:none;opacity:0}
+.dtap[hidden]{display:none}
+.dtap.is-on{animation:dtap .4s ease-out}
+@keyframes dtap{from{opacity:1;scale:.35}to{opacity:0;scale:1}}
+@media (prefers-reduced-motion:reduce){.dtap.is-on{animation:none;opacity:.8;scale:.5}}
 .dmsg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;margin:0;
 padding:24px;background:rgba(10,8,6,.82);color:#f3ead8;font:600 15px/1.5 var(--ft);text-align:center}
 .dmsg[hidden],.dmsg button[hidden]{display:none}
@@ -323,6 +329,7 @@ def render_desktop(ctx: Ctx, view: DesktopView | None, backup: str = "") -> str:
         "<div class=dwrap id=dsk-wrap tabindex=0 aria-label='The PC’s screen. Keys typed here go to the PC.'>"
         "<div class=dstage id=dsk-stage><video id=dsk-video autoplay playsinline muted></video></div>"
         "<canvas class=dcur id=dsk-cursor width=1 height=1 hidden></canvas>"
+        "<span class=dtap id=dsk-tap hidden></span>"
         "<div class=dlock id=dsk-lock hidden role=status><b></b><span></span>"
         "<button type=button class='btn btn--s btn--sm'>Touch passkey</button></div>"
         "<div class=dmsg id=dsk-msg role=status><span id=dsk-msg-text></span>"

@@ -1,8 +1,10 @@
 """Drives the desk's Desktop page in Chrome against the Rust test agent, over the Chrome
 DevTools Protocol with trusted input: two taps, offer and answer through the desk, ICE to
 the ICE-lite agent, sign-off (a virtual-authenticator passkey, or DEV_ASSERT on a dev-none
-desk), the picture, a click and three keys, Extend (a fresh passkey touch), a network drop
-until the browser calls the connection failed that comes back to the same session, and Close.
+desk), the picture, a click and three keys, a tap ringed where it
+landed, the 30 s link test reaching the agent's log, Extend (a fresh passkey touch), a
+network drop until the browser calls the connection failed that comes back to the same
+session, and Close.
 
 Writes ``result.json`` and screenshots into the run folder and exits 0 only when every step
 passed.
@@ -50,6 +52,14 @@ PIXELS = """(() => { const v = document.getElementById('dsk-video');
   let n = 0; for (let i = 0; i < s.length; i += 4) n += s[i] > 128 ? 1 : 0;
   return {block: [p[0], p[1], p[2]], strip: n}; })()"""
 
+# The tap ring, before the picture catches up: where the ring's centre is and, when the
+# cursor is drawn, where its corner is (the test agent's pointer has its hot spot there),
+# both on the page.
+RING = """(() => { const e = document.getElementById('dsk-tap'); if (e.hidden) return null;
+  const r = e.getBoundingClientRect(), k = document.getElementById('dsk-cursor');
+  const c = k.hidden ? null : k.getBoundingClientRect();
+  return {ring: [r.x + r.width / 2, r.y + r.height / 2], cursor: c && [c.x, c.y]}; })()"""
+
 # A read-only handle on the page's peer connection, for getStats and its configuration.
 HOOK = """(() => { const P = window.RTCPeerConnection;
   window.RTCPeerConnection = function (c) { const pc = new P(c); window.__pc = pc;
@@ -96,6 +106,11 @@ class CDP:
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             extra = {} if kind == "mouseMoved" else {"button": "left", "clickCount": 1}
             await self("Input.dispatchMouseEvent", type=kind, x=x, y=y, **extra)
+
+    async def tap(self, x: float, y: float) -> None:
+        points = [{"x": x, "y": y, "id": 1}]
+        await self("Input.dispatchTouchEvent", type="touchStart", touchPoints=points)
+        await self("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
 
     async def key(self, key: str, code: str, vk: int, text: str) -> None:
         d = {"key": key, "code": code, "windowsVirtualKeyCode": vk}
@@ -252,13 +267,45 @@ async def main() -> int:
             after=after["strip"],
         )
 
+        # A tap with a finger (touch as a mouse) rings where it landed and puts the cursor
+        # there, before the picture shows it.
+        tx, ty = ox + vw * scale * 0.375, oy + vh * scale * 0.6
+        await c.tap(tx, ty)
+        await asyncio.sleep(0.05)  # the ring grows about its centre, so the centre holds
+        ringed = await c.js(RING)
+        await c.shot("04-tapped")
+        step(
+            "a tap rings where it landed and the cursor goes there",
+            ringed is not None
+            and abs(ringed["ring"][0] - tx) < 1.5
+            and abs(ringed["ring"][1] - ty) < 1.5
+            and (
+                ringed["cursor"] is None
+                or (abs(ringed["cursor"][0] - tx) < 1.5 and abs(ringed["cursor"][1] - ty) < 1.5)
+            ),
+            ring=ringed,
+            at=[tx, ty],
+        )
+
+        # The link test (checkpoint 3.4): 30 s of the page's own figures, in the agent's log.
+        await c.js("document.getElementById('dsk-test').click()")
+        await asyncio.sleep(31.5)
+        st = await c.js(STATE)
+        reports = [line for line in agent_log().splitlines() if "link-report conn=1 s=30 " in line]
+        step(
+            "the link test reaches the agent's log",
+            len(reports) == 1 and (st["note"] or "").startswith("Link test sent"),
+            report=reports,
+            note=st["note"],
+        )
+
         if not DEV:
             await c.js("document.getElementById('dsk-extend').click()")
             await asyncio.sleep(2.5)
             st = await c.js(STATE)
             creds = await c("WebAuthn.getCredentials", authenticatorId=authenticator)
             counts = [x["signCount"] for x in creds["credentials"]]
-            await c.shot("04-extended")
+            await c.shot("05-extended")
             step(
                 "Extend asks for a fresh passkey touch",
                 counts == [2] and "touch conn=1 verified=true" in agent_log(),
@@ -278,7 +325,7 @@ async def main() -> int:
         await asyncio.sleep(max(0.0, 12 - (loop.time() - t0)))
         link(True)
         st, back = await until(c, lambda s: (s["w"] or 0) > 0 and s["bar"] == "live", 45)
-        await c.shot("05-came-back")
+        await c.shot("06-came-back")
         step(
             "a network drop comes back to the same session",
             lost and back and "came_back=true" in agent_log(),
@@ -290,7 +337,7 @@ async def main() -> int:
         await c.js("document.getElementById('dsk-close').click()")
         st, ok = await until(c, lambda s: s["bar"] != "live", 8)
         await asyncio.sleep(1)
-        await c.shot("06-closed")
+        await c.shot("07-closed")
         step("Close ends the session", ok and "end reason=1 word=closed" in agent_log(), **st)
         return finish(out, c)
 

@@ -172,3 +172,40 @@ def test_the_dev_profile_still_refuses_an_answer_from_a_lan_address() -> None:
         "state": "Not open",
         "sockets": 1,
     }
+
+
+def test_a_tap_shows_here_before_the_picture_catches_up() -> None:
+    """Over a 200 ms round trip the picture shows a tap late: the page shows it now.
+
+    A tap with touch as a mouse moves the PC's cursor, drawn here, to the finger at once and
+    rings where it landed.
+    """
+    out = play("a-tap-shows-at-once-and-nothing-typed-shows")
+    # the cursor's hot spot (0, 1) sits on the finger
+    assert out["tapped"] == {"cursor": "translate(500px,399px)", "ring": ["500px", "400px"]}
+    assert out["later"] == {"cursor": "translate(500px,399px)", "ring": None}
+
+
+def test_nothing_typed_is_ever_painted_on_the_page() -> None:
+    """The page cannot know which PC field has focus, so it would show a ``sudo`` password.
+
+    Characters typed with a keyboard and with the on-screen keyboard, on the desktop and on
+    the lock screen, go to the PC and appear in no element's text and no canvas text draw.
+    """
+    out = play("a-tap-shows-at-once-and-nothing-typed-shows")
+    assert out["typedFrames"] >= 14  # 6 keys down and up, and the two typed texts
+    assert out["paintedOnDesktop"] == []
+    assert out["paintedOnLock"] == []
+    assert out["paintedLater"] == []
+    assert out["echoElement"] is False
+
+
+def test_a_paste_is_typed_once_and_the_box_closes_empty() -> None:
+    """A Send that left the box open with its text looked like nothing happened: a second
+    tap typed the text on the PC again."""
+    out = play("a-paste-is-typed-and-the-box-closes")
+    assert out["opened"] is True
+    assert out["typedFrames"] == 1
+    assert out["box"] == {"hidden": True, "text": ""}
+    assert out["note"] == "Typed 6 characters on the PC."
+    assert out["painted"] is False

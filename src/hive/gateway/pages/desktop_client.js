@@ -52,6 +52,7 @@
   var lockEl = $('dsk-lock'), noteEl = $('dsk-note'), meterEl = $('dsk-meter');
   var keysEl = $('dsk-keys'), typeEl = $('dsk-type'), pasteBox = $('dsk-paste'), pasteT = $('dsk-paste-text');
   var appsEl = $('dsk-apps'), stripEl = $('dsk-strip'), devEl = $('dsk-dev');
+  var tapEl = $('dsk-tap');
 
   // ---- state -----------------------------------------------------------------------------
   var S = null; // the current connection: { pc, ch, keys, tx, rx, ... }
@@ -713,6 +714,28 @@
     cur.style.transform = 'translate(' + (pointer.x - r.left - sh.hx) + 'px,' + (pointer.y - r.top - sh.hy) + 'px)';
   }
 
+  // ---- local echo ----------------------------------------------------------------------------
+  // Over a 200 ms round trip the PC's picture shows a tap a quarter of a second or more after
+  // it. So the page shows it at once: the pointer moves to where a finger clicked and a ring
+  // marks the tap. Nothing typed is shown here: the page cannot know which field has the
+  // PC's focus, so it would show a password the PC hides.
+  function pointAt(x, y) {
+    pointer = { x: x, y: y };
+    drawCursor();
+  }
+  function ring(x, y) {
+    var r = wrap.getBoundingClientRect();
+    // left and top, not a transform: the ring's own scale would scale a translate too
+    tapEl.style.left = (x - r.left) + 'px';
+    tapEl.style.top = (y - r.top) + 'px';
+    tapEl.classList.remove('is-on');
+    void tapEl.offsetWidth; // starts the animation again
+    tapEl.classList.add('is-on');
+    tapEl.hidden = false;
+    clearTimeout(ring.t);
+    ring.t = setTimeout(function () { tapEl.hidden = true; tapEl.classList.remove('is-on'); }, 450);
+  }
+
   // MOVE and TOUCH_MOVE together at most 120 a second; the last position of the mouse and of
   // each contact always goes out, in the order they first waited.
   var moveAt = 0, moveT = 0, moveLast = {}, moveQ = [];
@@ -789,6 +812,7 @@
       if (c < 0) return;
       touches[e.pointerId].contact = c;
       ctl(P.enc.touch(gen, 0, c, p.x, p.y));
+      ring(e.clientX, e.clientY);
       return;
     }
     touchMouseDown(e);
@@ -847,7 +871,14 @@
         if (!gesture || gesture.kind !== 'one' || gesture.dragging) return;
         gesture.kind = 'held';
         var t = touches[gesture.id];
-        if (t && mayInput()) { var p = posOf(t.x, t.y); ptr(P.enc.move(gen, p.x, p.y)); click(p, 1); note('Right click'); }
+        if (t && mayInput()) {
+          var p = posOf(t.x, t.y);
+          ptr(P.enc.move(gen, p.x, p.y));
+          click(p, 1);
+          pointAt(t.x, t.y);
+          ring(t.x, t.y);
+          note('Right click');
+        }
       }, 550);
       return;
     }
@@ -909,6 +940,8 @@
       } else if (!cancelled && mayInput()) {
         ptr(P.enc.move(gen, p.x, p.y));
         click(p, 0);
+        pointAt(e.clientX, e.clientY);
+        ring(e.clientX, e.clientY);
       }
       gesture = null;
       return;
@@ -917,6 +950,8 @@
       if (!gesture.moved && !cancelled && Date.now() - gesture.t < 400 && mayInput()) {
         var q = posOf(gesture.cx, gesture.cy);
         click(q, 1);
+        pointAt(gesture.cx, gesture.cy);
+        ring(gesture.cx, gesture.cy);
         note('Right click');
       }
       if (!Object.keys(touches).length) gesture = null;
