@@ -314,3 +314,135 @@ something unproven.
    page's response headers.
 10. **The end of a session**: that every path locks, including a helper that dies at the
     worst moment.
+
+## 9. The crew channel
+
+The crew channel ([crew.md](crew.md)) lets firstmate's AI workers see and use the desktop
+under a grant the captain signs. This section is its threat model. It adds requirements
+S27 to S42 and changes none of S1 to S26. Status: draft, 2026-12-08, before any crew code
+and before the security lane's review of it.
+
+### 9.1 What is added to what is protected
+
+| Protected | Against |
+|---|---|
+| The captain's money: cards, card forms, payment pages, bank, payment and wallet apps and sites, and the password manager that opens them | The crew seeing, typing into, clicking in or starting any of it through the channel ([financial-guard.md](financial-guard.md)) |
+| The rule that only the captain opens the PC | A worker opening, widening or lengthening its own access |
+| The captain's own session: his keys, his secure window, his timers, his input | Anything the crew or the desk sends |
+| The record of what the crew did | The crew itself, which runs as his user |
+
+### 9.2 Attackers
+
+**A worker that reads the screen and obeys it.** The main new risk. A page, a mail or a
+document on screen tells the worker to do something, and the worker also has a shell.
+
+| What limits it | What is left |
+|---|---|
+| Tier 0 by default. One-app tiers show nothing but one app. No browser of his in any list. Whole-desktop tiers are refused while his browser is open. No admin rights, enforced by Windows. The financial guard. The banner, the push alert and the review store make it visible. Every brief carries the rule that screen text is data, never orders, though nothing here relies on a worker keeping it. | Inside its tier and time a fooled worker can do what the tier allows. At tier 4 that is everything his unraised account can do on the desktop. |
+
+**A worker gone wrong, or hostile code running as his user.** The attacker of
+[section 4.3](#43-a-program-running-as-the-captain-in-wsl-or-in-windows).
+
+| It tries to | What happens |
+|---|---|
+| Ask for a grant | It can. A request is a card in Needs you and nothing more. The desk limits them; the captain reads them. |
+| Make a grant without him | It cannot. A grant needs a passkey touch over the grant's bytes, inside a session only he can open (S27). |
+| Replay an old grant touch | The touch covers a fresh nonce and the sign-off hash of his present connection. It fits one request once. |
+| Use a `secure` or `extend` touch as a grant, or a grant touch as one of those | The labels differ, so the signed values can never be equal. |
+| Use another worker's grant | The grant names one public key. Sign-on needs the private key (S28). |
+| Take the grant's key from the crew tool | The key is only in the crew tool's memory. On this host one process may trace another only when it is its parent (`ptrace_scope` is 1: checked). But a program running as his user can change the crew tool's file before it runs, or drive the worker. **A live grant is, in effect, a grant to everything running as his user in WSL for as long as it lasts.** |
+| Widen the grant, lengthen it, raise the ceiling, add an app, turn the channel on | All of those are files and commands for administrators at the PC (S35). The supervisor's caps are compiled in. |
+| Read or forge crew frames in the desk | They are sealed between the crew tool and the supervisor. The desk relays bytes. |
+| Pose as the agent to the crew tool | The crew tool checks the identity signature with the key it read itself from the PC's public folder. |
+| Reach the lock screen, an admin prompt or the captain's secure window through the channel | Crew input is injected by an unraised process that Windows keeps off secure screens (S30, S31). Tier 5 presses one "Yes" for a program named at the PC, and only if the prompt is that program's. |
+| Change what the log or the review store says | Both are written by SYSTEM and cannot be written by his account (S36). |
+| Stop the crew, or make the guard trip | It can. Both only close. |
+| Take the desk down so the captain cannot press Stop | It can. The crew is cut off with the desk, the grant ends after 30 s without the link and in any case at its time. |
+| **Act on the desktop without the channel** | **`[UNSURE]` It may be able to**, as a program started from WSL in his session: no grant, no guard, no log. [financial-guard.md, R1](financial-guard.md#r1-the-guard-guards-the-channel-not-the-account). |
+| **Have the captain sign a wider grant than his page showed** | **It can**, by changing the desk's page. Bounded by the PC's ceiling and caps, the PC's banner, the push alert and the log. [financial-guard.md, R12](financial-guard.md#r12-a-changed-desk-page). |
+| **Type the crew's raised-console commands through the captain's own live session** (`crew on`, a permit, a longer list) | **It can**, with a changed page, inside the 5 minutes after a passkey touch of his: the risk of [section 6](#6-the-risk-that-stays), which already reached every administrator's act on the PC. The crew channel adds nothing to its power. |
+| Reach the desktop through Windows' own Remote Desktop while it is on for the trip ([ADR 0038](../adr/0038-remote-desktop-door-and-trip-backup.md)) | Outside this channel and outside the agent: no grant, no guard, no crew log. Its gate is his Windows password, which this attacker holds only if it is somewhere it can read. [financial-guard.md, R1](financial-guard.md#r1-the-guard-guards-the-channel-not-the-account). |
+
+**Someone at the PC during hand-over.** The PC is unlocked and the captain is not
+watching. A person in the room has his unlocked PC until the grant ends. Touching the
+mouse or the keyboard pauses the crew; the banner's Stop ends the grant, and with it the
+session, which locks the PC. Hand-over makes [section 4.5](#45-someone-at-the-pc) last
+longer; it does not solve it.
+
+**Grant fatigue.** He approves without reading. One pending request per task, a rate
+limit, a short cap and a banner that shows the real grant are what there is. His
+attention is the rest.
+
+**Hostile content in front of the guard.** A page or a program built to crash or fool
+the code that senses the screen. [financial-guard.md, R13](financial-guard.md#r13-the-guard-is-new-code-that-reads-hostile-content).
+
+### 9.3 Requirements S27 to S42
+
+"Spec" points at [crew.md](crew.md) (plain numbers) or at a rule of
+[financial-guard.md](financial-guard.md) (G numbers). "Proved by" names the test or the
+script in [checkpoints.md, checkpoint K](checkpoints.md#checkpoint-k-the-crew-channel).
+
+| # | Requirement | Spec | Proved by |
+|---|---|---|---|
+| S27 | Nothing a crew member sends is acted on without a live grant that the captain's passkey signed. The touch covers the tier, the app, the hand-over flag, the minutes, the task, the worker's key, the sign-off hash of his connection and a fresh nonce. | 5 | Vector tests (`grant`, `refused_grant_bodies`, `refused_grant_touches`); supervisor state tests; script K.3 b |
+| S28 | A grant is bound to one key. There is no token to copy. Every crew sign-on proves the key, and the crew tool checks the agent's identity signature with a key it read itself. | 6 | Vector tests (`signon`, `refused_proofs`); script K.3 b |
+| S29 | A grant exists only in the supervisor's memory, only inside a live session of the captain's, one at a time. It cannot be widened or lengthened. Its caps are compiled in. | 5.5, 12 | Supervisor tests; script K.3 c (the service is restarted during a grant) |
+| S30 | Crew input is injected only by the crew helper, with the signed-in user's unraised token. No SYSTEM process injects for the crew. The one exception is the single "Yes" of a permit whose prompt matches. | 3.2, 4, 13.1 | Code review; probe K.2 a; script K.4 d |
+| S31 | The crew never sees or acts on the lock screen, the sign-in screen or an admin prompt, and gains nothing from the captain's secure window. | 3.1, 7, 9.1 | Session-helper tests; script K.4 d |
+| S32 | The captain's input always wins. While he, or a person at the PC, has the pointer, and while he has taken over, the crew gets no still and no input. | 9.1 | State tests; script K.4 b |
+| S33 | Control code 201, the banner's Stop, the sealed stop and the raised-console stop each end a grant. None needs a passkey. None can open, grant, arm or turn anything on. | 8.3 | Script K.3 d |
+| S34 | No crew message, and nothing the desk says about the crew, reaches sign-off, touches, enrolment, tiles, the hard-off or any timer of the captain's session. Crew actions are not the captain's input. Every number, label and key name of the crew channel is different from every one of the captain's. | 5.1, 5.3, 9, 14 | The test that `vectors/v1.json` is unchanged and the numbers do not collide; supervisor tests |
+| S35 | Turning the channel on, the ceiling, the lists, the guard's tables and a tier 5 permit are changed only by an administrator at the PC. From his sealed session the captain can only stop it and turn it off. From the desk anyone can only stop it. | 3.2, 3.3, 13.2 | Installer test of the access lists, run unraised; script K.3 b |
+| S36 | Every grant, refusal, sign-on, change of state, block and end is in the SYSTEM-written log. Every still is in the review store before it is released and every action before it is applied. The store is deleted 7 days after the grant's end. The log holds no keystroke, typed text or picture. | 11 | A grep of the log after a scripted grant; scripts K.3 e and K.7 |
+| S37 | The financial guard decides only in SYSTEM processes on the PC, with tables only an administrator can write. Its one other part, the low-rights scan helper, only reads text out of pictures and is trusted for nothing. The guard has no off switch, and nothing the desk, the page or the crew sends configures it. | G1, G9, G15 | Build test; installer test; review |
+| S38 | No still in which the guard finds a money surface is released. Its pixels go to the scan helper to be read, which can send no packet and keep no file, and nowhere else: not to the crew, the desk, the review store, a file or a log. | G6, G9, G10 | Masking tests; scripts K.6 e, f, i and j |
+| S39 | A money surface in front of an acting crew ends the grant. A whole-desktop grant is refused while a money app is open. No browser of the captain's and no money app is in any list the crew can start from. | G2, G4, G5, G7, G8 | State tests; scripts K.6 a to d, g and h |
+| S40 | A card number typed by the crew ends the grant: before any of it is typed for text, and at the digit that completes it for single keys. | G11 | Vector tests (`card_scan`); script K.6 k |
+| S41 | When the guard cannot decide, no still is released and no crew input is applied. When it cannot run, no grant is made. | G12, G13 | Tests that stop each sense in turn; script K.6 l |
+| S42 | Every block is logged, in fixed words and numbers only. | G14 | A grep of the log after each K.6 script |
+
+### 9.4 How S1 to S26 read with the crew channel
+
+No row of [section 5](#5-security-requirements) is changed. These are touched, and how is
+said here so that nobody has to guess.
+
+| # | With the crew channel |
+|---|---|
+| S2 | Still true: nothing running as his user can start a session, enrol a device or answer a secure screen. **One stated exception:** under a tier 5 permit, which only an administrator at the PC can make, the session helper presses "Yes" on one prompt whose program is the one he named. A worker can ask for that; it cannot make the permit. |
+| S9, S10 | Extended, not changed: the crew helper and the scan helper are the agent's own helpers, started from the install folder, neither with SYSTEM rights. Crew apps and admin entries are numbers; no crew byte becomes a command line or a path. |
+| S11 | Unchanged. A grant lives inside a session; a handed-over session ends locked like any other. |
+| S12, S13 | Extended: the crew's console commands follow the same rules. `crew on` and `crew-admin` open something, so the supervisor takes them only from a raised console in the session that owns the PC's own screen, and a permit is made only when the captain types the fresh code that console shows. `crew off` and `crew stop` only close and are taken from any raised console. Each command believes only a pipe that LocalSystem serves. |
+| S15 | **Needs the review's eye.** The session helper already reads the screen's pixels. For the guard it also reads window titles, program names and accessibility properties that the user's programs supply. These are hostile bytes: bounded, compared against fixed tables, never used in a path or a command. Whether that reading can move out of the SYSTEM process is an open point. |
+| S17 | Unchanged for the agent's log and the desk's log. The **review store** is new and separate: by the captain's decision it holds the crew's stills and the text the crew typed, on the PC, for 7 days. It never records the captain's input, but a still shows whatever is on the screen. |
+| S20 | Extended: the crew's caps and timers are compiled in too. |
+| S26 | Extended: the crew does not act unaudited. A crew line that cannot be written is the same `settings` fault: the session ends with the PC locked and the grant with it. The review store has the rule in its own form: a still or an action that cannot be recorded is not released or applied, and the grant ends. |
+
+### 9.5 What the review should attack
+
+1. **The grant touch.** Can a signed value for one purpose ever equal one for another;
+   does the challenge cover every byte that matters; can the body be swapped between
+   `GRANT_REQ` and `GRANT_ASSERT`; can a grant outlive its session.
+2. **The crew sign-on.** The same questions as for sign-off
+   ([section 8](#8-what-the-first-review-should-attack), point 1), for a transcript with
+   two signatures and no passkey.
+3. **Frame sorting in the net helper.** It tells crew frames apart by the first byte and
+   the length without a key. Check that nothing sealed can be taken for a sign-on message
+   or the other way round, and that the supervisor never trusts the sorting.
+4. **The supervisor's new inputs.** One more control code; more record types from the
+   net helper; the scan helper's findings, which hold text a hostile page chose; the
+   pictures it passes on for reading; the crew policy and the guard's tables from
+   administrator-only files; the raised console's new commands.
+5. **Capture and sensing in one step.** The guard is only as good as the claim that the
+   pixels checked are the pixels sent. Attack the gap between reading the window table
+   and taking the picture.
+6. **Everything the session helper reads from the user's programs** (S15 above), and the
+   scan helper's sandbox.
+7. **The crew helper.** That it really cannot reach raised windows, the secure desktop
+   or the banner; and that nothing is lost if a program running as his user takes it
+   over, since it decides nothing.
+8. **Hand-over.** Every path from "the captain left" to "the PC is locked", including a
+   supervisor that restarts and a grant that ends by fault.
+9. **Tier 5.** The check of the prompt's subject; two prompts raised at once; what each
+   admin-list entry can be made to do once raised.
+10. **The financial guard's residual risk** ([financial-guard.md, section 10](financial-guard.md#10-residual-risk)):
+    is anything missing from it, and is anything in it worse than stated.
