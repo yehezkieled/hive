@@ -94,8 +94,9 @@ sleep 70; grep -cE 'https?://' /mnt/c/ProgramData/HiveAdmin/audit.log
 
 ### 3. Renew the Claude sign-in (5 minutes)
 
-The Claude sign-in on this PC ends on **21 Nov 2026 at about 16:51 AEDT**.
-After that every agent stops until someone renews it at the PC.
+The Claude sign-in on this PC ends on a fixed date; the desk's
+[Sign-ins page](signins.md) shows it. After that every agent stops until
+someone renews it at the PC.
 
 | # | Do this | You should see |
 |---|---|---|
@@ -103,7 +104,7 @@ After that every agent stops until someone renews it at the PC.
 | 2 | Type `/login` and press Enter. Pick the Claude account (subscription) option. | A link. |
 | 3 | Open the link (Ctrl+click), sign in, approve. | A code. |
 | 4 | Copy the code, paste it into the Ubuntu window, press Enter. | "Login successful". |
-| 5 | Type `/exit`. Then run `claude auth status`. | A login expiry date well after 21 Nov 2026. |
+| 5 | Type `/exit`. Then run `claude auth status`. | A login expiry date later than before. |
 
 ### 4. BIOS: power on after a power cut (5 minutes, optional but advised)
 

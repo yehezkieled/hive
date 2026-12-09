@@ -20,7 +20,8 @@ if ($errors.Count -gt 0) { throw "parse errors in installer: $($errors | ForEach
 
 $wanted = @(
   'ConvertTo-WindowsArgument', 'Merge-IniLines', 'Get-HiveAccountSid',
-  'Get-TaskFingerprint',
+  'Get-TaskFingerprint', 'Test-HiveTaskMatches', 'Get-HiveTaskFolder',
+  'Initialize-HiveTaskFolder', 'Add-Result', 'Get-HiveFileHash',
   'New-HiveAutologonStartInfo', 'Test-HiveRegistryValueMatches',
   'Test-HiveTaskEnabled', 'Test-HiveAutologonConfigured'
 )
@@ -105,6 +106,85 @@ Assert-Equal $true (Test-HiveTaskEnabled $task) 'enabled scheduled task is eligi
 $task.State = 'Disabled'
 Assert-Equal $false (Test-HiveTaskEnabled $task) 'disabled scheduled task does not match'
 
+# The lock task the captain registered by hand (Register-ScheduledTask -TaskPath '\Hive\'),
+# as Get-ScheduledTask reads it on the PC: System32 capitalised, the principal unqualified.
+$lockExpected = 'C:\Windows\system32\rundll32.exe|user32.dll,LockWorkStation|S-1-5-21-10-20-30-2001|Interactive|Limited|MSFT_TaskLogonTrigger|S-1-5-21-10-20-30-2001'
+$handLockTask = [pscustomobject]@{
+  Actions = @([pscustomobject]@{ Execute = 'C:\Windows\System32\rundll32.exe'; Arguments = 'user32.dll,LockWorkStation' })
+  Triggers = @([pscustomobject]@{ CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskLogonTrigger' }; UserId = 'PC\hezki' })
+  Principal = [pscustomobject]@{ UserId = 'hezki'; LogonType = 'Interactive'; RunLevel = 'Limited' }
+  State = 'Ready'
+}
+Assert-Equal $true (Test-HiveTaskMatches $handLockTask $lockExpected $testAccountResolver) 'lock task registered by hand under \Hive\ is unchanged'
+Assert-Equal $false (Test-HiveTaskMatches $null $lockExpected $testAccountResolver) 'missing lock task is registered'
+$handLockTask.State = 'Disabled'
+Assert-Equal $false (Test-HiveTaskMatches $handLockTask $lockExpected $testAccountResolver) 'disabled lock task is registered again'
+
+# The admin helper has no trigger: Get-ScheduledTask gives $null Triggers.
+$helperTask = [pscustomobject]@{
+  Actions = @([pscustomobject]@{ Execute = 'helper.exe'; Arguments = '-File x' })
+  Triggers = $null
+  Principal = [pscustomobject]@{ UserId = 'SYSTEM'; LogonType = 'ServiceAccount'; RunLevel = 'Highest' }
+  State = 'Ready'
+}
+Assert-Equal 'helper.exe|-File x|S-1-5-18|ServiceAccount|Highest|' (Get-TaskFingerprint $helperTask) 'task with no trigger fingerprints without error'
+Assert-Equal $true (Test-HiveTaskMatches $helperTask 'helper.exe|-File x|S-1-5-18|ServiceAccount|Highest|') 'registered admin helper task is unchanged'
+
+# Task Scheduler folders. The fake answers as Schedule.Service did on the PC: a path with a
+# doubled backslash ('\\Hive' or '\\') is 0x8007007B, a missing folder 0x80070002.
+$script:taskFolderPattern = '^\\(?:[^\\]+(?:\\[^\\]+)*)?$'
+$script:taskFolders = @{ '\' = $true }
+$script:createdTaskFolders = New-Object System.Collections.Generic.List[string]
+$taskService = New-Object psobject
+$taskService | Add-Member ScriptMethod GetFolder {
+  param([string]$Path)
+  if ($Path -notmatch $script:taskFolderPattern) {
+    throw (New-Object System.Runtime.InteropServices.COMException -ArgumentList 'The filename, directory name, or volume label syntax is incorrect.', -2147024773)
+  }
+  if (-not $script:taskFolders.ContainsKey($Path)) {
+    throw (New-Object System.Runtime.InteropServices.COMException -ArgumentList 'The system cannot find the file specified.', -2147024894)
+  }
+  $folder = [pscustomobject]@{ Path = $Path }
+  $folder | Add-Member ScriptMethod CreateFolder {
+    param([string]$Name)
+    $created = $this.Path.TrimEnd('\') + '\' + $Name
+    $script:taskFolders[$created] = $true
+    $script:createdTaskFolders.Add($created)
+  }
+  $folder
+}
+Assert-Equal '\' (Get-HiveTaskFolder $taskService '\').Path 'root task folder is found'
+Assert-Equal $null (Get-HiveTaskFolder $taskService '\Hive') 'missing \Hive task folder reads as absent'
+$script:taskFolders['\Hive'] = $true
+Assert-Equal '\Hive' (Get-HiveTaskFolder $taskService '\Hive').Path 'existing \Hive task folder is found'
+$folderError = ''
+try { [void](Get-HiveTaskFolder $taskService '\\Hive') } catch { $folderError = $_.Exception.Message }
+Assert-Equal $true ($folderError -like '*syntax is incorrect*') 'invalid task folder path is an error, not absent'
+
+# b3's folder setup, driven through a real ShouldProcess so -WhatIf is the installer's own.
+function Invoke-TestTaskFolderSetup {
+  [CmdletBinding(SupportsShouldProcess)]
+  param()
+  Initialize-HiveTaskFolder $taskService 'b3. Lock at logon' 6>$null
+}
+$script:Results = New-Object System.Collections.Generic.List[object]
+
+$script:taskFolders = @{ '\' = $true }
+Invoke-TestTaskFolderSetup
+Assert-Equal '\Hive' ($script:createdTaskFolders -join ',') 'missing \Hive task folder is created under the root folder'
+Assert-Equal 'b3. Lock at logon=changed' (($script:Results | ForEach-Object { "$($_.Step)=$($_.Status)" }) -join ',') 'creating the \Hive task folder is reported as changed'
+
+$script:createdTaskFolders.Clear(); $script:Results.Clear()
+Invoke-TestTaskFolderSetup
+Assert-Equal 0 $script:createdTaskFolders.Count 'existing \Hive task folder is not created again'
+Assert-Equal 0 $script:Results.Count 'existing \Hive task folder reports nothing'
+
+$script:taskFolders = @{ '\' = $true }
+Invoke-TestTaskFolderSetup -WhatIf
+Assert-Equal 0 $script:createdTaskFolders.Count '-WhatIf creates no task folder'
+Assert-Equal $false $script:taskFolders.ContainsKey('\Hive') '-WhatIf leaves the \Hive task folder absent'
+Assert-Equal 'b3. Lock at logon=would change' (($script:Results | ForEach-Object { "$($_.Step)=$($_.Status)" }) -join ',') '-WhatIf reports the \Hive task folder as would change'
+
 $identityTask = [pscustomobject]@{
   Actions = @([pscustomobject]@{ Execute = 'keepalive.exe'; Arguments = 'loop' })
   Triggers = @([pscustomobject]@{ CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskLogonTrigger' }; UserId = 'PC\hezki' })
@@ -169,6 +249,14 @@ Assert-Equal '[General]|foo=1|instanceIdleTimeout=-1||[wsl2]|swap=0|vmIdleTimeou
 $existing = @('[other]', 'vmIdleTimeout=5')
 $r = Merge-IniLines $existing $want
 Assert-Equal '[other]|vmIdleTimeout=5||[wsl2]|vmIdleTimeout=-1||[general]|instanceIdleTimeout=-1' ($r.Lines -join '|') 'other section untouched'
+
+# Under -WhatIf, Windows PowerShell 5.1's Get-FileHash returns nothing; step e compares hashes.
+$plainHash = Get-HiveFileHash $installPath
+$WhatIfPreference = $true
+try { $previewHash = Get-HiveFileHash $installPath } finally { $WhatIfPreference = $false }
+Assert-Equal 64 "$plainHash".Length 'file hash is a SHA-256 hex string'
+Assert-Equal (Get-FileHash -LiteralPath $installPath -Algorithm SHA256).Hash $plainHash 'file hash matches Get-FileHash outside -WhatIf'
+Assert-Equal $plainHash $previewHash 'file hash is the same under -WhatIf'
 
 Write-Output "passed=$script:passes failed=$script:failures"
 if ($script:failures -gt 0) { exit 1 }
