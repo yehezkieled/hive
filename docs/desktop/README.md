@@ -21,7 +21,8 @@ captain-granted way for firstmate's AI agents to act on the desktop, and the fin
 guard that keeps it away from his money. It is a specification only; no crew code exists.
 It adds to the contract and changes nothing in the captain's own path. The decision
 behind it is
-[ADR 0039](../adr/0039-crew-channel-and-financial-guard.md).
+[ADR 0039](../adr/0039-crew-channel-and-financial-guard.md), amended by
+[ADR 0040](../adr/0040-crew-hand-over-one-app-and-narrower-card-rule.md).
 
 ## What is here
 
