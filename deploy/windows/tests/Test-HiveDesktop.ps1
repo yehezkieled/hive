@@ -69,6 +69,17 @@ Assert-False (Test-HiveSameAccess ($pairing + '(A;OICI;FR;;;WD)') $pairing) 'an 
 Assert-False (Test-HiveSameAccess ($pairing -replace '\(A;OICI;FR;;;S-1-5-21[^)]*\)', '') $pairing) 'a missing entry is not the same'
 Assert-False (Test-HiveSameAccess ($pairing -replace 'FR;;;S-1', 'FA;;;S-1') $pairing) 'a wider right is not the same'
 Assert-False (Test-HiveSameAccess ($pairing -replace '\(A;OICI;FA;;;SY\)', '(A;OICI;FA;;;SY)(A;OICI;FA;;;SY)') $pairing) 'a repeated entry is not the same'
+# What a windows-latest runner read back after the first rehearsed install: a folder's
+# entries in Windows' own order, and the built-in Administrator (the runner's account) as LA.
+$admin = 'S-1-5-21-3844424287-2097225502-1594716964-500'
+$fa = Get-HiveDesktopFolderSddl $admin
+Assert-True (Test-HiveSameAccess 'D:PAI(A;;0x1200a9;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' $fa['']) 'the data folder read back in Windows order is the same'
+Assert-True (Test-HiveSameAccess 'D:PAI(A;OICI;FR;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' $fa['public']) 'the public folder read back in Windows order is the same'
+Assert-True (Test-HiveSameAccess 'D:PAI(A;OICI;0x1200a9;;;WD)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;LS)(A;OICI;FA;;;BA)' (Get-HiveProgramSddl)) 'the program folder read back in Windows order is the same'
+Assert-True (Test-HiveSameAccess 'D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;LA)' $fa['pairing']) 'a built-in Administrator captain read back as LA is the same'
+Assert-True (Test-HiveSameAccess $fa['pairing'] $fa['pairing']) 'a built-in Administrator captain read back by SID is the same'
+Assert-False (Test-HiveSameAccess 'D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;LA)' $pairing) 'LA is not a captain with another account'
+Assert-False (Test-HiveSameAccess 'D:PAI(A;OICI;FA;;;WD)(A;OICI;FA;;;SY)(A;OICI;FR;;;BA)' $fa['public']) 'the same rights on other accounts are not the same'
 Assert-False (Test-HiveSameAccess '' $pairing) 'no rules are not the same'
 Assert-False (Test-HiveSameAccess '(unreadable: access denied)' $pairing) 'unreadable rules are not the same'
 Assert-False (Test-HiveSameAccess 'D:NO_ACCESS_CONTROL' 'D:NO_ACCESS_CONTROL') 'a list with no access control is never accepted'
@@ -88,6 +99,11 @@ $p = @(Get-HiveServiceSddlProblems ($svc -replace 'CR(RC;;;S-1-5-21)', '$1') $SI
 Assert-Equal "the captain's account lacks CR" ($p -join ';') 'a captain who cannot arm is a problem'
 $p = @(Get-HiveServiceSddlProblems ($svc -replace 'CCLCRPWP', 'CCDCLCRPWP') $SID)
 Assert-Equal "the captain's account has DC" ($p -join ';') 'a captain who can change the service is a problem'
+$svcAdmin = Get-HiveDesktopServiceSddl $admin
+$svcLa = $svcAdmin.Replace($admin, 'LA')
+Assert-True (Test-HiveSameAccess $svcLa $svcAdmin) 'service rules naming a built-in Administrator captain as LA are the same'
+Assert-Equal 0 @(Get-HiveServiceSddlProblems $svcLa $admin).Count 'a built-in Administrator captain shown as LA has no problem'
+Assert-Equal 2 @(Get-HiveServiceSddlProblems $svcLa $SID).Count 'LA is not a captain with another account: an extra account, and the captain missing'
 Assert-Equal 'the service has no access rules to read' (@(Get-HiveServiceSddlProblems '' $SID) -join ';') 'empty rules'
 Assert-True (Test-HiveRightsHave 'CCLCRP' 'LC') 'rights are read in pairs'
 Assert-False (Test-HiveRightsHave 'CCLCRP' 'CL') 'a pair is not read across a boundary'

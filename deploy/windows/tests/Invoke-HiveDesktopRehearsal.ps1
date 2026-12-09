@@ -175,9 +175,9 @@ function Test-Verify($Run, [string]$State, [int]$Problems, [string]$Who = 'raise
   Test-Check "verify exits $expectCode" ($Run.Code -eq $expectCode) "exit $($Run.Code)"
 }
 
-function Invoke-AsCaptain([string]$Password, [string]$File, [string[]]$Arguments) {
+function Invoke-AsCaptain([System.Security.SecureString]$Password, [string]$File, [string[]]$Arguments) {
   # A new process as the captain's standard account, unraised (Medium integrity).
-  $cred = New-Object System.Management.Automation.PSCredential ($Captain, (ConvertTo-SecureString $Password -AsPlainText -Force))
+  $cred = New-Object System.Management.Automation.PSCredential ($Captain, $Password)
   $out = Join-Path $Work ('captain-' + [guid]::NewGuid().ToString('N') + '.txt')
   $err = "$out.err"
   $p = Start-Process -FilePath $File -ArgumentList $Arguments -Credential $cred -WorkingDirectory "$Work\captain" -LoadUserProfile -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
@@ -328,9 +328,11 @@ if ($installedOk) {
   Write-Phase '7. the captain, unraised'
   $bytes = New-Object byte[] 24
   [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  $password = 'Hv1!' + [Convert]::ToBase64String($bytes)
+  $password = New-Object System.Security.SecureString
+  foreach ($c in ('Hv1!' + [Convert]::ToBase64String($bytes)).ToCharArray()) { $password.AppendChar($c) }
+  $password.MakeReadOnly()
   try {
-    New-LocalUser -Name $Captain -Password (ConvertTo-SecureString $password -AsPlainText -Force) -AccountNeverExpires -PasswordNeverExpires -Description 'Hive Desktop install rehearsal' | Out-Null
+    New-LocalUser -Name $Captain -Password $password -AccountNeverExpires -PasswordNeverExpires -Description 'Hive Desktop install rehearsal' | Out-Null
     Add-LocalGroupMember -Group 'Users' -Member $Captain -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path "$Work\captain" -Force | Out-Null
     & icacls.exe "$Work\captain" /grant "${Captain}:(OI)(CI)M" | Out-Null

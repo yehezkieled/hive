@@ -153,22 +153,40 @@ function Get-HiveDesktopServiceSddl([string]$OwnerSid) {
 
 function ConvertTo-HiveAccessMeaning([string]$Sddl) {
   # An access list (and the audit list after it, as sc.exe sdshow prints one) as what it
-  # means: whether each is protected, and its entries in order. AI and AR only record how
-  # the list was set, so a protected list Windows reads back as D:PAI is the D:P written.
-  # $null when the text is not such a list.
+  # means: whether each is protected, and its entries. AI and AR only record how the list
+  # was set, so a protected list Windows reads back as D:PAI is the D:P written. The
+  # entries are sorted: Windows hands a folder's entries back in its own order (by
+  # account), and the order of a list decides nothing unless it mixes deny with allow,
+  # which no list wanted here does. $null when the text is not such a list.
   if ($null -eq $Sddl -or $Sddl -cnotmatch '^D:(?<df>(?:P|AI|AR)*)(?<da>(?:\([^()]*\))*)(?:S:(?<sf>(?:P|AI|AR)*)(?<sa>(?:\([^()]*\))*))?$') { return $null }
+  $m = $Matches
+  $sorted = {
+    param([string]$Entries)
+    [string[]]$list = @(foreach ($e in [regex]::Matches($Entries, '\([^()]*\)')) { $e.Value })
+    [Array]::Sort($list, [System.StringComparer]::Ordinal)
+    -join $list
+  }
   $out = 'D:'
-  if ($Matches['df'].Contains('P')) { $out += 'P' }
-  $out += $Matches['da']
-  if ($Matches.ContainsKey('sa')) {
+  if ($m['df'].Contains('P')) { $out += 'P' }
+  $out += & $sorted $m['da']
+  if ($m.ContainsKey('sa')) {
     $out += 'S:'
-    if ($Matches['sf'].Contains('P')) { $out += 'P' }
-    $out += $Matches['sa']
+    if ($m['sf'].Contains('P')) { $out += 'P' }
+    $out += & $sorted $m['sa']
   }
   return $out
 }
 
+function ConvertFrom-HiveAdminAlias([string]$Sddl, [string]$OwnerSid) {
+  # Windows reads the PC's built-in Administrator account (the one ending in -500) back
+  # as LA. When that account is the captain's, LA is put back as the SID that was written.
+  if ($OwnerSid -cmatch '-500$') { return $Sddl -creplace ';LA\)', ";$OwnerSid)" }
+  return $Sddl
+}
+
 function Test-HiveSameAccess([string]$Have, [string]$Want) {
+  $admin = [regex]::Match($Want, ';(S-1-5-21-[0-9]+-[0-9]+-[0-9]+-500)\)')
+  if ($admin.Success) { $Have = ConvertFrom-HiveAdminAlias $Have $admin.Groups[1].Value }
   $h = ConvertTo-HiveAccessMeaning $Have
   $null -ne $h -and $h -ceq (ConvertTo-HiveAccessMeaning $Want)
 }
@@ -179,7 +197,7 @@ function Get-HiveServiceSddlProblems([string]$Sddl, [string]$OwnerSid) {
   # missing the rights the desk needs (query status, user-defined control).
   $problems = @()
   if ([string]::IsNullOrWhiteSpace($Sddl)) { return @('the service has no access rules to read') }
-  $dacl = $Sddl
+  $dacl = ConvertFrom-HiveAdminAlias $Sddl $OwnerSid
   $s = $dacl.IndexOf('S:')
   if ($s -ge 0) { $dacl = $dacl.Substring(0, $s) }
   $owner = $false
