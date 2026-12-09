@@ -44,6 +44,7 @@ $Captain = 'hivecaptain'
 
 $script:Results = New-Object System.Collections.Generic.List[object]
 $script:Phase = ''
+$script:Sums = @{}
 
 function Write-Phase([string]$Name) {
   $script:Phase = $Name
@@ -60,6 +61,10 @@ function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
   $color = 'Red'
   if ($Ok) { $color = 'Green' }
   Write-Host $line -ForegroundColor $color
+}
+
+function Write-PhaseError($Thrown) {
+  Test-Check 'the phase ran to its end' $false "line $($Thrown.InvocationInfo.ScriptLineNumber): $($Thrown.Exception.Message)"
 }
 
 function Invoke-Installer([string]$Script, [string]$Action, [string[]]$Extra = @(), [string]$From = $Work) {
@@ -111,7 +116,10 @@ function Get-HiveWfpFilters {
   & netsh.exe wfp show filters file=$tmp | Out-Null
   [xml]$x = Get-Content -LiteralPath $tmp -Raw
   Remove-Item -LiteralPath $tmp -Force
-  @($x.SelectNodes('//filters/item') | Where-Object { $_.displayData.name -match 'Hive' -or $_.displayData.description -match 'Hive' })
+  @($x.SelectNodes('//filters/item') | ForEach-Object {
+      $said = @($_.SelectNodes('displayData/name | displayData/description') | ForEach-Object { $_.InnerText }) -join ' '
+      if ($said -match 'Hive') { $said }
+    })
 }
 
 function Get-HiveRules {
@@ -129,8 +137,12 @@ function Test-ClosedDoor([string]$When) {
   Test-Check "no firewall rule for the agent $When" ($rules.Count -eq 0) (($rules | ForEach-Object { $_.DisplayName }) -join ', ')
   $udp = @(Get-NetUDPEndpoint -LocalPort 48446 -ErrorAction SilentlyContinue)
   Test-Check "nothing bound on UDP 48446 $When" ($udp.Count -eq 0) (($udp | ForEach-Object { "$($_.LocalAddress) pid $($_.OwningProcess)" }) -join ', ')
-  $wfp = @(Get-HiveWfpFilters)
-  Test-Check "no Hive packet filter $When" ($wfp.Count -eq 0) (($wfp | ForEach-Object { $_.displayData.name }) -join ', ')
+  try {
+    $wfp = @(Get-HiveWfpFilters)
+    Test-Check "no Hive packet filter $When" ($wfp.Count -eq 0) ($wfp -join ', ')
+  } catch {
+    Test-Check "no Hive packet filter $When" $false "the filters could not be listed: $($_.Exception.Message)"
+  }
 }
 
 function Test-Verify($Run, [string]$State, [int]$Problems, [string]$Who = 'raised') {
@@ -177,87 +189,105 @@ function Invoke-AsCaptain([string]$Password, [string]$File, [string[]]$Arguments
 }
 
 New-Item -ItemType Directory -Path $Work -Force | Out-Null
+$installedOk = $false
+$svc = $null
 
 # ---- 0. the runner as the PC is ---------------------------------------------------------------
 Write-Phase '0. the runner'
-$me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$raised = (New-Object System.Security.Principal.WindowsPrincipal $me).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
-Test-Check 'this runs raised' $raised "$($me.Name), $($me.User.Value)"
-Write-Host "  console user: '$((Get-CimInstance Win32_ComputerSystem).UserName)'; $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
-Test-Check 'nothing of the Hive Desktop is installed yet' (-not (Get-Service HiveDesktop -ErrorAction SilentlyContinue) -and -not (Test-Path $Program) -and -not (Test-Path $Data))
-$off = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.Enabled -ne 'True' })
-if ($off.Count) {
-  # The PC's firewall is on (install.md step 4); a runner's may not be.
-  Write-Host "  the runner's firewall was off for $(($off | ForEach-Object { $_.Name }) -join ', '): switched on, as on the PC" -ForegroundColor Yellow
-  Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True
-}
+try {
+  $me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+  $raised = (New-Object System.Security.Principal.WindowsPrincipal $me).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+  Test-Check 'this runs raised' $raised "$($me.Name), $($me.User.Value)"
+  Write-Host "  console user: '$((Get-CimInstance Win32_ComputerSystem).UserName)'; $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
+  Test-Check 'nothing of the Hive Desktop is installed yet' (-not (Get-Service HiveDesktop -ErrorAction SilentlyContinue) -and -not (Test-Path $Program) -and -not (Test-Path $Data))
+  $off = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.Enabled -ne 'True' })
+  if ($off.Count) {
+    # The PC's firewall is on (install.md step 4); a runner's may not be.
+    Write-Host "  the runner's firewall was off for $(($off | ForEach-Object { $_.Name }) -join ', '): switched on, as on the PC" -ForegroundColor Yellow
+    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True
+  }
+} catch { Write-PhaseError $_ }
 
 # ---- 1. the bundle ----------------------------------------------------------------------------
 Write-Phase '1. the bundle'
-$files = @('hive-desktop.exe', 'hive-desktop-net.exe', 'HiveDesktop.ps1', 'desktop-settings.json', 'SHA256SUMS')
-$have = @(Get-ChildItem -LiteralPath $Bundle -File | ForEach-Object { $_.Name } | Sort-Object)
-Test-Check 'the bundle holds the five files' ((($files | Sort-Object) -join ',') -eq ($have -join ',')) ($have -join ', ')
-$script:Sums = @{}
-foreach ($line in (Get-Content -LiteralPath "$Bundle\SHA256SUMS")) {
-  if ($line -match '^([0-9a-f]{64})\s+\*?(\S+)$') { $script:Sums[$Matches[2]] = $Matches[1] }
-}
-foreach ($f in $files | Where-Object { $_ -ne 'SHA256SUMS' }) {
-  $h = (Get-FileHash -LiteralPath "$Bundle\$f" -Algorithm SHA256).Hash.ToLowerInvariant()
-  Test-Check "SHA256SUMS names $f" ($script:Sums[$f] -eq $h) $h
-}
+try {
+  $files = @('hive-desktop.exe', 'hive-desktop-net.exe', 'HiveDesktop.ps1', 'desktop-settings.json', 'SHA256SUMS')
+  $have = @(Get-ChildItem -LiteralPath $Bundle -File | ForEach-Object { $_.Name } | Sort-Object)
+  Test-Check 'the bundle holds the five files' ((($files | Sort-Object) -join ',') -eq ($have -join ',')) ($have -join ', ')
+  foreach ($line in (Get-Content -LiteralPath "$Bundle\SHA256SUMS")) {
+    if ($line -match '^([0-9a-f]{64})\s+\*?(\S+)$') { $script:Sums[$Matches[2]] = $Matches[1] }
+  }
+  foreach ($f in $files | Where-Object { $_ -ne 'SHA256SUMS' }) {
+    $h = (Get-FileHash -LiteralPath "$Bundle\$f" -Algorithm SHA256).Hash.ToLowerInvariant()
+    Test-Check "SHA256SUMS names $f" ($script:Sums[$f] -eq $h) $h
+  }
+} catch { Write-PhaseError $_ }
 
 # ---- 2. install -------------------------------------------------------------------------------
 Write-Phase '2. install'
-$run = Invoke-Installer "$Bundle\HiveDesktop.ps1" 'install' @() $Bundle
-Test-Check 'install exits 0' ($run.Code -eq 0) "exit $($run.Code)"
-Test-Line $run "^\s*\[info\] captain's account: S-1-5-21-" "captain's account: this account"
-Test-Line $run ([regex]::Escape("[ok] program: hive-desktop 0.1.0, sha256 $($script:Sums['hive-desktop.exe'])")) 'program: hive-desktop 0.1.0, the bundled checksum'
-Test-Line $run ([regex]::Escape("[ok] net helper: hive-desktop-net.exe, sha256 $($script:Sums['hive-desktop-net.exe'])")) 'net helper: the bundled checksum'
-foreach ($step in @('program folder', 'data folders', 'keys: identity key made, pairing key made', 'settings', 'event log source', 'service: created')) {
-  Test-Line $run "^\s*\[changed\] $([regex]::Escape($step))" "[changed] $step"
-}
-Test-Line $run '^\s*\[ok\] data folder owners' '[ok] data folder owners'
-Test-Line $run "^\s*\[unchanged\] firewall: no rule but the service's own while armed" "[unchanged] firewall: no rule but the service's own"
-Test-Line $run '^\s*\[ok\] start the service: running, state idle, version 0\.1\.0' 'start the service: running, state idle, version 0.1.0'
-Test-NoLine $run '^\s*\[(failed|problem)\]' 'no [failed] or [problem] line'
-Test-Line $run '^door: SHUT$' 'install ends in door: SHUT'
-Test-Line $run '^problems: 0$' 'install ends in problems: 0'
-$installedOk = $run.Code -eq 0
+try {
+  $run = Invoke-Installer "$Bundle\HiveDesktop.ps1" 'install' @() $Bundle
+  Test-Check 'install exits 0' ($run.Code -eq 0) "exit $($run.Code)"
+  $installedOk = $run.Code -eq 0
+  Test-Line $run "^\s*\[info\] captain's account: S-1-5-21-" "captain's account: this account"
+  Test-Line $run ([regex]::Escape("[ok] program: hive-desktop 0.1.0, sha256 $($script:Sums['hive-desktop.exe'])")) 'program: hive-desktop 0.1.0, the bundled checksum'
+  Test-Line $run ([regex]::Escape("[ok] net helper: hive-desktop-net.exe, sha256 $($script:Sums['hive-desktop-net.exe'])")) 'net helper: the bundled checksum'
+  foreach ($step in @('program folder', 'data folders', 'keys: identity key made, pairing key made', 'settings', 'event log source', 'service: created')) {
+    Test-Line $run "^\s*\[changed\] $([regex]::Escape($step))" "[changed] $step"
+  }
+  Test-Line $run '^\s*\[ok\] data folder owners' '[ok] data folder owners'
+  Test-Line $run "^\s*\[unchanged\] firewall: no rule but the service's own while armed" "[unchanged] firewall: no rule but the service's own"
+  Test-Line $run '^\s*\[ok\] start the service: running, state idle, version 0\.1\.0' 'start the service: running, state idle, version 0.1.0'
+  Test-NoLine $run '^\s*\[(failed|problem)\]' 'no [failed] or [problem] line'
+  Test-Line $run '^door: SHUT$' 'install ends in door: SHUT'
+  Test-Line $run '^problems: 0$' 'install ends in problems: 0'
+} catch { Write-PhaseError $_ }
 
 if ($installedOk) {
   # ---- 3. verify ------------------------------------------------------------------------------
   Write-Phase '3. verify'
-  Test-Verify (Invoke-Installer $Installed 'verify') 'idle' 0
-  $svc = Get-CimInstance Win32_Service -Filter "Name='HiveDesktop'"
-  Test-Check 'the service is LocalSystem, Auto, running' ($svc.StartName -eq 'LocalSystem' -and $svc.StartMode -eq 'Auto' -and $svc.State -eq 'Running') "$($svc.StartName), $($svc.StartMode), $($svc.State)"
-  $agents = @(Get-Process -Name 'hive-desktop' -ErrorAction SilentlyContinue)
-  Test-Check 'one hive-desktop.exe runs, the service' ($agents.Count -eq 1 -and $agents[0].Id -eq $svc.ProcessId) "$($agents.Count) running"
-  $st = Read-Status
-  Test-Check 'status.json says idle' ($null -ne $st -and $st.state -eq 'idle' -and $st.version -eq '0.1.0') ($st | ConvertTo-Json -Compress)
-  Test-ClosedDoor 'at rest'
+  try {
+    Test-Verify (Invoke-Installer $Installed 'verify') 'idle' 0
+    $svc = Get-CimInstance Win32_Service -Filter "Name='HiveDesktop'"
+    Test-Check 'the service is LocalSystem, Auto, running' ($svc.StartName -eq 'LocalSystem' -and $svc.StartMode -eq 'Auto' -and $svc.State -eq 'Running') "$($svc.StartName), $($svc.StartMode), $($svc.State)"
+    $agents = @(Get-Process -Name 'hive-desktop' -ErrorAction SilentlyContinue)
+    Test-Check 'one hive-desktop.exe runs, the service' ($agents.Count -eq 1 -and $agents[0].Id -eq $svc.ProcessId) "$($agents.Count) running"
+    $st = Read-Status
+    Test-Check 'status.json says idle' ($null -ne $st -and $st.state -eq 'idle' -and $st.version -eq '0.1.0') ($st | ConvertTo-Json -Compress)
+    Test-ClosedDoor 'at rest'
+  } catch { Write-PhaseError $_ }
 
   # ---- 4. install again -----------------------------------------------------------------------
   Write-Phase '4. install again'
-  $run = Invoke-Installer "$Bundle\HiveDesktop.ps1" 'install' @() $Bundle
-  Test-Check 'a second install exits 0' ($run.Code -eq 0) "exit $($run.Code)"
-  foreach ($step in @('program folder', 'data folders', 'keys: identity and pairing keys kept', 'settings', 'event log source', 'service', 'firewall')) {
-    Test-Line $run "^\s*\[unchanged\] $([regex]::Escape($step))" "[unchanged] $step"
-  }
-  Test-NoLine $run '^\s*\[changed\]' 'nothing changed'
-  Test-Line $run '^\s*\[ok\] start the service: running, state idle' 'start the service: running, state idle (not restarted)'
-  Test-Check 'the service kept its process' ((Get-CimInstance Win32_Service -Filter "Name='HiveDesktop'").ProcessId -eq $svc.ProcessId)
+  try {
+    $run = Invoke-Installer "$Bundle\HiveDesktop.ps1" 'install' @() $Bundle
+    Test-Check 'a second install exits 0' ($run.Code -eq 0) "exit $($run.Code)"
+    foreach ($step in @('program folder', 'data folders', 'keys: identity and pairing keys kept', 'settings', 'event log source', 'service', 'firewall')) {
+      Test-Line $run "^\s*\[unchanged\] $([regex]::Escape($step))" "[unchanged] $step"
+    }
+    Test-NoLine $run '^\s*\[changed\]' 'nothing changed'
+    Test-Line $run '^\s*\[ok\] start the service: running, state idle' 'start the service: running, state idle (not restarted)'
+    $now = Get-CimInstance Win32_Service -Filter "Name='HiveDesktop'"
+    Test-Check 'the service kept its process' ($null -ne $svc -and $null -ne $now -and $now.ProcessId -eq $svc.ProcessId)
+  } catch { Write-PhaseError $_ }
 
   # ---- 5. arm, with no Tailscale ---------------------------------------------------------------
   Write-Phase '5. arm with no Tailscale'
-  $out = (& sc.exe control HiveDesktop 200 2>&1 | Out-String).Trim()
-  Test-Check 'sc.exe control HiveDesktop 200 is accepted (raised)' ($LASTEXITCODE -eq 0) ($out -replace '\s+', ' ')
-  $st = Wait-State @('fault', 'armed') 15
-  Test-Check 'the agent faults with tailscale: no tailnet to open on' ($null -ne $st -and $st.state -eq 'fault' -and $st.fault -eq 'tailscale') ($st | ConvertTo-Json -Compress)
-  Test-ClosedDoor 'after the failed arm'
-  Test-Verify (Invoke-Installer $Installed 'verify') 'fault' 1
-  Restart-Service HiveDesktop
-  $st = Wait-State @('idle') 15
-  Test-Check 'a restart brings it back to idle' ($null -ne $st -and $st.state -eq 'idle') ($st | ConvertTo-Json -Compress)
+  try {
+    $out = (& sc.exe control HiveDesktop 200 2>&1 | Out-String).Trim()
+    Test-Check 'sc.exe control HiveDesktop 200 is accepted (raised)' ($LASTEXITCODE -eq 0) ($out -replace '\s+', ' ')
+    $st = Wait-State @('fault', 'armed') 15
+    Test-Check 'the agent faults with tailscale: no tailnet to open on' ($null -ne $st -and $st.state -eq 'fault' -and $st.fault -eq 'tailscale') ($st | ConvertTo-Json -Compress)
+    Test-ClosedDoor 'after the failed arm'
+    Test-Verify (Invoke-Installer $Installed 'verify') 'fault' 1
+  } catch { Write-PhaseError $_ }
+  try {
+    Restart-Service HiveDesktop
+    $st = Wait-State @('idle') 15
+    Test-Check 'a restart brings it back to idle' ($null -ne $st -and $st.state -eq 'idle') ($st | ConvertTo-Json -Compress)
+  } catch {
+    Test-Check 'a restart brings it back to idle' $false $_.Exception.Message
+  }
 
   # ---- 6. the net helper, started as the service starts it -------------------------------------
   Write-Phase '6. the net helper'
@@ -289,8 +319,10 @@ if ($installedOk) {
     Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $copy, $log -Force -ErrorAction SilentlyContinue
   }
-  Test-ClosedDoor 'after the net helper test'
-  Test-Verify (Invoke-Installer $Installed 'verify') 'idle' 0
+  try {
+    Test-ClosedDoor 'after the net helper test'
+    Test-Verify (Invoke-Installer $Installed 'verify') 'idle' 0
+  } catch { Write-PhaseError $_ }
 
   # ---- 7. the captain, unraised -----------------------------------------------------------------
   Write-Phase '7. the captain, unraised'
@@ -323,30 +355,36 @@ if ($installedOk) {
 
 # ---- 8. uninstall -----------------------------------------------------------------------------
 Write-Phase '8. uninstall'
-$uninstaller = $Installed
-if (-not (Test-Path -LiteralPath $uninstaller)) { $uninstaller = "$Bundle\HiveDesktop.ps1" }
-$run = Invoke-Installer $uninstaller 'uninstall' @() $Work
-Test-Check 'uninstall exits 0' ($run.Code -eq 0) "exit $($run.Code)"
-Test-Line $run '^Removed: nothing of the Hive Desktop is left on this PC\.' 'Removed: nothing of the Hive Desktop is left on this PC.'
-Test-NoLine $run '^\s*\[(failed|problem)\]' 'no [failed] or [problem] line'
+try {
+  $uninstaller = $Installed
+  if (-not (Test-Path -LiteralPath $uninstaller)) { $uninstaller = "$Bundle\HiveDesktop.ps1" }
+  $run = Invoke-Installer $uninstaller 'uninstall' @() $Work
+  Test-Check 'uninstall exits 0' ($run.Code -eq 0) "exit $($run.Code)"
+  Test-Line $run '^Removed: nothing of the Hive Desktop is left on this PC\.' 'Removed: nothing of the Hive Desktop is left on this PC.'
+  Test-NoLine $run '^\s*\[(failed|problem)\]' 'no [failed] or [problem] line'
+} catch { Write-PhaseError $_ }
 
 # ---- 9. nothing left --------------------------------------------------------------------------
 Write-Phase '9. nothing left'
-Test-Check 'no service' ($null -eq (Get-Service HiveDesktop -ErrorAction SilentlyContinue))
-& sc.exe query HiveDesktop | Out-Null
-Test-Check 'sc.exe knows no HiveDesktop service' ($LASTEXITCODE -eq 1060) "exit $LASTEXITCODE"
-Test-Check 'no C:\Program Files\Hive' (-not (Test-Path 'C:\Program Files\Hive'))
-Test-Check 'no C:\ProgramData\HiveDesktop' (-not (Test-Path $Data))
-Test-Check 'no HiveDesktop event log source' (-not [System.Diagnostics.EventLog]::SourceExists('HiveDesktop'))
-$procs = @(Get-Process -Name 'hive-desktop', 'hive-desktop-net', 'hive-desktop-rehearsal' -ErrorAction SilentlyContinue)
-Test-Check 'no agent process' ($procs.Count -eq 0) "$($procs.Count) running"
-Test-ClosedDoor 'after uninstall'
-$run = Invoke-Installer "$Bundle\HiveDesktop.ps1" 'verify' @() $Work
-Test-Line $run '^\s*\[info\] service: not installed' 'verify: service not installed'
-Test-Line $run '^door: SHUT$' 'verify: door SHUT'
-Test-Check 'verify exits 0' ($run.Code -eq 0) "exit $($run.Code)"
+try {
+  Test-Check 'no service' ($null -eq (Get-Service HiveDesktop -ErrorAction SilentlyContinue))
+  & sc.exe query HiveDesktop | Out-Null
+  Test-Check 'sc.exe knows no HiveDesktop service' ($LASTEXITCODE -eq 1060) "exit $LASTEXITCODE"
+  Test-Check 'no C:\Program Files\Hive' (-not (Test-Path 'C:\Program Files\Hive'))
+  Test-Check 'no C:\ProgramData\HiveDesktop' (-not (Test-Path $Data))
+  Test-Check 'no HiveDesktop event log source' (-not [System.Diagnostics.EventLog]::SourceExists('HiveDesktop'))
+  $procs = @(Get-Process -Name 'hive-desktop', 'hive-desktop-net', 'hive-desktop-rehearsal' -ErrorAction SilentlyContinue)
+  Test-Check 'no agent process' ($procs.Count -eq 0) "$($procs.Count) running"
+  Test-ClosedDoor 'after uninstall'
+  $run = Invoke-Installer "$Bundle\HiveDesktop.ps1" 'verify' @() $Work
+  Test-Line $run '^\s*\[info\] service: not installed' 'verify: service not installed'
+  Test-Line $run '^door: SHUT$' 'verify: door SHUT'
+  Test-Check 'verify exits 0' ($run.Code -eq 0) "exit $($run.Code)"
+} catch { Write-PhaseError $_ }
 
-if (Get-LocalUser -Name $Captain -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $Captain }
+try {
+  if (Get-LocalUser -Name $Captain -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $Captain }
+} catch { Write-PhaseError $_ }
 Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 
 # ---- the results ------------------------------------------------------------------------------
