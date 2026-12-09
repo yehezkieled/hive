@@ -182,12 +182,13 @@ failed, no wait grows from it, and the next motion is probed at once.
 - Normally `padding` is the encoder's bitrate and `desired` is `min(A, hi(rung))`, so
   `str0m`'s own probes, which burst above the estimate, run only when asked for.
 - A **probe** for the next rung up runs when the estimate is under what that rung needs
-  (`need = 1.2 * lo(next) / headroom`), the transport pads, the hold allows a step up, the link has lost
-  less than 1% for `dwell` ticks, and the wait after the last probe is over. While it
-  runs, `padding` is `need / 1.5 * 1.1` (`str0m` grows its estimate to at most 1.5 times
-  what is acknowledged) and `desired` is `need`. It runs on after the estimate reaches
-  `need`, through the dwell, because without padding the estimate falls back before the
-  step up.
+  (`need = 1.2 * lo(next) / headroom`), the transport pads, the hold allows a step up,
+  the link has lost less than 1% for `dwell` ticks, and the wait after the last probe is
+  over. While it runs, `padding` is `need / 1.5 * 1.1` but at most 1.1 times the
+  estimate, so it climbs as the estimate does rather than jumping past what the link has
+  shown it carries (`str0m` grows its estimate to at most 1.5 times what is
+  acknowledged) and `desired` is `need`. It runs on after the estimate reaches `need`,
+  through the dwell, because without padding the estimate falls back before the step up.
 - A probe ends with the step up; or, when the estimate falls by 10% or more in a tick,
   the link loses 1% or more, or 15 s pass, it stops and the next one waits: 40 s after
   the first failed probe, then twice as long each time up to 160 s. A change of rung,

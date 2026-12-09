@@ -96,10 +96,10 @@ fn profile_b_taps_under_350_ms() {
 }
 
 /// ladder.md's bar for B. Not met on every seed: each seed in some runs freezes once for
-/// 1.0 to 1.15 s. A loss the NACKs cannot repair is given up after about 600 ms, and the key frame
-/// asked for then takes another round trip and its own sending time.
+/// 1.0 to 1.4 s. A loss the NACKs cannot repair is given up after about 600 ms, and the key
+/// frame asked for then takes another round trip and its own sending time.
 #[test]
-#[ignore = "misses on some seeds: one freeze of 1.0 to 1.15 s, see the comment"]
+#[ignore = "misses on some seeds: one freeze of 1.0 to 1.4 s, see the comment"]
 fn profile_b_has_no_freeze_over_1_s() {
     let profile = Profile::b();
     bars("B", &profile, |out| {
