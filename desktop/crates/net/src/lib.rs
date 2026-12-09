@@ -7,7 +7,8 @@
 //! with the supervisor as its prover, turns every data-channel message into one typed
 //! record ([`hive_desktop_pipe::net::translate`]), and moves the picture from the session
 //! helper (relayed by the supervisor, section 10.4) onto the connection the supervisor
-//! names, with `FEEDBACK` back.
+//! names, with `FEEDBACK` back. The session helper's `RATES` steer that connection's
+//! padding and probing.
 //!
 //! [`run`] is the whole program over any byte streams: the Windows `main` gives it its
 //! inherited pipes, the tests give it in-memory ones. Everything here is portable and
@@ -38,9 +39,9 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// The longest the loop sleeps when nothing is due.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
 
-/// The ends of one media pipe: `VIDEO` comes in, `FEEDBACK` goes out.
+/// The ends of one media pipe: `VIDEO` and `RATES` come in, `FEEDBACK` goes out.
 pub struct Media {
-    /// Read `VIDEO` records from here.
+    /// Read `VIDEO` and `RATES` records from here.
     pub video: Box<dyn Read + Send>,
     /// Write `FEEDBACK` records here.
     pub feedback: Box<dyn Write + Send>,

@@ -1,7 +1,7 @@
 //! The session helper's picture on Windows: desktop duplication of the input desktop,
-//! NVENC or the software encoder, `VIDEO` to the net helper and `FEEDBACK` from it
-//! (protocol.md sections 9 and 10.4). What to do when is `crate::picture`'s; this only
-//! carries it out.
+//! NVENC or the software encoder, `VIDEO` and `RATES` to the net helper and `FEEDBACK`
+//! from it (protocol.md sections 9 and 10.4). What to do when is `crate::picture`'s; this
+//! only carries it out.
 //!
 //! Three threads:
 //!

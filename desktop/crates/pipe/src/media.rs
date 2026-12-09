@@ -199,7 +199,7 @@ pub fn decode_from_session(frame: &Frame) -> Result<FromSession, PipeError> {
 /// fields ever reach the session helper. Anything else ends the relay for this net
 /// helper.
 pub fn relay_feedback(from: impl Read, to: &Slot) {
-    // FEEDBACK is 11 bytes of body; nothing longer is read.
+    // FEEDBACK is 12 bytes of body; nothing longer is read.
     frames(from, 64, |frame| {
         put(to, &Feedback::decode(&frame)?.encode());
         Ok(())
