@@ -549,8 +549,14 @@ impl Driver {
             ),
             None => "none".into(),
         };
+        let rates = match self.bitrate {
+            Some((padding, desired)) => {
+                format!("; link padded to {padding} kbit/s, probing towards {desired}")
+            }
+            None => String::new(),
+        };
         self.log(format!(
-            "picture: {} frames ({} key) in {:.0} s, {:.0} kbit/s sent; {figures}; feedback {feedback}",
+            "picture: {} frames ({} key) in {:.0} s, {:.0} kbit/s sent; {figures}; feedback {feedback}{rates}",
             s.frames,
             s.keyframes,
             secs,
@@ -675,16 +681,15 @@ impl Driver {
             } => {
                 if self.bitrate != Some((minimum_kbps, desired_kbps)) {
                     self.bitrate = Some((minimum_kbps, desired_kbps));
-                    // Not the encoder's bitrate: during a probe the padding is above it.
+                    // Not the encoder's bitrate: during a probe the padding is above it. It
+                    // changes with almost every tick, so it is in the summary line, not a
+                    // line of its own.
                     self.actions.push_back(Action::Rates(
                         Rates {
                             padding_kbps: minimum_kbps,
                             desired_kbps,
                         }
                         .encode(),
-                    ));
-                    self.log(format!(
-                        "link to pad to {minimum_kbps} kbit/s and probe towards {desired_kbps}"
                     ));
                 }
                 None
