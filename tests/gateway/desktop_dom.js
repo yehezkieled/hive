@@ -283,6 +283,25 @@ const page = () => ({
     process.stdout.write(JSON.stringify(out));
     process.exit(0);
   }
+  if (scenario === 'a-paste-is-typed-and-the-box-closes') {
+    const box = byId('dsk-paste'), text = byId('dsk-paste-text'), secret = 'zqXjQZ';
+    const open = new El('button', { id: 'dsk-paste-open' });
+    open.id = 'dsk-paste-open';
+    byId('dsk-keys').fire('click', { target: { closest: () => open } });
+    await settle();
+    out.opened = !box.hidden;
+    text.value = secret;
+    const before = first.ch.ctl.sent.length;
+    byId('dsk-paste-send').fire('click');
+    await settle();
+    out.typedFrames = first.ch.ctl.sent.length - before;
+    out.box = { hidden: box.hidden, text: text.value };
+    out.note = byId('dsk-note').textContent;
+    out.painted = made.flatMap((el) => [el.textContent, el.value, ...Object.values(el.attrs)]).concat(drawn)
+      .some((t) => t != null && String(t).includes(secret));
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
   if (scenario === 'a-waiting-move-keeps-its-gen') {
     const mouse = (x) => byId('dsk-wrap').fire('pointermove', { pointerType: 'mouse', clientX: x, clientY: 300, button: -1, buttons: 0 });
     await advance(100);
