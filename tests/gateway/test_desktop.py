@@ -309,7 +309,8 @@ def test_switched_off_offers_nothing(make: Callable[..., object], world: World) 
             with pytest.raises(WebSocketDisconnect):
                 with c.websocket_connect(path, headers=headers) as ws:
                     ws.receive_text()
-    assert world.sc_calls() == []
+    # the Machine page may still read the service's state (`sc query`); nothing may signal it
+    assert not [call for call in world.sc_calls() if call[0] != "query"]
 
 
 def test_the_switch_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
