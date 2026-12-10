@@ -9,14 +9,11 @@ publish.workspace = true
 [dependencies]
 hive-desktop-wire.workspace = true
 
-# The same str0m on every platform, with the platform's crypto: RustCrypto off Windows,
-# the Windows crypto API on it. Default features are off: they pull in aws-lc-rs and the
-# examples' web server.
-[target.'cfg(not(windows))'.dependencies]
+# The same str0m and the same crypto (RustCrypto) on every platform. Not str0m's Windows
+# crypto backend: it keeps each DTLS key as a persisted CNG key, which the net helper at
+# Low integrity cannot create (docs/desktop/f1-key-test.md). Default features are off:
+# they pull in aws-lc-rs and the examples' web server.
 str0m = { workspace = true, features = ["rust-crypto"] }
-
-[target.'cfg(windows)'.dependencies]
-str0m = { workspace = true, features = ["wincrypto"] }
 
 [lints]
 workspace = true

@@ -6,11 +6,16 @@ A one-minute test for the PC, before the first install. Not normative: it settle
 ## The question
 
 The net helper runs as a cut-down `LOCAL SERVICE` at Low integrity
-([protocol.md, section 10.8](protocol.md#108-the-net-helpers-rights)). On Windows,
-`crates/rtc` builds str0m with its Windows crypto backend (`str0m-wincrypto`), which
-creates a persisted CNG key for each certificate. A Low-integrity process may not be
-allowed to create one. If it cannot, str0m's `RtcConfig::build` panics in the net helper
-and no session ever opens.
+([protocol.md, section 10.8](protocol.md#108-the-net-helpers-rights)). If it cannot make
+its DTLS certificate, str0m's `RtcConfig::build` panics in the net helper and no session
+ever opens.
+
+`crates/rtc` first built str0m on Windows with its Windows crypto backend
+(`str0m-wincrypto`), which creates a persisted CNG key for each certificate. On 11 Dec the
+test below, run on the PC against that backend, printed control `Medium`, cert made; test
+copy `Low`, cert FAILED: **F1 was real**. The fix is in: `crates/rtc` now builds str0m with
+its `rust-crypto` backend on every platform, which makes the key in the process's own
+memory and asks Windows for no key store. The test is run again on the fixed build.
 
 The test runs a small probe twice in the captain's own session, not raised: once as it
 is (Medium), and once from a copy marked Low, which Windows then starts at Low. Each run
@@ -19,10 +24,10 @@ says its integrity level and whether it could make the certificate.
 ## The probe
 
 A standalone program, built outside the workspace against the same str0m version and
-features as `crates/rtc`. It prints `integrity: <Low|Medium|High|System>`, read from its
+features as `crates/rtc` (the `rust-crypto` backend, on Windows too), pinned to the
+versions in `desktop/Cargo.lock`. It prints `integrity: <Low|Medium|High|System>`, read from its
 own token, then asks str0m's crypto provider for a certificate: `cert: made (<n> bytes)`
-and exit code 0, or `cert: FAILED` and exit code 1. The key is deleted again when the
-certificate is dropped.
+and exit code 0, or `cert: FAILED` and exit code 1. The key lives only in the probe's memory.
 
 `Cargo.toml`:
 
@@ -32,16 +37,15 @@ name = "f1-probe"
 version = "0.0.0"
 edition = "2024"
 
+[dependencies]
+str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
+
 [target.'cfg(windows)'.dependencies]
-str0m = { version = "=0.26.0", default-features = false, features = ["wincrypto"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Threading",
 ] }
-
-[target.'cfg(not(windows))'.dependencies]
-str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
 ```
 
 `src/main.rs`:
@@ -158,9 +162,10 @@ One line, from the two runs:
 | The test copy printed `integrity: Low` and `cert: made` | **PASS.** F1 is not a problem. |
 | Otherwise: the test copy printed `integrity: Low` and `cert: FAILED` | **FAIL: F1 is real.** |
 
-If F1 is real, the fix is to build `crates/rtc` with str0m's `rust-crypto` backend on
-Windows too: in `desktop/crates/rtc/Cargo.toml`, the `cfg(windows)` dependency takes the
-feature `rust-crypto` in place of `wincrypto`.
+F1 was real with `wincrypto` (11 Dec). The fix, now in: `desktop/crates/rtc/Cargo.toml`
+builds str0m with the feature `rust-crypto` on Windows too, in place of `wincrypto`, and
+no crate in the workspace pulls `str0m-wincrypto` any more. On the fixed build, **FAIL: F1
+is real** means the fix did not work: stop the install.
 
 A pass here is not the proof. The probe runs as the captain at Low; the net helper runs
 as the restricted `LOCAL SERVICE` at Low, with another profile and no privileges. The
