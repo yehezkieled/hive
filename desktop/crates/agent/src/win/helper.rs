@@ -643,7 +643,10 @@ mod tests {
     //! LocalSystem in session 0, from a copy of this test program in the install folder,
     //! after `HiveDesktop.ps1 install`. Without Tailscale and an enrolled device the
     //! service itself never gets as far as starting it, so this calls the same
-    //! [`start_net`] the service's arming calls.
+    //! [`start_net`] the service's arming calls. The net helper makes its DTLS certificate
+    //! only when it answers an offer, which comes over the desk link; so a second test
+    //! starts this test program with the net helper's own token and job, and answers an
+    //! offer there (docs/desktop/f1-key-test.md).
 
     use std::sync::mpsc;
     use std::time::Duration;
@@ -660,7 +663,7 @@ mod tests {
     };
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::SystemServices::SECURITY_MANDATORY_LOW_RID;
-    use windows_sys::Win32::System::Threading::GetProcessId;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessId};
 
     use super::*;
     use crate::win::sys::running_as_system;
@@ -683,6 +686,29 @@ mod tests {
         };
         assert!(ok != 0, "token information {class}: {}", last_error());
         buffer
+    }
+
+    /// Whether a token's user is `LOCAL SERVICE`.
+    fn is_local_service(token: &OwnedHandle) -> bool {
+        let user = token_info(token, TokenUser);
+        // SAFETY: Windows wrote a TOKEN_USER whose SID points into the same live buffer.
+        unsafe {
+            let user = &*(user.as_ptr() as *const TOKEN_USER);
+            IsWellKnownSid(user.User.Sid, WinLocalServiceSid) != 0
+        }
+    }
+
+    /// A token's integrity level, as its label's last sub-authority.
+    fn integrity(token: &OwnedHandle) -> u32 {
+        let label = token_info(token, TokenIntegrityLevel);
+        // SAFETY: Windows wrote a TOKEN_MANDATORY_LABEL whose SID points into the same
+        // live buffer and has at least one sub-authority, the last being the level.
+        unsafe {
+            let sid = (*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL))
+                .Label
+                .Sid;
+            *GetSidSubAuthority(sid, u32::from(*GetSidSubAuthorityCount(sid)) - 1)
+        }
     }
 
     /// The names of the privileges a token holds, enabled or not.
@@ -754,25 +780,10 @@ mod tests {
         assert!(ok != 0, "its token: {}", last_error());
         let token = crate::win::sys::owned(token).expect("its token");
 
-        let user = token_info(&token, TokenUser);
-        // SAFETY: Windows wrote a TOKEN_USER whose SID points into the same live buffer.
-        let local_service = unsafe {
-            let user = &*(user.as_ptr() as *const TOKEN_USER);
-            IsWellKnownSid(user.User.Sid, WinLocalServiceSid) != 0
-        };
-        assert!(local_service, "it runs as LOCAL SERVICE");
-
-        let label = token_info(&token, TokenIntegrityLevel);
-        // SAFETY: Windows wrote a TOKEN_MANDATORY_LABEL whose SID points into the same
-        // live buffer and has at least one sub-authority, the last being the level.
-        let level = unsafe {
-            let sid = (*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL))
-                .Label
-                .Sid;
-            *GetSidSubAuthority(sid, u32::from(*GetSidSubAuthorityCount(sid)) - 1)
-        };
+        assert!(is_local_service(&token), "it runs as LOCAL SERVICE");
         assert_eq!(
-            level, SECURITY_MANDATORY_LOW_RID as u32,
+            integrity(&token),
+            SECURITY_MANDATORY_LOW_RID as u32,
             "it runs at Low integrity"
         );
 
@@ -857,5 +868,102 @@ mod tests {
              privileges {held:?}, session 0, alone in its job (kill on close, at most 1 \
              process); it ended when its job closed"
         );
+    }
+
+    /// The name the next test starts this program with.
+    const ANSWER_HERE: &str = "win::helper::tests::answer_an_offer_here";
+
+    #[test]
+    #[ignore = "needs LocalSystem and the install folder: run by the install rehearsal"]
+    fn the_net_helpers_rights_can_answer_an_offer() {
+        assert!(running_as_system(), "run this as LocalSystem");
+        let program = installed().expect("this test program is in the install folder");
+        let token = net_token().expect("the net helper's token");
+        let job = net_job().expect("its job");
+        let (child_in, parent_in) = pipe(true).expect("its input");
+        let (child_out, parent_out) = pipe(false).expect("its output");
+        let (child_err, parent_err) = pipe(false).expect("its error output");
+        let process = create_process_with(
+            Spawn {
+                token: token.as_raw_handle(),
+                program: &program,
+                command_line: format!(
+                    "\"{program}\" --ignored --exact {ANSWER_HERE} --nocapture --test-threads=1"
+                ),
+                stdio: Some((child_in.as_raw_handle(), child_out.as_raw_handle())),
+                environment: std::ptr::null(),
+                flags: DETACHED_PROCESS,
+            },
+            Extra {
+                stderr: Some(child_err.as_raw_handle()),
+                inherit: Vec::new(),
+                desktop: None,
+                job: Some(job.as_raw_handle()),
+            },
+        )
+        .expect("it starts with the net helper's token, in its job");
+        drop((child_in, child_out, child_err, parent_in));
+        let read = |from: OwnedHandle| {
+            thread::spawn(move || {
+                let mut text = String::new();
+                let _ = File::from(from).read_to_string(&mut text);
+                text
+            })
+        };
+        let (out, err) = (read(parent_out), read(parent_err));
+
+        // SAFETY: the process handle is open, with SYNCHRONIZE, as CreateProcessAsUserW
+        // returns it.
+        let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), 60_000) };
+        assert_eq!(waited, WAIT_OBJECT_0, "it ends within a minute");
+        let mut code = u32::MAX;
+        // SAFETY: the process handle is open with PROCESS_QUERY_INFORMATION; `code` is an
+        // out pointer.
+        let ok = unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) };
+        assert!(ok != 0, "its exit code: {}", last_error());
+        let (out, err) = (out.join().unwrap(), err.join().unwrap());
+        assert!(
+            code == 0 && out.contains("test result: ok. 1 passed"),
+            "with the net helper's rights, answering an offer failed (exit {code}):\n{out}\n{err}"
+        );
+        let said = out
+            .lines()
+            .find_map(|l| l.split_once("offer answered: ").map(|(_, rest)| rest))
+            .unwrap_or("?");
+        println!("net helper's rights: offer answered: {said}");
+    }
+
+    /// Started by the test above: as the net helper answers an offer, which makes the DTLS
+    /// certificate that str0m's Windows crypto backend could not make at Low integrity.
+    #[test]
+    #[ignore = "started by the_net_helpers_rights_can_answer_an_offer"]
+    fn answer_an_offer_here() {
+        let mut token: HANDLE = null_mut();
+        // SAFETY: the pseudo-handle needs no closing; `token` is an out pointer, owned
+        // below.
+        let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        assert!(ok != 0, "my token: {}", last_error());
+        let token = crate::win::sys::owned(token).expect("my token");
+        assert!(is_local_service(&token), "I run as LOCAL SERVICE");
+        assert_eq!(
+            integrity(&token),
+            SECURITY_MANDATORY_LOW_RID as u32,
+            "I run at Low integrity"
+        );
+
+        let now = std::time::Instant::now();
+        let (_client, offer) =
+            hive_desktop_rtc::Client::new(now, "127.0.0.1:48447".parse().unwrap())
+                .expect("an offer");
+        let mut agent = hive_desktop_rtc::Agent::new(hive_desktop_rtc::AgentConfig::new(
+            "127.0.0.1:48446".parse().unwrap(),
+            Vec::new(),
+        ));
+        let (_conn, answer) = agent.accept_offer(now, &offer).expect("an answer");
+        assert!(
+            answer.contains("a=fingerprint:"),
+            "the answer names its certificate"
+        );
+        println!("offer answered: LOCAL SERVICE, integrity Low, DTLS certificate made");
     }
 }

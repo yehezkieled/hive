@@ -43,7 +43,7 @@ getrandom = "0.4.3"
 subtle = "2.6.1"
 zeroize = { version = "1.9.2", features = ["derive"] }
 
-# WebRTC. The crypto backend is chosen per target in crates/rtc.
+# WebRTC. The crypto backend is chosen in crates/rtc.
 str0m = { version = "0.26.0", default-features = false }
 str0m-netem = "0.5.0"
 

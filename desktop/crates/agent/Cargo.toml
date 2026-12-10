@@ -62,6 +62,10 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
 ] }
 
+# For the install rehearsal's test that answers an offer with the net helper's rights.
+[target.'cfg(windows)'.dev-dependencies]
+hive-desktop-rtc.workspace = true
+
 # The workspace's lints, except that `unsafe` is denied rather than forbidden so that the
 # Windows layer (src/win/) alone can allow it; every unsafe block there says why it is
 # sound.

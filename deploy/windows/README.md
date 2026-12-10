@@ -310,7 +310,13 @@ runner, checks:
    holds one process; and it must end when the job closes. Then the door is read and
    `verify` run again. *Rehearses* install.md's open check "the service can start the
    net helper as a cut-down LOCAL SERVICE" (checkpoint 2). *Runner-limited*: a SYSTEM
-   task calls `start_net`, since the service's own arming stops at `tailscale` first;
+   task calls `start_net`, since the service's own arming stops at `tailscale` first.
+   In the same task the ignored test `the_net_helpers_rights_can_answer_an_offer` starts
+   the test program again with the net helper's own token (`net_token`) and job
+   (`net_job`), and there, as LOCAL SERVICE at Low integrity, answers an offer as the net
+   helper does, which makes its DTLS certificate. *Rehearses* F1
+   (`docs/desktop/f1-key-test.md`). *Runner-limited*: the test program answers, not
+   `hive-desktop-net.exe`, from a loopback offer and with no socket;
 7. the captain, unraised: `install -Owner` a new standard account (settings and service
    permissions change, the service restarts), then as that account `verify` (unraised:
    every read and write probe as expected) and `sc.exe control HiveDesktop 200` (let
@@ -335,7 +341,7 @@ The job summary has one row per check. What a runner cannot show about the PC:
 
 | On the PC | On the runner |
 | --- | --- |
-| Tailscale connected, an enrolled iPad | No Tailscale, no enrolment: arming stops at `tailscale`, so the service itself never starts the net helper; phase 6 calls the same `start_net` from a SYSTEM task instead, and the net helper is never given a tailnet address, so it binds nothing and makes no DTLS certificate (F1, `docs/desktop/f1-key-test.md`, stays open) |
+| Tailscale connected, an enrolled iPad | No Tailscale, no enrolment: arming stops at `tailscale`, so the service itself never starts the net helper; phase 6 calls the same `start_net` from a SYSTEM task instead, and the net helper is never given a tailnet address, so it binds nothing and makes no DTLS certificate; phase 6 makes one with its token and job in the test program instead (F1, `docs/desktop/f1-key-test.md`) |
 | The captain signed in at the screen | A runner session with no console user [UNSURE]; `off`, `on` and `enrol` need the PC's screen and are not run |
 | Windows 11, the captain's account | Windows Server, `runneradmin` (raised, UAC off) and a standard account made for phase 7 |
 | The firewall on | Switched on by the rehearsal if it was off |
