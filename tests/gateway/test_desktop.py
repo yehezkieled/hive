@@ -309,7 +309,8 @@ def test_switched_off_offers_nothing(make: Callable[..., object], world: World) 
             with pytest.raises(WebSocketDisconnect):
                 with c.websocket_connect(path, headers=headers) as ws:
                     ws.receive_text()
-    assert world.sc_calls() == []
+    # the Machine page may still read the service's state (`sc query`); nothing may signal it
+    assert not [call for call in world.sc_calls() if call[0] != "query"]
 
 
 def test_the_switch_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -436,7 +437,9 @@ def test_two_taps_give_a_pass_and_arm_the_agent(client: TestClient, world: World
     assert second.status_code == 200
     token = second.json()["pass"]
     assert len(token) >= 40
-    wait_for(lambda: ["control", "HiveDesktop", "200"] in world.sc_calls())
+    # the arm is audited once sc has exited, after sc.log is written: wait on the audit
+    wait_for(lambda: "event=arm" in world.audit())
+    assert ["control", "HiveDesktop", "200"] in world.sc_calls()
     audit = world.audit()
     assert "event=confirm" in audit and "event=grant" in audit and "tile=admin-powershell" in audit
     assert "event=arm result=sent" in audit
