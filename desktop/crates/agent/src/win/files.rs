@@ -8,7 +8,7 @@ use std::path::Path;
 
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateFileW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
-    FILE_SHARE_READ, OPEN_ALWAYS, WRITE_DAC,
+    FILE_SHARE_READ, OPEN_ALWAYS, READ_CONTROL, WRITE_DAC,
 };
 
 use super::sys::{SecurityDescriptor, owned, wide};
@@ -59,11 +59,18 @@ pub fn write_atomic(path: &str, bytes: &[u8], sddl: &str) -> io::Result<()> {
 pub fn open_audit_log(owner_sid: &str) -> io::Result<File> {
     let sddl = hive_desktop_audit::acl::audit_log_sddl(owner_sid)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let sd = SecurityDescriptor::from_sddl(&sddl)?;
+    open_log(Path::new(paths::AUDIT_LOG), &sddl)
+}
+
+/// A log opened to append, made if it is not there, with the access rule `sddl` put on it.
+/// Windows replaces a file's access list only through a handle that may both write and
+/// read it (`WRITE_DAC` and `READ_CONTROL`).
+fn open_log(path: &Path, sddl: &str) -> io::Result<File> {
+    let sd = SecurityDescriptor::from_sddl(sddl)?;
     let file = create(
-        Path::new(paths::AUDIT_LOG),
+        path,
         &sd,
-        FILE_APPEND_DATA | WRITE_DAC,
+        FILE_APPEND_DATA | WRITE_DAC | READ_CONTROL,
         OPEN_ALWAYS,
     )?;
     sd.protect(&file)?;
@@ -73,10 +80,7 @@ pub fn open_audit_log(owner_sid: &str) -> io::Result<File> {
 /// A log only SYSTEM and administrators read, opened to append, its access rule put on
 /// it at every open like the audit log's.
 pub fn open_admin_log(path: &Path) -> io::Result<File> {
-    let sd = SecurityDescriptor::from_sddl(hive_desktop_audit::acl::ADMIN_ONLY)?;
-    let file = create(path, &sd, FILE_APPEND_DATA | WRITE_DAC, OPEN_ALWAYS)?;
-    sd.protect(&file)?;
-    Ok(file)
+    open_log(path, hive_desktop_audit::acl::ADMIN_ONLY)
 }
 
 /// `hive-desktop.exe status`: prints the public status file.
@@ -90,5 +94,21 @@ pub fn print_status() -> i32 {
             eprintln!("hive-desktop: {}: {e}", paths::STATUS);
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A log opens with its access rule put on it and takes a line. Windows refuses to
+    /// replace a file's access list through a handle that cannot also read it.
+    #[test]
+    fn a_log_opens_with_its_rule_and_is_written() {
+        let path =
+            std::env::temp_dir().join(format!("hive-desktop-log-{}.log", std::process::id()));
+        let opened = open_admin_log(&path).and_then(|mut file| file.write_all(b"line\n"));
+        let _ = std::fs::remove_file(&path);
+        opened.unwrap();
     }
 }

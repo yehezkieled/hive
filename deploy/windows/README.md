@@ -13,7 +13,7 @@ reference behind it.
 | `HiveDesktop.ps1` | The remote desktop agent: `install`, `update`, `verify`, `off`, `uninstall`. Raised, except `verify`. See [below](#the-desktop-agent-hivedesktopps1). |
 | `desktop-settings.json` | The agent's settings as shipped, with a placeholder origin; `make-desktop-bundle.sh` puts the desk's own in. |
 | `make-desktop-bundle.sh` | Builds `hive-desktop.exe` and `hive-desktop-net.exe` on this host and puts them, `HiveDesktop.ps1`, the settings and `SHA256SUMS` in one folder; fails if either program is not built. A `desktop-settings.json` already in that folder is kept, with only `origin` and `rp_id` set; the shipped one is written only when there is none. |
-| `tests/` | PowerShell tests (no Pester) and the shared request cases. Run by `tests/test_windows_deploy.py` when `pwsh` is installed. |
+| `tests/` | PowerShell tests (no Pester) and the shared request cases. Run by `tests/test_windows_deploy.py` when `pwsh` is installed. `Invoke-HiveDesktopRehearsal.ps1` is the install rehearsal (below), for a CI runner only. |
 
 ## What the installer changes
 
@@ -264,6 +264,80 @@ data folder without touching what it points at.
 (skipped without `pwsh`). `tests/test_windows_deploy.py` checks that `identity.pub` is the
 public half of `identity.key`, and that `make-desktop-bundle.sh` keeps an edited
 `desktop-settings.json` and makes no bundle without the net helper. `supervisor/src/files.rs` checks that the agent reads the shipped
-settings once `owner_sid` is in. Nothing here has run on Windows yet; the open checks are
-listed at the end of `docs/desktop/install.md`.
+settings once `owner_sid` is in. The open checks on the PC are listed at the end of
+`docs/desktop/install.md`.
+
+### The install rehearsal
+
+The CI job `desktop-windows-install` (`.github/workflows/ci.yml`) runs the whole cycle on
+a throwaway `windows-latest` runner, so the first install at the PC is not the script's
+first run. `make-desktop-bundle.sh` itself makes the bundle, through a stand-in `cargo`
+that builds natively instead of with `cargo xwin`, from a throwaway copy of the shipped
+settings with a fake origin (less any tile whose program the runner lacks). Then
+`tests/Invoke-HiveDesktopRehearsal.ps1`, which refuses to run anywhere but a GitHub-hosted
+runner, checks:
+
+0. the runner: it runs raised, nothing of the Hive Desktop is installed yet, the firewall
+   is on. *Rehearses* the footing install.md assumes (a raised PowerShell, step 4's
+   firewall profiles enabled). *Runner-limited*: the firewall is switched on if the
+   runner's was off;
+1. the bundle: five files, each the one `SHA256SUMS` names. *Rehearses* install.md step 1.
+   *Runner-limited*: built natively, not with `cargo xwin`, and from throwaway settings;
+2. `install` from the bundle folder: each step and line, ending in `door: SHUT` and
+   `problems: 0`. *Rehearses* install.md step 3. *Runner-limited*: with no `-Owner` the
+   captain is the account at the screen, so a runner with some other account signed in
+   at its console stops here ("is signed in at the screen"), which says nothing about
+   the PC; phase 0 prints the console user;
+3. `verify` from the installed copy, raised: each line, and the same read independently
+   (one `hive-desktop.exe`, the service's; `status.json` idle; no net helper, firewall
+   rule, packet filter or UDP 48446 listener). *Rehearses* install.md step 4;
+4. `install` again: every step `[unchanged]`, the service not restarted. *Rehearses* the
+   way back after a step that failed, install.md step 3's "`[unchanged]` on a second
+   run" and "Running it again is safe";
+5. the arm code, `sc.exe control HiveDesktop 200`: with no Tailscale the agent faults with
+   `tailscale` and leaves nothing open; `verify` reports exactly that problem; a restart
+   brings it back to idle. *Rehearses* the fault path: a failed arm (checkpoint 2.6 a)
+   shuts the door, step 4 shows it as a `[problem]` line, and a service restart is the
+   way back. *Runner-limited*: with no tailnet an arm can only fault; an arm that opens
+   (install.md step 7) is not rehearsed;
+6. the net helper: the agent's ignored unit test
+   `the_net_helper_starts_as_low_local_service_in_its_job` calls the service's own
+   `start_net` on the installed `hive-desktop-net.exe`, run as LocalSystem in session 0 by a
+   scheduled task from a copy of the test program in the install folder (removed after).
+   The helper must still be running after 2 s (it ends at once when not started as the
+   service starts it), as LOCAL SERVICE at Low integrity, not elevated, with no privilege
+   but `SeChangeNotifyPrivilege`, in session 0, alone in a job that ends it on close and
+   holds one process; and it must end when the job closes. Then the door is read and
+   `verify` run again. *Rehearses* install.md's open check "the service can start the
+   net helper as a cut-down LOCAL SERVICE" (checkpoint 2). *Runner-limited*: a SYSTEM
+   task calls `start_net`, since the service's own arming stops at `tailscale` first;
+7. the captain, unraised: `install -Owner` a new standard account (settings and service
+   permissions change, the service restarts), then as that account `verify` (unraised:
+   every read and write probe as expected) and `sc.exe control HiveDesktop 200` (let
+   through: the agent faults with `tailscale`), and `sc.exe config` refused. *Rehearses*
+   how the captain's card runs it: install.md step 3 with the captain named, step 4
+   "later, unraised", `install` for changed settings ("restarted for the new
+   settings"), and the open checks on an unraised `verify` and an unraised arm.
+   *Runner-limited*: the captain is a local account made for the phase and run with its
+   credentials, not signed in at the screen and not from WSL; its arm can only fault;
+8. `uninstall` from another folder: exits 0, no `[failed]` or `[problem]` line, "Removed:
+   nothing of the Hive Desktop is left on this PC." *Rehearses* install.md, Undo, the
+   last row;
+9. nothing left: no service, no program or data folder, no Event Log source, no process,
+   rule, filter or listener, and `verify` says `not installed`, `door: SHUT`.
+   *Rehearses* what that row promises, read without the installer.
+
+A phase that stops on an error is a FAIL row, "the phase ran to its end", and the phases
+after it still run: `uninstall`, the nothing-left checks, the totals and the job summary
+always come.
+
+The job summary has one row per check. What a runner cannot show about the PC:
+
+| On the PC | On the runner |
+| --- | --- |
+| Tailscale connected, an enrolled iPad | No Tailscale, no enrolment: arming stops at `tailscale`, so the service itself never starts the net helper; phase 6 calls the same `start_net` from a SYSTEM task instead, and the net helper is never given a tailnet address, so it binds nothing and makes no DTLS certificate (F1, `docs/desktop/f1-key-test.md`, stays open) |
+| The captain signed in at the screen | A runner session with no console user [UNSURE]; `off`, `on` and `enrol` need the PC's screen and are not run |
+| Windows 11, the captain's account | Windows Server, `runneradmin` (raised, UAC off) and a standard account made for phase 7 |
+| The firewall on | Switched on by the rehearsal if it was off |
+| `wsl.exe` and the shipped tiles | Tiles whose program is missing are dropped from the throwaway settings |
 

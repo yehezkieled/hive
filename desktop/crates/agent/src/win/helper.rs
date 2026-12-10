@@ -635,3 +635,227 @@ pub fn start_net(
         _job: Some(job),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    //! The net helper as the service starts it, on a real Windows: only the install
+    //! rehearsal (deploy/windows/tests/Invoke-HiveDesktopRehearsal.ps1) runs this, as
+    //! LocalSystem in session 0, from a copy of this test program in the install folder,
+    //! after `HiveDesktop.ps1 install`. Without Tailscale and an enrolled device the
+    //! service itself never gets as far as starting it, so this calls the same
+    //! [`start_net`] the service's arming calls.
+
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use windows_sys::Win32::Foundation::{LUID, WAIT_TIMEOUT};
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsWellKnownSid,
+        LookupPrivilegeNameW, TOKEN_ELEVATION, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER,
+        TokenElevation, TokenPrivileges, TokenUser, WinLocalServiceSid,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        IsProcessInJob, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JobObjectBasicAccountingInformation, QueryInformationJobObject,
+    };
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::SystemServices::SECURITY_MANDATORY_LOW_RID;
+    use windows_sys::Win32::System::Threading::GetProcessId;
+
+    use super::*;
+    use crate::win::sys::running_as_system;
+
+    /// One class of a token's information, in an 8-byte aligned buffer: for the classes
+    /// whose length varies (a fixed-length class must be asked for at its exact size).
+    fn token_info(token: &OwnedHandle, class: i32) -> Vec<u64> {
+        let mut buffer = vec![0u64; 512];
+        let mut needed = 0u32;
+        // SAFETY: the token is open with TOKEN_QUERY; the buffer is 4 KiB, 8-byte aligned,
+        // and its size is given; Windows writes at most that.
+        let ok = unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                class,
+                buffer.as_mut_ptr() as *mut c_void,
+                (buffer.len() * 8) as u32,
+                &mut needed,
+            )
+        };
+        assert!(ok != 0, "token information {class}: {}", last_error());
+        buffer
+    }
+
+    /// The names of the privileges a token holds, enabled or not.
+    fn privileges(token: &OwnedHandle) -> Vec<String> {
+        let buffer = token_info(token, TokenPrivileges);
+        // SAFETY: Windows wrote a TOKEN_PRIVILEGES with `PrivilegeCount` entries at the
+        // start of the buffer, which is still alive; the array is read through a raw
+        // pointer because it runs past the struct's declared length of one.
+        let entries = unsafe {
+            let p = &*(buffer.as_ptr() as *const TOKEN_PRIVILEGES);
+            std::slice::from_raw_parts(p.Privileges.as_ptr(), p.PrivilegeCount as usize)
+        };
+        entries
+            .iter()
+            .map(|e| {
+                let luid: LUID = e.Luid;
+                let mut name = [0u16; 128];
+                let mut len = name.len() as u32;
+                // SAFETY: the LUID is a privilege's; the name buffer and its length in
+                // characters are given; a null system name means this machine.
+                let ok = unsafe {
+                    LookupPrivilegeNameW(std::ptr::null(), &luid, name.as_mut_ptr(), &mut len)
+                };
+                assert!(ok != 0, "privilege name: {}", last_error());
+                String::from_utf16_lossy(&name[..len as usize])
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs LocalSystem and the installed net helper: run by the install rehearsal"]
+    fn the_net_helper_starts_as_low_local_service_in_its_job() {
+        assert!(running_as_system(), "run this as LocalSystem");
+        let (child_media, _media) = media_pipe(true).expect("its media pipe");
+        let (exited, exit) = mpsc::channel();
+        let (logged, log) = mpsc::channel();
+        let mut child = start_net(
+            1,
+            child_media,
+            |_| true,
+            move || {
+                let _ = exited.send(());
+            },
+            || {},
+            move |mut from: File| {
+                let mut text = String::new();
+                let _ = from.read_to_string(&mut text);
+                let _ = logged.send(text);
+            },
+        )
+        .expect("the net helper starts");
+
+        // It checks its own token and standard input first, and ends at once if it was not
+        // started as the service starts it. Still running after two seconds: it accepted.
+        let alive = exit.recv_timeout(Duration::from_secs(2)).is_err();
+        let process = child.process.as_raw_handle();
+        // SAFETY: the process handle is open, with every access, as CreateProcessAsUserW
+        // returns it.
+        let pid = unsafe { GetProcessId(process) };
+        if !alive {
+            let said = log.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+            panic!("the net helper (pid {pid}) ended at once; it said: {said}");
+        }
+
+        let mut token: HANDLE = null_mut();
+        // SAFETY: the process handle is open with every access; `token` is an out pointer,
+        // owned below.
+        let ok = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) };
+        assert!(ok != 0, "its token: {}", last_error());
+        let token = crate::win::sys::owned(token).expect("its token");
+
+        let user = token_info(&token, TokenUser);
+        // SAFETY: Windows wrote a TOKEN_USER whose SID points into the same live buffer.
+        let local_service = unsafe {
+            let user = &*(user.as_ptr() as *const TOKEN_USER);
+            IsWellKnownSid(user.User.Sid, WinLocalServiceSid) != 0
+        };
+        assert!(local_service, "it runs as LOCAL SERVICE");
+
+        let label = token_info(&token, TokenIntegrityLevel);
+        // SAFETY: Windows wrote a TOKEN_MANDATORY_LABEL whose SID points into the same
+        // live buffer and has at least one sub-authority, the last being the level.
+        let level = unsafe {
+            let sid = (*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL))
+                .Label
+                .Sid;
+            *GetSidSubAuthority(sid, u32::from(*GetSidSubAuthorityCount(sid)) - 1)
+        };
+        assert_eq!(
+            level, SECURITY_MANDATORY_LOW_RID as u32,
+            "it runs at Low integrity"
+        );
+
+        // Not through `token_info`: Windows refuses this class unless the length given is
+        // exactly the structure's.
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut needed = 0u32;
+        // SAFETY: the token is open with TOKEN_QUERY; the buffer is a TOKEN_ELEVATION and
+        // its exact size is given.
+        let ok = unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenElevation,
+                &mut elevation as *mut TOKEN_ELEVATION as *mut c_void,
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut needed,
+            )
+        };
+        assert!(ok != 0, "its elevation: {}", last_error());
+        assert_eq!(elevation.TokenIsElevated, 0, "it is not elevated");
+
+        let held = privileges(&token);
+        assert!(
+            held.iter().all(|p| p == "SeChangeNotifyPrivilege"),
+            "it holds no privilege but SeChangeNotifyPrivilege: {held:?}"
+        );
+
+        let mut session = u32::MAX;
+        // SAFETY: `session` is an out pointer.
+        let ok = unsafe { ProcessIdToSessionId(pid, &mut session) };
+        assert!(ok != 0, "its session: {}", last_error());
+        assert_eq!(session, 0, "it runs in session 0");
+
+        let job = child._job.take().expect("it has a job");
+        let mut in_job = 0;
+        // SAFETY: both handles are open; `in_job` is an out pointer.
+        let ok = unsafe { IsProcessInJob(process, job.as_raw_handle(), &mut in_job) };
+        assert!(ok != 0 && in_job != 0, "it is in its job");
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: the job is open and ours; the structure is this class's and its size is
+        // given exactly.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                &mut limits as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *mut c_void,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                null_mut(),
+            )
+        };
+        assert!(ok != 0, "its job's limits: {}", last_error());
+        let flags = limits.BasicLimitInformation.LimitFlags;
+        assert_eq!(
+            flags & (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS),
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            "its job ends it on close and holds one process"
+        );
+        assert_eq!(limits.BasicLimitInformation.ActiveProcessLimit, 1);
+        let mut count = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: as above, for the accounting class.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                &mut count as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION as *mut c_void,
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                null_mut(),
+            )
+        };
+        assert!(ok != 0, "its job's count: {}", last_error());
+        assert_eq!(count.ActiveProcesses, 1, "its job holds it alone");
+
+        // The service dying closes the job: the helper must end with it, pipes open or not.
+        drop(job);
+        // SAFETY: the process handle is still open, with SYNCHRONIZE.
+        let waited = unsafe { WaitForSingleObject(process, 5000) };
+        assert_ne!(waited, WAIT_TIMEOUT, "closing its job ends it");
+        assert_eq!(waited, WAIT_OBJECT_0);
+
+        println!(
+            "net helper: pid {pid}, LOCAL SERVICE, integrity Low, not elevated, \
+             privileges {held:?}, session 0, alone in its job (kill on close, at most 1 \
+             process); it ended when its job closed"
+        );
+    }
+}

@@ -243,7 +243,9 @@ Where `…` is `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program 
 
 ## Not yet checked on the PC
 
-Written and tested on Linux only. The first install settles each of these.
+Written and tested on Linux; CI rehearses the install on a throwaway Windows runner
+([the install rehearsal](../../deploy/windows/README.md#the-install-rehearsal)), which is
+not the PC. The first install settles each of these.
 
 | `[UNSURE]` | The check that settles it |
 |---|---|
