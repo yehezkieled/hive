@@ -436,7 +436,9 @@ def test_two_taps_give_a_pass_and_arm_the_agent(client: TestClient, world: World
     assert second.status_code == 200
     token = second.json()["pass"]
     assert len(token) >= 40
-    wait_for(lambda: ["control", "HiveDesktop", "200"] in world.sc_calls())
+    # the arm is audited once sc has exited, after sc.log is written: wait on the audit
+    wait_for(lambda: "event=arm" in world.audit())
+    assert ["control", "HiveDesktop", "200"] in world.sc_calls()
     audit = world.audit()
     assert "event=confirm" in audit and "event=grant" in audit and "tile=admin-powershell" in audit
     assert "event=arm result=sent" in audit
