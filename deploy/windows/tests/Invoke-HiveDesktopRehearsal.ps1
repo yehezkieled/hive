@@ -11,8 +11,9 @@
   anywhere else, and never on the captain's PC.
 
   -Bundle is the folder make-desktop-bundle.sh made (the five files the captain gets).
-  -NetTest is the agent's unit-test program, which holds the ignored test that starts the
-  installed net helper with start_net, the function the service's arming calls.
+  -NetTest is the agent's unit-test program, which holds the ignored tests that start the
+  installed net helper with start_net, the function the service's arming calls, and that
+  answer an offer with the net helper's own token and job (F1, docs/desktop/f1-key-test.md).
 
   Every check prints PASS or FAIL and goes on; the exit code is 1 if any failed. A table of
   the checks goes to the job summary. What the runner cannot show about the PC is listed in
@@ -40,6 +41,7 @@ $Data = 'C:\ProgramData\HiveDesktop'
 $Installed = "$Program\HiveDesktop.ps1"
 $Work = 'C:\hive-rehearsal'
 $NetTestName = 'win::helper::tests::the_net_helper_starts_as_low_local_service_in_its_job'
+$OfferTestName = 'win::helper::tests::the_net_helpers_rights_can_answer_an_offer'
 $Captain = 'hivecaptain'
 
 $script:Results = New-Object System.Collections.Generic.List[object]
@@ -296,7 +298,7 @@ if ($installedOk) {
   $task = 'HiveDesktopRehearsalNet'
   try {
     Copy-Item -LiteralPath $NetTest -Destination $copy -Force
-    $cmd = "/c `"`"$copy`" --ignored --exact $NetTestName --nocapture --test-threads=1 > `"$log`" 2>&1`""
+    $cmd = "/c `"`"$copy`" --ignored --exact $NetTestName $OfferTestName --nocapture --test-threads=1 > `"$log`" 2>&1`""
     $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmd -WorkingDirectory $Work
     $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Force | Out-Null
@@ -310,10 +312,12 @@ if ($installedOk) {
     } while (($state -eq 'Running' -or $result -in @(267009, 267011)) -and (Get-Date) -lt $deadline)
     $text = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
     $text | ForEach-Object { Write-Host "  | $_" }
-    Test-Check 'the test ran as SYSTEM and passed' ($result -eq 0 -and ($text -match 'test result: ok\. 1 passed')) "task result $result"
+    Test-Check 'the test ran as SYSTEM and passed' ($result -eq 0 -and ($text -match 'test result: ok\. 2 passed')) "task result $result"
     # The test harness prints the test's own line after the test's name, on the same line.
     $said = @($text | Where-Object { $_ -match 'net helper: pid' })
     Test-Check 'the net helper ran as LOCAL SERVICE at Low integrity, alone in its job, and ended with it' ($said.Count -eq 1) (($said -join '') -replace '^.*?(?=net helper: )', '')
+    $answered = @($text | Where-Object { $_ -match "net helper's rights: offer answered: " })
+    Test-Check "with the net helper's rights an offer is answered: its DTLS certificate is made (F1)" ($answered.Count -eq 1) (($answered -join '') -replace "^.*?(?=net helper's rights: )", '')
   } catch {
     Test-Check 'the net helper test could be run' $false $_.Exception.Message
   } finally {

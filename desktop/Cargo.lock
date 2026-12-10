@@ -609,6 +609,7 @@ dependencies = [
  "hive-desktop-media",
  "hive-desktop-media-win",
  "hive-desktop-pipe",
+ "hive-desktop-rtc",
  "hive-desktop-session",
  "hive-desktop-supervisor",
  "hive-desktop-wire",

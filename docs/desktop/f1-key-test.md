@@ -25,9 +25,10 @@ says its integrity level and whether it could make the certificate.
 
 A standalone program, built outside the workspace against the same str0m version and
 features as `crates/rtc` (the `rust-crypto` backend, on Windows too), pinned to the
-versions in `desktop/Cargo.lock`. It prints `integrity: <Low|Medium|High|System>`, read from its
-own token, then asks str0m's crypto provider for a certificate: `cert: made (<n> bytes)`
-and exit code 0, or `cert: FAILED` and exit code 1. The key lives only in the probe's memory.
+versions in `desktop/Cargo.lock`. It prints `integrity: <Low|Medium|High|System>`, read
+from its own token, then asks str0m's crypto provider for a certificate: `cert: made (<n>
+bytes)` and exit code 0, or `cert: FAILED` and exit code 1. The key lives only in the
+probe's memory.
 
 `Cargo.toml`:
 
@@ -169,4 +170,7 @@ is real** means the fix did not work: stop the install.
 
 A pass here is not the proof. The probe runs as the captain at Low; the net helper runs
 as the restricted `LOCAL SERVICE` at Low, with another profile and no privileges. The
-real proof is the first install: a session that opens.
+real proof is the first install: a session that opens. Nearer to it than this test, the
+install rehearsal in CI (`deploy/windows/README.md`, phase 6) answers an offer with the
+net helper's own token and job, as `LOCAL SERVICE` at Low, in the test program rather
+than in `hive-desktop-net.exe`.
