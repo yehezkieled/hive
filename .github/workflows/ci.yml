@@ -180,8 +180,8 @@ jobs:
           REAL_CARGO="$(command -v cargo)" PATH="$shim:$PATH" \
             deploy/windows/make-desktop-bundle.sh "$temp/HiveDesktop" https://rehearsal.example.invalid:8446
 
-      # The agent's unit tests, built as the bundle was, for the ignored test that starts
-      # the installed net helper with the service's own start_net.
+      # The agent's unit tests, built as the bundle was, for the ignored tests the rehearsal's
+      # phase 6 runs (deploy/windows/README.md).
       - name: Net helper test program
         shell: powershell
         working-directory: desktop
