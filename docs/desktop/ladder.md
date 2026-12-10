@@ -246,8 +246,12 @@ These are the plan's four rules, made exact.
 2. **Only the newest frame.** The encoder holds at most one frame that is waiting; a
    newer one replaces it. When more than one frame's worth is waiting to be sent, the
    next frame from the screen is skipped, not queued. Old pictures are never shown late.
-3. **Repair in this order.** A lost packet is sent again when the client asks (NACK). If
-   that cannot arrive in time, the encoder is told the lost picture is unusable and
+3. **Repair in this order.** A lost packet is sent again when the client asks (NACK),
+   and that resend goes out twice, 20 ms apart: `str0m` answers a NACK for the same
+   packet at most once a round trip, and the client asks again only just over a round
+   trip later, so without the second copy a lost resend is never replaced and the
+   picture waits for a key frame. Only resends the client asked for are copied, never
+   padding. If that cannot arrive in time, the encoder is told the lost picture is unusable and
    carries on from an older good one ("reference invalidation") where the encoder can.
    A full new picture (key frame) is the last resort, at most one a second, and no
    larger than the link carries in 300 ms at the current bitrate `[UNSURE]`.

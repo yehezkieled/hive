@@ -17,6 +17,21 @@
 //!   pads by sending the last video packet again, and after the small frames a tap or
 //!   typing on a still screen makes, that packet is a few dozen bytes, which floods a slow
 //!   link with thousands of packets a second.
+//! - Each resend that answers a NACK goes out a second time [`RESEND_COPY_AFTER`] later,
+//!   as the same datagram (ladder.md section 5, rule 3). str0m sends a packet again at
+//!   most once a round trip, and the client asks again only a round trip and a few
+//!   milliseconds after it first asked, so its second NACK reaches str0m before that
+//!   round trip has passed and is dropped. When the one resend is lost too, the packet is
+//!   never sent a third time and the client gives up on it about 600 ms later and asks for
+//!   a key frame. The copy is that third chance: if the resend arrived, the client drops
+//!   the copy as a packet it already has. It costs one more packet for each resend, so
+//!   about 1% more on a link losing 1%. Only resends the client asked for are copied, not
+//!   the old packets str0m sends again as padding: a copy the client keeps arrives later
+//!   than the link estimate expects for it, so copied padding, which is lost as often as
+//!   anything else, pulls the estimate down. To tell them apart the agent reads str0m's
+//!   raw packets: the NACKs as they arrive, and the packet each resend carries. str0m
+//!   offers raw packets for debugging and warns that they copy every packet once more;
+//!   that is one copy of the picture's bytes, which the agent accepts for this.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
@@ -28,7 +43,8 @@ use str0m::channel::ChannelId;
 use str0m::format::Codec;
 use str0m::media::{MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive};
-use str0m::rtp::Extension;
+use str0m::rtp::rtcp::Rtcp;
+use str0m::rtp::{Extension, RawPacket};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
 use crate::sdp::{self, H264Choice, OfferError};
@@ -63,6 +79,19 @@ pub const QUIET_LOSS_PERMILLE: u16 = 50;
 /// while the picture is quiet is believed. A quiet picture sends a hundred or so packets a
 /// second, so one report's loss is noisy: on a link losing 2%, single reports reach 5%.
 pub const QUIET_LOSS_FOR: Duration = Duration::from_secs(2);
+
+/// How long after a resend its copy goes out (see the module's notes). Long enough to clear
+/// a burst of loss of a few packets that took the resend, short enough that a frame held
+/// behind the lost packet waits as little as it can.
+pub const RESEND_COPY_AFTER: Duration = Duration::from_millis(20);
+
+/// How long a NACK's packets count as asked for: a resend str0m sends later than this is
+/// not copied. str0m answers at once unless its pacer holds the resend behind media.
+const ASKED_FOR: Duration = Duration::from_secs(1);
+
+/// How many resends are kept until str0m says which packet each carries. str0m says so
+/// within the same drain.
+const RESENDS_KEPT: usize = 64;
 
 /// The agent transport's settings.
 #[derive(Debug, Clone)]
@@ -249,6 +278,92 @@ struct Conn {
     padding: bool,
     /// Since when every loss report has been at [`QUIET_LOSS_PERMILLE`] or more.
     lossy_since: Option<Instant>,
+    /// The resends that answer a NACK, and their copies.
+    copies: ResendCopies,
+}
+
+/// Which of the packets str0m sends again were asked for, and their copies (see the
+/// module's notes).
+#[derive(Debug, Default)]
+struct ResendCopies {
+    /// The sequence numbers the client asked for, with when, oldest first.
+    asked: VecDeque<(Instant, u16)>,
+    /// Resends sent but not yet matched to what they carry, by their own sequence number,
+    /// oldest first; at most [`RESENDS_KEPT`].
+    sent: VecDeque<(u16, Datagram)>,
+    /// Resends str0m has said carry an asked-for packet but that have not been seen sent
+    /// yet, by their own sequence number.
+    carrying: VecDeque<u16>,
+    /// Copies waiting, each with when it goes out, oldest first.
+    due: VecDeque<(Instant, Datagram)>,
+    /// How many resends have been copied.
+    copied: u64,
+}
+
+impl ResendCopies {
+    /// The client asked for `seqs` again.
+    fn asked(&mut self, now: Instant, seqs: impl IntoIterator<Item = u16>) {
+        while self
+            .asked
+            .front()
+            .is_some_and(|(t, _)| now.saturating_duration_since(*t) > ASKED_FOR)
+        {
+            self.asked.pop_front();
+        }
+        self.asked.extend(seqs.into_iter().map(|s| (now, s)));
+    }
+
+    /// A resend, numbered `seq` on the resend stream, went out.
+    fn sent(&mut self, now: Instant, seq: u16, datagram: Datagram) {
+        if let Some(i) = self.carrying.iter().position(|s| *s == seq) {
+            self.carrying.remove(i);
+            self.copy(now, datagram);
+            return;
+        }
+        if self.sent.len() == RESENDS_KEPT {
+            self.sent.pop_front();
+        }
+        self.sent.push_back((seq, datagram));
+    }
+
+    /// The resend numbered `seq` carries the packet numbered `original`: copied if the
+    /// client asked for that packet.
+    fn carries(&mut self, now: Instant, seq: u16, original: u16) {
+        let asked = self
+            .asked
+            .iter()
+            .position(|(t, s)| *s == original && now.saturating_duration_since(*t) <= ASKED_FOR);
+        let Some(i) = asked else {
+            return;
+        };
+        self.asked.remove(i);
+        if let Some(j) = self.sent.iter().position(|(s, _)| *s == seq) {
+            if let Some((_, datagram)) = self.sent.remove(j) {
+                self.copy(now, datagram);
+            }
+        } else {
+            if self.carrying.len() == RESENDS_KEPT {
+                self.carrying.pop_front();
+            }
+            self.carrying.push_back(seq);
+        }
+    }
+
+    fn copy(&mut self, now: Instant, datagram: Datagram) {
+        self.due.push_back((now + RESEND_COPY_AFTER, datagram));
+        self.copied += 1;
+    }
+
+    /// The copies due by `now`, oldest first.
+    fn take_due(&mut self, now: Instant) -> impl Iterator<Item = Datagram> + '_ {
+        let n = self.due.iter().take_while(|(t, _)| *t <= now).count();
+        self.due.drain(..n).map(|(_, d)| d)
+    }
+
+    /// When the next copy is due.
+    fn next_due(&self) -> Option<Instant> {
+        self.due.front().map(|(t, _)| *t)
+    }
 }
 
 impl Conn {
@@ -453,6 +568,8 @@ impl Agent {
             .set_mtu(MTU_TARGET..=MAX_DATAGRAM)
             .set_sctp_max_message_size(MAX_SEALED_FRAME as u32)
             .set_stats_interval(Some(Duration::from_millis(500)))
+            // To tell the resends the client asked for from padding (see the module's notes).
+            .enable_raw_packets(true)
             .set_extension(PLAYOUT_DELAY_EXT_ID, Extension::PlayoutDelay)
             .enable_bwe(Some(Bitrate::kbps(u64::from(self.config.start_kbps))));
         config.codec_config().add_h264(
@@ -507,8 +624,15 @@ impl Agent {
             moving_kbps: None,
             padding: false,
             lossy_since: None,
+            copies: ResendCopies::default(),
         };
-        let alive = drain(&mut conn, &mut self.out, &mut self.events, &mut self.drops);
+        let alive = drain(
+            &mut conn,
+            now,
+            &mut self.out,
+            &mut self.events,
+            &mut self.drops,
+        );
         self.conns.push(conn);
         if !alive {
             self.close(id);
@@ -594,6 +718,14 @@ impl Agent {
         }
     }
 
+    /// How many resends have been sent twice on a connection.
+    pub fn resends_copied(&self, conn: ConnId) -> Option<u64> {
+        self.conns
+            .iter()
+            .find(|c| c.id == conn)
+            .map(|c| c.copies.copied)
+    }
+
     /// The link now, for `FEEDBACK`; clears the key-frame flag.
     pub fn feedback(&mut self, now: Instant, conn: ConnId) -> Option<Feedback> {
         let c = self.conns.iter_mut().find(|c| c.id == conn)?;
@@ -640,7 +772,8 @@ impl Agent {
         let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else {
             return;
         };
-        if !drain(c, &mut self.out, &mut self.events, &mut self.drops) {
+        let now = self.now.unwrap_or(c.answered);
+        if !drain(c, now, &mut self.out, &mut self.events, &mut self.drops) {
             self.close(conn);
         }
     }
@@ -649,6 +782,7 @@ impl Agent {
 /// Moves everything str0m has ready out of one connection. `false` once it is closed.
 fn drain(
     c: &mut Conn,
+    now: Instant,
     out: &mut VecDeque<Datagram>,
     events: &mut VecDeque<AgentEvent>,
     drops: &mut Drops,
@@ -669,6 +803,11 @@ fn drain(
                     drops.oversize += 1;
                     continue;
                 }
+                let datagram = Datagram {
+                    source: t.source,
+                    destination: t.destination,
+                    contents: contents.to_vec(),
+                };
                 if let Some((pt, ts)) = crate::rtp_header(contents) {
                     // A new timestamp of the picture's own type means the oldest waiting
                     // frame has started onto the wire; frames go out in order.
@@ -676,12 +815,14 @@ fn drain(
                         c.last_wire_ts = Some(ts);
                         c.waiting.pop_front();
                     }
+                    // Kept until str0m says what it carries. A blank padding packet has the
+                    // padding bit and carries nothing.
+                    if pt == c.choice.rtx && contents[0] & 0x20 == 0 {
+                        let seq = u16::from_be_bytes([contents[2], contents[3]]);
+                        c.copies.sent(now, seq, datagram.clone());
+                    }
                 }
-                out.push_back(Datagram {
-                    source: t.source,
-                    destination: t.destination,
-                    contents: contents.to_vec(),
-                });
+                out.push_back(datagram);
             }
             Output::Event(e) => match e {
                 Event::Connected => {
@@ -735,6 +876,26 @@ fn drain(
                     }
                 }
                 Event::ChannelClose(_) => return false,
+                Event::RawPacket(raw) => match *raw {
+                    RawPacket::RtcpRx(Rtcp::Nack(nack)) => {
+                        let asked = nack.reports.iter().flat_map(|e| {
+                            (0..17u16)
+                                .filter(move |i| *i == 0 || e.blp & (1 << (i - 1)) != 0)
+                                .map(move |i| e.pid.wrapping_add(i))
+                        });
+                        c.copies.asked(now, asked);
+                    }
+                    RawPacket::RtpTx(header, packet)
+                        if *header.payload_type == c.choice.rtx && !header.has_padding =>
+                    {
+                        let at = header.header_len;
+                        if let Some(&[hi, lo]) = packet.get(at..at + 2) {
+                            let original = u16::from_be_bytes([hi, lo]);
+                            c.copies.carries(now, header.sequence_number, original);
+                        }
+                    }
+                    _ => {}
+                },
                 _ => {}
             },
         }
@@ -797,6 +958,7 @@ impl Endpoint for Agent {
             if c.padding != c.moving(now) {
                 c.apply_bitrate(now);
             }
+            self.out.extend(c.copies.take_due(now));
             self.flush(id);
         }
     }
@@ -814,6 +976,9 @@ impl Endpoint for Agent {
                     wake = wake.min(c.answered + self.config.connect_timeout);
                 }
                 if let Some(t) = self.now.and_then(|now| c.padding_change_at(now)) {
+                    wake = wake.min(t);
+                }
+                if let Some(t) = c.copies.next_due() {
                     wake = wake.min(t);
                 }
                 wake

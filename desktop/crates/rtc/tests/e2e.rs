@@ -1,10 +1,12 @@
 //! The agent and the client over a clean wire, in virtual time.
 
+use std::cell::{Cell, RefCell};
 use std::net::{IpAddr, SocketAddr};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hive_desktop_rtc::agent::{Agent, AgentConfig, AgentEvent, OfferRefused};
-use hive_desktop_rtc::client::{Client, ClientEvent};
+use hive_desktop_rtc::client::{Client, ClientEvent, Frame};
 use hive_desktop_rtc::sdp::{self, AnswerError};
 use hive_desktop_rtc::{Channel, Datagram, Endpoint, MAX_DATAGRAM};
 
@@ -22,6 +24,8 @@ struct Wire {
     in_flight: Vec<(Instant, Datagram)>,
     largest: usize,
     sent_by_agent: usize,
+    /// Whether to lose a datagram from the agent; it also sees every one sent.
+    lose: Box<dyn FnMut(&Datagram) -> bool>,
 }
 
 impl Wire {
@@ -32,6 +36,7 @@ impl Wire {
             in_flight: Vec::new(),
             largest: 0,
             sent_by_agent: 0,
+            lose: Box::new(|_| false),
         }
     }
 
@@ -48,7 +53,9 @@ impl Wire {
             while let Some(d) = agent.poll_transmit() {
                 self.sent_by_agent += 1;
                 self.largest = self.largest.max(d.contents.len());
-                self.in_flight.push((self.now + self.delay, d));
+                if !(self.lose)(&d) {
+                    self.in_flight.push((self.now + self.delay, d));
+                }
             }
             for c in clients.iter_mut() {
                 while let Some(d) = c.poll_transmit() {
@@ -82,6 +89,76 @@ impl Wire {
 fn agent(now: Instant) -> Agent {
     let _ = now;
     Agent::new(AgentConfig::new(addr(AGENT), vec![addr(PHONE).ip()]))
+}
+
+/// The answer's video payload type and its resend (RTX) payload type.
+fn video_pts(answer: &str) -> (u8, u8) {
+    let video = answer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=rtpmap:")?.strip_suffix(" H264/90000"))
+        .and_then(|pt| pt.parse().ok())
+        .expect("an H.264 payload type");
+    let rtx = answer
+        .lines()
+        .find_map(|l| {
+            let (pt, params) = l.strip_prefix("a=fmtp:")?.split_once(' ')?;
+            (params == format!("apt={video}")).then_some(pt)
+        })
+        .and_then(|pt| pt.parse().ok())
+        .expect("an RTX payload type");
+    (video, rtx)
+}
+
+/// An RTP datagram's payload type and sequence number, and whether it has the padding bit.
+/// SRTP leaves the header in the clear.
+fn rtp(d: &Datagram) -> Option<(u8, u16, bool)> {
+    let b = &d.contents;
+    let rtp = b.len() >= 12 && b[0] >> 6 == 2 && !(192..=223).contains(&b[1]);
+    rtp.then(|| {
+        (
+            b[1] & 0x7f,
+            u16::from_be_bytes([b[2], b[3]]),
+            b[0] & 0x20 != 0,
+        )
+    })
+}
+
+/// Sends `count` frames of `size` bytes, 33 ms apart, a key frame first, and runs the wire
+/// until a second after the last; returns the frames the client got.
+fn send_frames(
+    wire: &mut Wire,
+    agent: &mut Agent,
+    client: &mut Client,
+    conn: u32,
+    count: u32,
+    size: usize,
+) -> Vec<Frame> {
+    let mut frames = Vec::new();
+    let mut next = wire.now;
+    let end = wire.now + Duration::from_millis(33) * count + Duration::from_secs(1);
+    let mut sent = 0u32;
+    while wire.now < end {
+        if wire.now >= next && sent < count {
+            let mut frame = vec![0, 0, 0, 1, if sent == 0 { 0x65 } else { 0x41 }];
+            frame.extend(std::iter::repeat_n(sent as u8, size));
+            agent
+                .write_video(wire.now, conn, u64::from(sent) * 33_333, &frame)
+                .unwrap();
+            sent += 1;
+            next += Duration::from_millis(33);
+        }
+        wire.run(
+            agent,
+            &mut [client],
+            Duration::from_millis(1),
+            |_, _, _, e| {
+                if let ClientEvent::Frame(f) = e {
+                    frames.push(f);
+                }
+            },
+        );
+    }
+    frames
 }
 
 fn connect(agent: &mut Agent, now: Instant, local: &str) -> (u32, Client, String) {
@@ -511,4 +588,86 @@ fn typing_on_a_still_screen_is_not_padded() {
     // 1,000 packets.
     let sent = wire.sent_by_agent - before;
     assert!(sent < 400, "{sent} datagrams in 3 s of typing");
+}
+
+#[test]
+fn a_resend_is_sent_again() {
+    let t0 = Instant::now();
+    let mut agent = agent(t0);
+    let mut wire = Wire::new(t0);
+    let (conn, mut client, answer) = connect(&mut agent, t0, PHONE);
+    let (video, rtx) = video_pts(&answer);
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
+    // Lose the 40th video packet, then the resend that answers the NACK for it.
+    let videos = Rc::new(Cell::new(0u32));
+    let lost_resend = Rc::new(RefCell::new(None::<Vec<u8>>));
+    let copies = Rc::new(Cell::new(0u32));
+    let (v, lost, n) = (videos.clone(), lost_resend.clone(), copies.clone());
+    wire.lose = Box::new(move |d| match rtp(d) {
+        Some((pt, _, _)) if pt == video => {
+            v.set(v.get() + 1);
+            v.get() == 40
+        }
+        Some((pt, _, false)) if pt == rtx && v.get() >= 40 => {
+            let mut lost = lost.borrow_mut();
+            match lost.as_ref() {
+                None => {
+                    *lost = Some(d.contents.clone());
+                    true
+                }
+                Some(c) => {
+                    if *c == d.contents {
+                        n.set(n.get() + 1);
+                    }
+                    false
+                }
+            }
+        }
+        _ => false,
+    });
+    let frames = send_frames(&mut wire, &mut agent, &mut client, conn, 30, 4000);
+    assert!(lost_resend.borrow().is_some(), "a resend was lost");
+    assert_eq!(
+        copies.get(),
+        1,
+        "the lost resend went out once more, unchanged"
+    );
+    assert_eq!(agent.resends_copied(conn), Some(1));
+    assert_eq!(frames.len(), 30);
+    assert!(frames.iter().all(|f| f.contiguous), "the loss was repaired");
+}
+
+#[test]
+fn padding_on_the_resend_type_is_not_copied() {
+    let t0 = Instant::now();
+    let mut agent = agent(t0);
+    let mut wire = Wire::new(t0);
+    let (conn, mut client, answer) = connect(&mut agent, t0, PHONE);
+    let (_, rtx) = video_pts(&answer);
+    wire.run(
+        &mut agent,
+        &mut [&mut client],
+        Duration::from_millis(1500),
+        |_, _, _, _| {},
+    );
+    let on_rtx = Rc::new(Cell::new(0u32));
+    let n = on_rtx.clone();
+    wire.lose = Box::new(move |d| {
+        if rtp(d).is_some_and(|(pt, _, _)| pt == rtx) {
+            n.set(n.get() + 1);
+        }
+        false
+    });
+    // A moving picture well under the rate it is padded to: str0m pads, in part with old
+    // packets sent again on the RTX payload type. Nothing is lost, so nothing is copied.
+    agent.set_bitrate(conn, 2_000, 2_000);
+    let frames = send_frames(&mut wire, &mut agent, &mut client, conn, 90, 1500);
+    assert_eq!(frames.len(), 90);
+    assert!(on_rtx.get() > 0, "str0m padded on the RTX payload type");
+    assert_eq!(agent.resends_copied(conn), Some(0));
 }
