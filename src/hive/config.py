@@ -138,7 +138,7 @@ CODEX_EFFORT = os.environ.get("HIVE_CODEX_EFFORT", "medium")
 
 def claude_model_for(role: str) -> str:
     """Role-specific Claude default."""
-    return os.environ.get(f"HIVE_CLAUDE_MODEL_{role.upper()}", "claude-sonnet-5-5")
+    return os.environ.get(f"HIVE_CLAUDE_MODEL_{role.upper()}", "claude-sonnet-5-6")
 
 
 def codex_model_for(role: str) -> str:

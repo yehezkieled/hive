@@ -39,7 +39,7 @@ def test_default_preference_is_codex_then_claude_then_pi() -> None:
 
 def test_role_model_defaults_and_overrides(monkeypatch) -> None:
     specs = default_specs()
-    for role, expected in (("vault", "claude-sonnet-5-5"),):
+    for role, expected in (("vault", "claude-sonnet-5-6"),):
         monkeypatch.delenv(f"HIVE_CLAUDE_MODEL_{role.upper()}", raising=False)
         ctx = RuntimeContext(AdapterConfig(name="n", role=role))
         headless = specs["claude"].build(RunMode.HEADLESS, ctx)
