@@ -52,13 +52,13 @@ def _config() -> str:
         fmconfig.Rule(
             f"Rule {i}: the task is genuinely hard or ambiguous planning, research, architecture, "
             "product design, or a diagnosis whose cause is unknown.",
-            (fmconfig.Profile("claude", "claude-opus-5-5", "xhigh"),),
+            (fmconfig.Profile("claude", "claude-opus-5-6", "xhigh"),),
         )
         for i in range(12)
     )
     cfg = fmconfig.FmConfig(
         fmconfig.Projects(postures),
-        fmconfig.Dispatch(rules, (fmconfig.Profile("claude", "claude-opus-5-5", "medium"),)),
+        fmconfig.Dispatch(rules, (fmconfig.Profile("claude", "claude-opus-5-6", "medium"),)),
         fmconfig.Value("codex"),
         fmconfig.Value("bypass", absent=True),
     )
